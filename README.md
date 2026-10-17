@@ -1,2 +1,1 @@
-# HPML_26_Project_Team1
-HPML Project Team1
+# Energy-Aware KV Cache Optimization for Efficient LLM Inference
