@@ -7,7 +7,10 @@ authors = [
     { name = "Kushal Kumar", email = "kk3931@columbia.edu" }
 ]
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "vllm>=0.32.0",
+    "zeus>=0.16.0",
+]
 
 [project.scripts]
 hpml-26-project-team1 = "hpml_26_project_team1:main"
