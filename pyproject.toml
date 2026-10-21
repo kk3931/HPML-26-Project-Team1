@@ -4,7 +4,8 @@ version = "0.1.0"
 description = "Energy-Aware KV Cache Optimization"
 readme = "README.md"
 authors = [
-    { name = "Kushal Kumar", email = "kk3931@columbia.edu" }
+    { name = "Kushal Kumar", email = "kk3931@columbia.edu" },
+    { name = "Daniel DeMasi", email = "djd2196@columbia.edu" },
 ]
 requires-python = ">=3.13"
 dependencies = [
