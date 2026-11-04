@@ -1,10 +1,13 @@
-model_arr=('Qwen/Qwen3-4B')
+# model_arr=('Qwen/Qwen3-4B')
+model_arr=('Qwen/Qwen3-0.6B')
 model_dir=${model_arr[0]}
 echo $model_dir
 attention_implementation="flash_attention_2"
-max_tokens=32768
+# attention_implementation="sdpa"
+# max_tokens=32768
+max_tokens=1024
 num_gpus=1
-limit=-1
+limit=50
 
 tasks="math"
 
