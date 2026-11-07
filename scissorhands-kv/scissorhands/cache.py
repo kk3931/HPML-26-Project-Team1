@@ -1,0 +1,258 @@
+"""
+Scissorhands budgeted KV cache (Liu et al., 2023, arXiv:2305.17118).
+
+Implements Algorithm 1 (inference under a fixed KV budget B) and Algorithm 2
+(compress KV cache) from the paper, per layer and per KV head:
+
+  * Every KV head of every layer stores at most B tokens (+ one in-flight chunk).
+  * When a head's cache exceeds B, we drop m tokens (m = drop_frac * B, paper uses 0.5B).
+  * Which tokens to drop: over the last `w` query positions (history window, paper
+    uses w=400) we count how many times each cached token received an attention
+    score below the "average mixing" threshold 1/t (t = number of keys that query
+    could see).  Tokens with the MOST low-score counts are dropped -- i.e. we keep
+    the tokens that kept being important (persistence of importance hypothesis).
+  * The `r` most recent tokens (paper uses r=10) are never dropped because there
+    is not yet enough evidence about their importance.
+
+Following the paper's "Overhead Tradeoff" paragraph, the importance counts are
+computed at compression time by re-running attention for the stored last-w query
+vectors against the current cache. Compression only runs every ~m steps, so the
+extra compute is amortised.
+
+With GQA models one KV head is shared by several query heads; the low-score counts
+of all query heads in a group are summed, and eviction happens per KV head.
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from typing import List, Optional
+
+import torch
+
+POLICIES = ("scissorhands", "random", "recent")
+
+
+def min_budget(recent_window: int, drop_frac: float) -> int:
+    """Smallest B for which compressing can never evict one of the r most recent tokens.
+
+    The cache compresses as soon as it holds B + 1 tokens, keeping B + 1 - m of them."""
+    B = max(1, recent_window)
+    while B + 1 - max(1, int(drop_frac * B)) < recent_window:
+        B += 1
+    return B
+
+
+@dataclass
+class ScissorhandsConfig:
+    budget: Optional[int] = None      # B tokens per KV head per layer; None = full cache (no eviction)
+    history_window: int = 400         # w
+    recent_window: int = 10           # r
+    drop_frac: float = 0.5            # m = drop_frac * B
+    layer_schedule: str = "uniform"   # "uniform" | "linear" (more budget to later layers, paper Sec 4.1)
+    linear_skew: float = 0.5          # for "linear": first layer gets (1-skew)*B, last layer (1+skew)*B
+    score_chunk: int = 128            # history queries processed per block when scoring (memory knob)
+    policy: str = "scissorhands"      # which tokens to evict; "random" and "recent" (keep-last-B) are baselines
+    seed: int = 0                     # for policy="random"
+
+    def __post_init__(self):
+        if self.policy not in POLICIES:
+            raise ValueError(f"unknown policy {self.policy!r}; choose from {POLICIES}")
+        if not 0 < self.drop_frac < 1:
+            raise ValueError(f"drop_frac must be between 0 and 1, got {self.drop_frac}")
+        if self.recent_window < 0 or self.history_window < 1 or self.score_chunk < 1:
+            raise ValueError("need recent_window >= 0, history_window >= 1 and score_chunk >= 1")
+        floor = min_budget(self.recent_window, self.drop_frac)
+        if self.budget is not None and self.budget < floor:
+            raise ValueError(f"budget {self.budget} can't keep the {self.recent_window} most recent tokens "
+                             f"at drop_frac={self.drop_frac}; the minimum is {floor}")
+
+
+class _LayerState:
+    __slots__ = ("k", "v", "pos", "q_hist", "q_pos", "budget", "n_compressions", "evicted", "tied")
+
+    def __init__(self, budget: Optional[int]):
+        self.k: Optional[torch.Tensor] = None       # (b, Hkv, n, d)
+        self.v: Optional[torch.Tensor] = None       # (b, Hkv, n, d)
+        self.pos: Optional[torch.Tensor] = None     # (b, Hkv, n) original token positions (int64)
+        self.q_hist: Optional[torch.Tensor] = None  # (b, H, <=w, d) last w post-RoPE queries
+        self.q_pos: Optional[torch.Tensor] = None   # (<=w,) their positions
+        self.budget = budget
+        self.n_compressions = 0
+        self.evicted = 0                            # tokens evicted, summed over heads
+        self.tied = 0                               # of those, how many tied with the worst token kept
+
+
+class ScissorhandsCache:
+    """KV cache for one sequence batch. Pure tensors, no dependence on HF Cache classes."""
+
+    def __init__(self, num_layers: int, num_heads: int, num_kv_heads: int, head_dim: int,
+                 cfg: ScissorhandsConfig):
+        self.cfg = cfg
+        self.num_layers = num_layers
+        self.num_heads = num_heads
+        self.num_kv_heads = num_kv_heads
+        self.groups = num_heads // num_kv_heads
+        self.head_dim = head_dim
+        self.scale = head_dim ** -0.5
+        self.layers: List[_LayerState] = [_LayerState(b) for b in self._layer_budgets()]
+        self.peak_tokens = 0  # max tokens held by any head at any moment (incl. in-flight chunk)
+        self.peak_bytes = 0   # max bytes held at any moment: KV + stored queries, summed over layers
+        self.compress_s = 0.0  # time spent in Algorithm 2
+        self._rng = None
+
+    # ------------------------------------------------------------------ budgets
+    def _layer_budgets(self) -> List[Optional[int]]:
+        B, L = self.cfg.budget, self.num_layers
+        if B is None:
+            return [None] * L
+        if self.cfg.layer_schedule == "uniform" or L == 1:
+            return [int(B)] * L
+        if self.cfg.layer_schedule == "linear":
+            # Same total memory as uniform, but later layers (lower persistence ratio) get more.
+            s = self.cfg.linear_skew
+            raw = [(1 - s) + 2 * s * i / (L - 1) for i in range(L)]
+            floor = min_budget(self.cfg.recent_window, self.cfg.drop_frac)
+            return [max(floor, int(round(B * x))) for x in raw]
+        raise ValueError(f"unknown layer_schedule {self.cfg.layer_schedule}")
+
+    # ------------------------------------------------------------------ write path
+    def append(self, layer_idx: int, k: torch.Tensor, v: torch.Tensor, positions: torch.Tensor):
+        """Append new keys/values (b, Hkv, L, d) at absolute `positions` (L,). Returns full K, V."""
+        st = self.layers[layer_idx]
+        b, hkv, L, _ = k.shape
+        p = positions.view(1, 1, L).expand(b, hkv, L).to(k.device)
+        if st.k is None:
+            st.k, st.v, st.pos = k, v, p.clone()
+        else:
+            st.k = torch.cat([st.k, k], dim=2)
+            st.v = torch.cat([st.v, v], dim=2)
+            st.pos = torch.cat([st.pos, p], dim=2)
+        self.peak_tokens = max(self.peak_tokens, st.k.shape[2])
+        self.peak_bytes = max(self.peak_bytes, self.kv_bytes() + self.q_bytes())
+        return st.k, st.v
+
+    def record_queries(self, layer_idx: int, q: torch.Tensor, positions: torch.Tensor):
+        """Keep the last w post-RoPE queries (b, H, L, d) for importance scoring."""
+        st = self.layers[layer_idx]
+        if st.budget is None or self.cfg.policy != "scissorhands":
+            return
+        w = self.cfg.history_window
+        q = q[:, :, -w:].detach()
+        positions = positions[-w:].to(q.device)
+        if st.q_hist is None:
+            st.q_hist, st.q_pos = q, positions.clone()
+        else:
+            st.q_hist = torch.cat([st.q_hist, q], dim=2)[:, :, -w:]
+            st.q_pos = torch.cat([st.q_pos, positions])[-w:]
+        self.peak_bytes = max(self.peak_bytes, self.kv_bytes() + self.q_bytes())
+
+    def maybe_compress(self, layer_idx: int, current_pos: int):
+        """Algorithm 1: if n > B, run Algorithm 2 so that n <= B."""
+        st = self.layers[layer_idx]
+        if st.budget is None or st.k is None:
+            return
+        n = st.k.shape[2]
+        if n <= st.budget:
+            return
+        m = max(1, int(self.cfg.drop_frac * st.budget))
+        drop = max(m, n - st.budget)          # chunked prefill may overshoot by more than m
+        self._compress(st, drop, current_pos)
+
+    # ------------------------------------------------------------------ Algorithm 2
+    @torch.no_grad()
+    def _low_score_counts(self, st: _LayerState) -> torch.Tensor:
+        """(b, Hkv, n): how often each cached token scored below 1/t over the last w queries."""
+        b, hkv, n, d = st.k.shape
+        g = self.groups
+        importance = torch.zeros(b, hkv, n, device=st.k.device, dtype=torch.float32)
+
+        q_all = st.q_hist  # (b, H, w, d)
+        qp_all = st.q_pos  # (w,)
+        kf = st.k.float()
+        for s in range(0, q_all.shape[2], self.cfg.score_chunk):
+            q = q_all[:, :, s:s + self.cfg.score_chunk].float()       # (b, H, c, d)
+            qp = qp_all[s:s + self.cfg.score_chunk]                  # (c,)
+            c = q.shape[2]
+            q = q.view(b, hkv, g, c, d)
+            logits = torch.einsum("bhgcd,bhnd->bhgcn", q, kf) * self.scale
+            # causal validity: query at position p may only see keys with position <= p
+            valid = st.pos[:, :, None, None, :] <= qp.view(1, 1, 1, c, 1)  # (b,hkv,1,c,n)
+            logits = logits.masked_fill(~valid, float("-inf"))
+            probs = torch.softmax(logits, dim=-1)
+            n_valid = valid.sum(-1, keepdim=True).clamp(min=1)               # t for the 1/t threshold
+            low = (probs < (1.0 / n_valid)) & valid                          # "alpha_i < 1/t"
+            importance += low.sum(dim=(2, 3)).float()                       # counter of low-score events
+        return importance
+
+    def _eviction_scores(self, st: _LayerState) -> torch.Tensor:
+        """(b, Hkv, n): the tokens with the highest scores are evicted first."""
+        if self.cfg.policy == "scissorhands":
+            return self._low_score_counts(st)
+        if self.cfg.policy == "recent":
+            return -st.pos.float()  # oldest first, i.e. keep the last B
+        if self._rng is None:
+            self._rng = torch.Generator(device=st.k.device).manual_seed(self.cfg.seed)
+        return torch.rand(st.pos.shape, device=st.k.device, generator=self._rng)
+
+    @torch.no_grad()
+    def _compress(self, st: _LayerState, drop: int, current_pos: int):
+        t0 = time.perf_counter()
+        b, hkv, n, d = st.k.shape
+        scores = self._eviction_scores(st)
+
+        # Never evict the r most recent tokens.
+        recent = st.pos > (current_pos - self.cfg.recent_window)
+        scores = scores.masked_fill(recent, float("-inf"))
+
+        # Keep the (n - drop) tokens with the lowest scores (FEWEST low-score counts).
+        keep = n - drop
+        top = torch.topk(-scores, k=keep, dim=-1)                    # smallest counts
+        kept = torch.zeros_like(scores, dtype=torch.bool).scatter(-1, top.indices, True)
+        st.tied += int(((scores == -top.values[..., -1:]) & ~kept).sum())
+        st.evicted += int((~kept).sum())
+        keep_idx, _ = torch.sort(top.indices, dim=-1)                # preserve temporal order
+        idx = keep_idx.unsqueeze(-1).expand(b, hkv, keep, d)
+        st.k = torch.gather(st.k, 2, idx).contiguous()
+        st.v = torch.gather(st.v, 2, idx).contiguous()
+        st.pos = torch.gather(st.pos, 2, keep_idx).contiguous()
+        st.n_compressions += 1
+        if st.k.device.type == "cuda":
+            torch.cuda.synchronize()
+        self.compress_s += time.perf_counter() - t0
+
+    # ------------------------------------------------------------------ stats
+    def kv_tokens(self) -> List[int]:
+        return [0 if st.k is None else st.k.shape[2] for st in self.layers]
+
+    def kv_bytes(self) -> int:
+        tot = 0
+        for st in self.layers:
+            if st.k is not None:
+                tot += st.k.numel() * st.k.element_size() * 2
+        return tot
+
+    def q_bytes(self) -> int:
+        """Stored queries, which exist only for scoring but take memory just as the KV does."""
+        return sum(st.q_hist.numel() * st.q_hist.element_size() for st in self.layers if st.q_hist is not None)
+
+    def compressions(self) -> int:
+        return sum(st.n_compressions for st in self.layers)
+
+    def tie_share(self) -> Optional[float]:
+        """Share of evicted tokens that tied with the worst token kept, so their eviction was arbitrary."""
+        evicted = sum(st.evicted for st in self.layers)
+        return sum(st.tied for st in self.layers) / evicted if evicted else None
+
+    def kept_by_position(self, total: int, bins: int = 10) -> Optional[List[float]]:
+        """Share of tokens still cached in each of `bins` equal slices of the sequence, over all
+        layers and heads. None if nothing was evicted."""
+        if not any(st.n_compressions for st in self.layers):
+            return None
+        kept = torch.zeros(bins, dtype=torch.long)
+        capacity = torch.bincount(torch.arange(total) * bins // total, minlength=bins)
+        slots = 0
+        for st in self.layers:
+            kept += torch.bincount((st.pos.flatten().cpu() * bins // total).clamp(max=bins - 1), minlength=bins)
+            slots += st.pos.shape[0] * st.pos.shape[1]
+        return [round(x, 4) for x in (kept / (capacity * slots).clamp(min=1)).tolist()]

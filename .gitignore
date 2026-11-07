@@ -1,1 +1,11 @@
 .DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# scissorhands-kv run outputs
+scissorhands-kv/results/
+scissorhands-kv/logs*
