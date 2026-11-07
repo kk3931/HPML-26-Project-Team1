@@ -2,7 +2,7 @@
 # Runs ON the VM: full-cache baseline + Scissorhands at the paper's compression ratios.
 #   tmux new -s sweep './deploy/run_sweep.sh'      (detach: Ctrl-b d)
 #   ./deploy/run_sweep.sh --check                  exit 0 only if every run has all its usable rows
-# Env knobs: MODEL, MAX_LEN, MODE (generate|choice), LIMIT, RATIOS, LOAD_IN_4BIT=1, ONLY_UNTRUNCATED=1, EXPECT
+# Env knobs: MODEL, MAX_LEN, MODE (generate|choice), LIMIT, RATIOS (or "none"), LOAD_IN_4BIT=1, ONLY_UNTRUNCATED=1, EXPECT
 # EXPECT is the usable rows each run must reach (default: LIMIT, or else all 503 questions).
 # ONLY_UNTRUNCATED=1 needs it set, because how many questions fit depends on the tokenizer and MAX_LEN.
 # Exits 0 and writes the summary only if the whole sweep finished. Rerun it to resume.
@@ -30,7 +30,9 @@ if [ -n "$LOAD_IN_4BIT" ]; then TAG+=_4bit; ARGS+=(--load_in_4bit); fi
 if [ -n "$ONLY_UNTRUNCATED" ]; then TAG+=_whole; ARGS+=(--only_untruncated); fi
 if [ -n "$LIMIT" ]; then TAG+=_limit$LIMIT; ARGS+=(--limit "$LIMIT"); fi
 SUMMARY="results/${TAG}_summary.txt"
-if [ "$RATIOS" != "2 3 4 5" ]; then SUMMARY="results/${TAG}_r${RATIOS// /-}_summary.txt"; fi
+# RATIOS=none: the full-cache run only (an empty RATIOS falls back to the default above).
+if [ "$RATIOS" = "none" ]; then RATIOS=""; SUMMARY="results/${TAG}_fullonly_summary.txt"
+elif [ "$RATIOS" != "2 3 4 5" ]; then SUMMARY="results/${TAG}_r${RATIOS// /-}_summary.txt"; fi
 
 FILES=("results/${TAG}_full.jsonl")
 for R in $RATIOS; do FILES+=("results/${TAG}_r${R}.jsonl"); done

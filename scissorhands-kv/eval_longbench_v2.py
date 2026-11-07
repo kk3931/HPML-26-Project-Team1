@@ -121,7 +121,9 @@ def git_sha():
     here = os.path.dirname(os.path.abspath(__file__))
     try:
         sha = subprocess.run(["git", "-C", here, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-        dirty = subprocess.run(["git", "-C", here, "status", "--porcelain"], capture_output=True, text=True, check=True).stdout.strip()
+        # Only this folder and the shared uv files count: edits elsewhere in the repo don't change these results.
+        dirty = subprocess.run(["git", "-C", here, "status", "--porcelain", "--", ".", "../pyproject.toml", "../uv.lock"],
+                               capture_output=True, text=True, check=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return None
     return sha + ("-dirty" if dirty else "")
@@ -315,7 +317,7 @@ def main():
 
     if skipped:
         print(f"skipped {skipped} questions over --max_len {a.max_len}", flush=True)
-    os.system(f"{sys.executable} {os.path.join(os.path.dirname(os.path.abspath(__file__)), 'summarize.py')} {a.out}")
+    subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "summarize.py"), a.out])
 
 
 if __name__ == "__main__":
