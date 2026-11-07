@@ -2,8 +2,19 @@
 # Runs ON the VM. Unpacks the repo, checks the GPU, installs deps, pre-downloads model + data.
 set -euo pipefail
 cd ~
-tar -xzf scissorhands-kv.tgz
-cd scissorhands-kv
+tar -xzf hpml.tgz
+# The uv project is the outer repo (~/hpml); the code stays reachable at ~/scissorhands-kv,
+# the path the other deploy scripts use. An older setup left a real folder there: keep its
+# results, set the rest aside, and replace it with a link.
+if [ -d ~/scissorhands-kv ] && [ ! -L ~/scissorhands-kv ]; then
+  if [ -d ~/scissorhands-kv/results ] && [ ! -e ~/hpml/scissorhands-kv/results ]; then
+    mv ~/scissorhands-kv/results ~/hpml/scissorhands-kv/results
+  fi
+  mv ~/scissorhands-kv ~/scissorhands-kv.pre-merge
+  echo "Old ~/scissorhands-kv moved to ~/scissorhands-kv.pre-merge (results moved into ~/hpml)"
+fi
+ln -sfn ~/hpml/scissorhands-kv ~/scissorhands-kv
+cd ~/hpml
 # The tarball is the Windows working copy, where some files have CRLF endings; without this,
 # git sees them as changed and every row's git_sha gets "-dirty".
 git config core.autocrlf input 2>/dev/null || true
@@ -12,12 +23,14 @@ git config core.autocrlf input 2>/dev/null || true
 for i in $(seq 1 30); do nvidia-smi >/dev/null 2>&1 && break; echo "waiting for NVIDIA driver..."; sleep 10; done
 nvidia-smi
 
-# uv: installs Python 3.12 (from .python-version) and the exact versions in uv.lock into .venv
+# uv: installs Python 3.13 (from ~/hpml/.python-version) and the exact versions in ~/hpml/uv.lock
+# into ~/hpml/.venv. uv finds that project from any folder below it, including ~/scissorhands-kv.
 if ! command -v uv >/dev/null 2>&1; then
   curl -LsSf https://astral.sh/uv/install.sh | sh
 fi
 export PATH="$HOME/.local/bin:$PATH"
 uv sync --frozen --all-extras
+cd ~/scissorhands-kv
 PY="uv run --frozen python"
 $PY -c "import torch; assert torch.cuda.is_available(), 'CUDA not visible to torch'; print('torch', torch.__version__, torch.cuda.get_device_name(0))"
 

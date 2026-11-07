@@ -22,22 +22,22 @@ The forward pass in `scissorhands/model.py` is written by hand. It only depends 
 
 ## Setup (uv)
 
-The project is managed with [uv](https://docs.astral.sh/uv/). `pyproject.toml` declares the dependencies and `uv.lock` pins every version, so the VM and your laptop get identical environments.
+This folder has no uv project of its own: it uses the repo's top-level `pyproject.toml` and `uv.lock`, shared with the rest of the project. uv finds them from inside this folder, so the commands below work from here. The VM and your laptop get the same locked versions.
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh     # once
-uv sync --all-extras                                # Python 3.12 + locked deps into .venv
+uv sync --all-extras                                # Python 3.13 + locked deps into the repo's .venv
 uv run pytest -q                                    # offline tests (tiny random models, CPU or GPU)
 uv run python eval_longbench_v2.py --ratio 4 --limit 5 --mode choice --out results/smoke.jsonl
 ```
 
 | extra | adds | when |
 |---|---|---|
-| *(core)* | torch 2.9 (CUDA 12.8 on Linux), transformers, datasets, accelerate, zeus | always |
+| *(core)* | torch 2.13 (CUDA 13 on Linux), transformers, datasets, accelerate, zeus, vllm (Linux only) | always |
 | `quant` | bitsandbytes | `--load_in_4bit` (Linux/CUDA only) |
 | `serve` | fastapi, uvicorn | `serve.py` |
 
-Use `uv sync` alone for the core only, or `uv sync --extra serve` to pick extras. To add a dependency: `uv add <pkg>` (or `uv add --optional serve <pkg>`), then commit the updated `uv.lock`. On Linux x86_64 the locked torch is PyPI's CUDA 12.8 build, which supports the T4 (sm_75) and the NVIDIA 580 driver. On macOS it resolves to the CPU build, which is fine for running the tests.
+Use `uv sync` alone for the core only, or `uv sync --extra serve` to pick extras. To add a dependency: `uv add <pkg>` (or `uv add --optional serve <pkg>`), then commit the updated top-level `uv.lock`. On Linux x86_64 the locked torch is PyPI's CUDA 13 build. CUDA 13 still supports the T4 (sm_75) and needs NVIDIA driver 580 or newer. On Windows and macOS it resolves to the CPU build, which is fine for running the tests.
 
 ## Layout
 
@@ -55,7 +55,7 @@ tests/test_analyze.py      analyze.py statistics against hand-worked values
 tests/test_resume.py       result handling, resume rules and eval flags
 tests/test_sweep.py        run_sweep.sh and gcp_watchdog.sh with fake uv, tmux and gcloud
 tests/check_real_model.py  GPU check run by vm_setup.sh: real model in fp16 at 32k vs HF, A/B/C/D logits only
-pyproject.toml, uv.lock    uv project: dependencies + exact locked versions (.python-version = 3.12)
+../pyproject.toml, ../uv.lock   the repo's uv project, shared with the rest of the repo (.python-version = 3.13)
 deploy/                    gcloud scripts: create VM, push+setup, sweep, watchdog, fetch+stop
 ```
 
