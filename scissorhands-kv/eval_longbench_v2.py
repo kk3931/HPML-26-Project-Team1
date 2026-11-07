@@ -121,8 +121,10 @@ def git_sha():
     here = os.path.dirname(os.path.abspath(__file__))
     try:
         sha = subprocess.run(["git", "-C", here, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-        # Only this folder and the shared uv files count: edits elsewhere in the repo don't change these results.
-        dirty = subprocess.run(["git", "-C", here, "status", "--porcelain", "--", ".", "../pyproject.toml", "../uv.lock"],
+        # Only this folder's code and the shared uv files count: edits elsewhere in the repo, and result
+        # files (not copied to the VM), don't change these results.
+        dirty = subprocess.run(["git", "-C", here, "status", "--porcelain", "--", ".", ":(exclude)results",
+                                "../pyproject.toml", "../uv.lock"],
                                capture_output=True, text=True, check=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return None
