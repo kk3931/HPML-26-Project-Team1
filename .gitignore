@@ -7,5 +7,7 @@ __pycache__/
 .venv/
 
 # scissorhands-kv run outputs
-scissorhands-kv/results/
+# (contents, not the folder, so the summary exception below can apply)
+scissorhands-kv/results/*
+!scissorhands-kv/results/SUMMARY_*.md
 scissorhands-kv/logs*
