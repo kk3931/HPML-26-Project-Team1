@@ -159,7 +159,9 @@ def run_settings(a, model, ds):
     return {**{k: getattr(a, k) for k in keys},
             "model_revision": getattr(model.config, "_commit_hash", None) or a.model_revision,
             "dataset_revision": dataset_revision(ds, a.dataset_revision),
-            "gpu_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu"}
+            "gpu_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
+            # the CUDA allocator setting changes time and energy (fragmentation retries), not answers
+            "cuda_alloc_conf": os.environ.get("PYTORCH_CUDA_ALLOC_CONF")}
 
 
 def parse_args():

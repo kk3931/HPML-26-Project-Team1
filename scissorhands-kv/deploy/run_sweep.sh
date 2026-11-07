@@ -9,6 +9,9 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.local/bin:$PATH"
+# Growing the KV cache chunk by chunk fragments CUDA memory: at 64k on a T4 the allocator hits the
+# limit, frees its cache and retries, which costs time. Expandable segments grow blocks in place.
+export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
 MODEL="${MODEL:-Qwen/Qwen2.5-3B-Instruct}"
 MAX_LEN="${MAX_LEN:-32000}"
 MODE="${MODE:-generate}"
