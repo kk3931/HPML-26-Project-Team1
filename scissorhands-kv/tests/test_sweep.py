@@ -240,6 +240,21 @@ def test_budgets_and_policy_without_full_get_their_own_files(e):
                        POLICY="random", FULL=0).returncode == 0
 
 
+def test_shuffle_is_passed_on_and_gets_its_own_files(e):
+    r = e.run_sweep(LIMIT=4, MODE="choice", RATIOS="10 50", SHUFFLE=1)
+    assert r.returncode == 0, r.stdout + r.stderr
+    tag = "Qwen2.5-3B-Instruct_32000_choice_shuf_limit4"
+    assert e.results() == sorted([f"{tag}_full.jsonl", f"{tag}_r10.jsonl", f"{tag}_r50.jsonl", f"{tag}_r10-50_summary.txt"])
+    calls = e.read("eval_calls").splitlines()
+    assert len(calls) == 3 and all("--shuffle_choices" in c for c in calls)
+
+
+def test_watchdog_passes_shuffle_through(e):
+    r = e.watchdog(MODE="choice", RATIOS="10", SHUFFLE=1)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "Qwen2.5-3B-Instruct_32000_choice_shuf_limit4_r10.jsonl" in e.results()
+
+
 def test_full_zero_with_nothing_else_is_refused(e):
     assert e.run_sweep(LIMIT=4, MODE="choice", RATIOS="none", FULL=0).returncode == 2
 

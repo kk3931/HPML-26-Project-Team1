@@ -2,7 +2,7 @@
 # Runs ON the VM: full-cache baseline + Scissorhands at the paper's compression ratios.
 #   tmux new -s sweep './deploy/run_sweep.sh'      (detach: Ctrl-b d)
 #   ./deploy/run_sweep.sh --check                  exit 0 only if every run has all its usable rows
-# Env knobs: MODEL, MAX_LEN, MODE (generate|choice), LIMIT, RATIOS (or "none"), LOAD_IN_4BIT=1, ONLY_UNTRUNCATED=1, EXPECT
+# Env knobs: MODEL, MAX_LEN, MODE (generate|choice), LIMIT, RATIOS (or "none"), LOAD_IN_4BIT=1, ONLY_UNTRUNCATED=1, EXPECT, SHUFFLE=1 (reorder each question's options, _shuf files)
 # BUDGETS="4000 8000": fixed-budget runs (--budget B) after the ratio runs. POLICY=random|recent: the eviction
 # rule for every compressed run (default scissorhands; other policies get a _<policy> file suffix).
 # FULL=0 skips the full-cache run, e.g. when another VM already ran the reference.
@@ -22,6 +22,7 @@ RATIOS="${RATIOS:-2 3 4 5}"
 LIMIT="${LIMIT:-}"
 LOAD_IN_4BIT="${LOAD_IN_4BIT:-}"
 ONLY_UNTRUNCATED="${ONLY_UNTRUNCATED:-}"
+SHUFFLE="${SHUFFLE:-}"
 EXPECT="${EXPECT:-}"
 BUDGETS="${BUDGETS:-}"
 POLICY="${POLICY:-scissorhands}"
@@ -37,6 +38,7 @@ TAG=$(basename "$MODEL")_${MAX_LEN}_${MODE}
 ARGS=(--model "$MODEL" --max_len "$MAX_LEN" --mode "$MODE")
 if [ -n "$LOAD_IN_4BIT" ]; then TAG+=_4bit; ARGS+=(--load_in_4bit); fi
 if [ -n "$ONLY_UNTRUNCATED" ]; then TAG+=_whole; ARGS+=(--only_untruncated); fi
+if [ -n "$SHUFFLE" ]; then TAG+=_shuf; ARGS+=(--shuffle_choices); fi
 if [ -n "$LIMIT" ]; then TAG+=_limit$LIMIT; ARGS+=(--limit "$LIMIT"); fi
 PSUF=""
 if [ "$POLICY" != "scissorhands" ]; then PSUF="_$POLICY"; fi
