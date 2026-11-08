@@ -9,6 +9,7 @@ authors = [
 ]
 requires-python = ">=3.13"
 dependencies = [
+    "datasets>=3.0",
     "vllm>=0.32.0",
     "zeus>=0.16.0",
 ]
