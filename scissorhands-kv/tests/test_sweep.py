@@ -227,6 +227,23 @@ def test_only_untruncated_needs_expect_and_is_passed_on(e):
     assert "Qwen2.5-3B-Instruct_32000_choice_whole_full.jsonl" in e.results()
 
 
+def test_budgets_and_policy_without_full_get_their_own_files(e):
+    r = e.run_sweep(LIMIT=4, MODE="choice", RATIOS="none", BUDGETS="2000 8000", POLICY="random", FULL=0)
+    assert r.returncode == 0, r.stdout + r.stderr
+    tag = "Qwen2.5-3B-Instruct_32000_choice_limit4"
+    assert e.results() == sorted([f"{tag}_b2000_random.jsonl", f"{tag}_b8000_random.jsonl",
+                                  f"{tag}_nofull_b2000-8000_random_summary.txt"])
+    calls = e.read("eval_calls").splitlines()
+    assert len(calls) == 2 and all("--policy random" in c for c in calls)
+    assert "--budget 2000" in calls[0] and "--budget 8000" in calls[1]
+    assert e.run_sweep("--check", LIMIT=4, MODE="choice", RATIOS="none", BUDGETS="2000 8000",
+                       POLICY="random", FULL=0).returncode == 0
+
+
+def test_full_zero_with_nothing_else_is_refused(e):
+    assert e.run_sweep(LIMIT=4, MODE="choice", RATIOS="none", FULL=0).returncode == 2
+
+
 # ---------------------------------------------------------------- gcp_watchdog.sh
 def test_watchdog_normal_finish(e):
     r = e.watchdog(MODE="choice")
@@ -242,6 +259,13 @@ def test_watchdog_passes_settings_through_with_spaces_in_ratios(e):
     tag = "Qwen2.5-7B-Instruct_32000_choice_4bit_limit4"
     assert f"{tag}_r10.jsonl" in e.results() and f"{tag}_r4-10_summary.txt" in e.results()
     assert "r5" not in " ".join(e.results())
+
+
+def test_watchdog_passes_budgets_policy_and_full_through(e):
+    r = e.watchdog(MODE="choice", RATIOS="none", BUDGETS="8000", POLICY="random", FULL=0)
+    assert r.returncode == 0, r.stdout + r.stderr
+    tag = "Qwen2.5-3B-Instruct_32000_choice_limit4"
+    assert e.results() == sorted([f"{tag}_b8000_random.jsonl", f"{tag}_nofull_b8000_random_summary.txt"])
 
 
 def test_watchdog_crash_then_resume(e):
