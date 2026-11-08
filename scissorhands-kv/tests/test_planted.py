@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Planted facts (make_planted.py), --data_file in the eval, and analyze.py's depth breakdown and p(correct).
+Offline: FakeTok is one token per character, so token positions are character positions."""
+import collections
+import json
+import os
+import re
+import sys
+from types import SimpleNamespace
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import analyze as A  # noqa: E402
+import eval_longbench_v2 as E  # noqa: E402
+import make_planted as P  # noqa: E402
+from test_resume import FakeTok, read, run_eval, tiny_model  # noqa: E402,F401
+
+
+def docs(n=6, chars=40_000):
+    out = []
+    for d in range(n):
+        text, i = "", 0
+        while len(text) < chars:
+            text += f"Document {d} sentence {i} says nothing in particular. "
+            i += 1
+        out.append({"_id": f"doc{d}", "sub_domain": "Academic", "context": text})
+    out.append({"_id": "code", "sub_domain": "Code repo QA", "context": "def f(): pass\n" * 4000})
+    return out
+
+
+ROWS = P.build(docs(), FakeTok(), seed=0)
+
+
+def code_of(row):
+    return re.search(r"is (\d{4})\.", row["context"][row["needle_token_pos"]:]).group(1)
+
+
+def test_grid_and_fields():
+    assert len(ROWS) == len(P.LENGTHS) * len(P.DEPTHS) * P.NEEDLES_PER_CELL == 120
+    assert len({r["_id"] for r in ROWS}) == 120
+    for r in ROWS:
+        assert r["domain"] == "planted" and r["sub_domain"] == f"depth {r['depth']}%"
+        assert r["source_id"] != "code"                       # prose haystacks only
+        assert abs(len(r["context"]) - r["target_len"]) < 120  # haystack + one sentence
+
+
+def test_needle_is_where_it_says_once_and_is_the_answer():
+    for r in ROWS:
+        L, pos = r["target_len"], r["needle_token_pos"]
+        assert abs(pos - r["depth"] / 100 * L) <= max(0.02 * L, 60), (r["_id"], pos)
+        code = code_of(r)
+        assert r["context"].count(code) == 1                 # only the needle holds the answer
+        assert r[f"choice_{r['answer']}"] == code
+        assert len({r[f"choice_{c}"] for c in "ABCD"}) == 4
+        assert r["question"].rstrip("?").split("code for the ")[1] in r["context"]
+
+
+def test_letters_are_balanced_overall_and_unrelated_to_depth():
+    assert collections.Counter(r["answer"] for r in ROWS) == {c: 30 for c in "ABCD"}
+    for d in P.DEPTHS:
+        assert len({r["answer"] for r in ROWS if r["depth"] == d}) > 1
+
+
+def test_same_seed_same_file_other_seed_differs():
+    assert P.build(docs(), FakeTok(), seed=0) == ROWS
+    assert P.build(docs(), FakeTok(), seed=1) != ROWS
+
+
+def test_eval_reads_a_data_file_and_records_it(run_eval, tmp_path, monkeypatch):
+    rows = [{**ROWS[0], "_id": f"p{i}", "context": "Some text. The storage code for the Varga chapel is 4831. More.",
+             "question": "What is the storage code for the Varga chapel?", "choice_A": "4831", "choice_B": "1111",
+             "choice_C": "2222", "choice_D": "3333", "answer": "A", "depth": 50, "target_len": 64,
+             "needle_token_pos": 11} for i in range(2)]
+    data = tmp_path / "planted.jsonl"
+    data.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    from datasets import load_dataset
+    monkeypatch.setattr(E, "load_dataset", load_dataset)      # the real JSON loader, not the fixture's fake
+    out = read(run_eval("--budget", "none", "--data_file", str(data)))
+    assert [r["_id"] for r in out] == ["p0", "p1"]
+    assert all(r["depth"] == 50 and r["target_len"] == 64 and r["needle_token_pos"] == 11 for r in out)
+    run = out[0]["run"]
+    assert run["data_file"] == "planted.jsonl" and run["data_sha256"] == E.file_sha256(str(data))
+    assert run["dataset_revision"] is None
+
+
+def test_longbench_settings_are_unchanged_so_old_files_still_resume(run_eval):
+    rows = read(run_eval("--budget", "none"))
+    assert "data_file" not in rows[0]["run"] and "data_sha256" not in rows[0]["run"]
+    assert "depth" not in rows[0]
+
+
+def row(i, judge_logits, answer="A", depth=None):
+    pred = "ABCD"[max(range(4), key=lambda k: judge_logits[k])]
+    r = {"_id": f"q{i}", "answer": answer, "pred": pred, "judge": pred == answer, "choice_logits": judge_logits,
+         "domain": "planted", "sub_domain": "s", "difficulty": "easy", "length": "short", "truncated": False,
+         "prompt_tokens": 100, "prefill_s": 1.0, "decode_s": 0.0}
+    return {**r, **({"depth": depth} if depth is not None else {})}
+
+
+def test_p_correct_scores_confidence_not_just_right_or_wrong():
+    assert abs(A.p_correct(row(0, [10, 0, 0, 0])) - 1.0) < 1e-3
+    assert abs(A.p_correct(row(0, [0, 0, 0, 0])) - 0.25) < 1e-9
+    base = {f"q{i}": row(i, [9, 0, 0, 0]) for i in range(4)}
+    cfg = {f"q{i}": row(i, [0.3, 0, 0, 0]) for i in range(4)}   # still right, far less sure
+    assert A.compare(base, cfg)["delta"] == 0
+    s = A.soft_compare(base, cfg)
+    assert s["n"] == 4 and s["delta"] < -50
+
+
+def test_depth_breakdown_only_when_rows_have_depth(tmp_path, capsys):
+    def write(name, rows):
+        p = tmp_path / name
+        p.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        return str(p)
+    planted = [row(i, [5, 0, 0, 0], depth=d) for i, d in enumerate([0, 0, 100, 100])]
+    lb = [row(i, [5, 0, 0, 0]) for i in range(4)]
+    A.main([write("x_full.jsonl", planted), write("x_r4.jsonl", planted), "--bootstraps", "100"])
+    out = capsys.readouterr().out
+    assert "By depth" in out and "Mean p(correct)" in out
+    A.main([write("y_full.jsonl", lb), write("y_r4.jsonl", lb), "--bootstraps", "100"])
+    out = capsys.readouterr().out
+    assert "By depth" not in out and "By target_len" not in out and "By document" in out

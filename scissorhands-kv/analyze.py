@@ -20,7 +20,8 @@ from collections import defaultdict
 
 from summarize import load_rows
 
-BREAKDOWNS = ("domain", "sub_domain", "difficulty", "length", "document")
+# depth and target_len exist only for make_planted.py questions; a breakdown no row has is skipped.
+BREAKDOWNS = ("domain", "sub_domain", "difficulty", "length", "document", "depth", "target_len")
 
 
 # ---------------------------------------------------------------- statistics
@@ -128,6 +129,22 @@ def savings(base, cfg):
     return out
 
 
+def p_correct(row):
+    """Probability on the right letter, from the A/B/C/D logits: a score out of 1 instead of right or wrong."""
+    return softmax(row["choice_logits"])["ABCD".index(row["answer"])]
+
+
+def soft_compare(base, cfg, n_boot=10000, seed=0):
+    """Paired mean p(correct), in points out of 100. None if either side has no logits."""
+    ids = sorted(i for i in base.keys() & cfg.keys() if base[i].get("choice_logits") and cfg[i].get("choice_logits"))
+    if not ids:
+        return None
+    b = [100 * p_correct(base[i]) for i in ids]
+    c = [100 * p_correct(cfg[i]) for i in ids]
+    return {"n": len(ids), "base": sum(b) / len(b), "score": sum(c) / len(c),
+            "delta": (sum(c) - sum(b)) / len(ids), "ci": bootstrap_ci([y - x for x, y in zip(b, c)], n_boot, seed)}
+
+
 def logit_shift(base, cfg):
     """How far the answer distribution moved. Far more sensitive than right or wrong, because it
     also sees changes that don't flip the answer. None if the rows have no logits."""
@@ -162,7 +179,7 @@ def reference_lines(rows):
 def group_value(row, field, max_len):
     if field == "document":
         return "truncated" if is_truncated(row, max_len) else "whole document"
-    return row[field]
+    return row.get(field)
 
 
 def breakdown(base, configs, field, max_len, n_boot=2000, seed=0):
@@ -205,6 +222,15 @@ def report(base_name, base, configs, a):
         print(f"{name:10s} {c['n']:4d} {c['acc']:6.1f} {c['delta']:+7.1f} {ci:>16s} "
               f"{c['lost']:5d} {c['gained']:6d} {c['p']:8.3f}  {verdict(*c['ci'], a.margin)}")
 
+    soft = {name: soft_compare(base, cfg, a.bootstraps, a.seed) for name, cfg in configs.items()}
+    if any(soft.values()):
+        print("\nMean p(correct), out of 100 (probability on the right letter; paired)")
+        print(f"{'config':10s} {'n':>4s} {'base':>6s} {'score':>6s} {'change':>7s} {'95% CI':>16s}")
+        for name, s in soft.items():
+            if s:
+                ci = "{:+.1f} to {:+.1f}".format(*s["ci"])
+                print(f"{name:10s} {s['n']:4d} {s['base']:6.1f} {s['score']:6.1f} {s['delta']:+7.1f} {ci:>16s}")
+
     print("\nStability: answers changed compared with the baseline")
     print(f"{'config':10s} {'changed':>8s} {'share':>7s} {'if right':>9s} {'if wrong':>9s}")
     for name, c in results.items():
@@ -228,6 +254,8 @@ def report(base_name, base, configs, a):
         print(f"{name:10s} {pct(s, 'time', 7)} {pct(s, 'energy', 7)} {pct(s, 'dynamic_energy', 8)} {pct(s, 'peak_gpu', 9)}")
 
     for field in BREAKDOWNS:
+        if field != "document" and all(r.get(field) is None for r in base.values()):
+            continue
         lines = breakdown(base, configs, field, a.max_len, seed=a.seed)
         print(f"\nBy {field}: change in points (lost/gained), {len(lines)} tests, Holm-corrected p")
         print(f"{'group':36s} {'n':>4s} {'base':>6s} {'config':>7s} {'change':>7s} {'lost':>5s} {'gained':>6s} "

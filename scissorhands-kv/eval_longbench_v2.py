@@ -18,6 +18,7 @@ Examples
   uv run python eval_longbench_v2.py --ratio 4 --only_untruncated --mode choice --out results/r4_whole.jsonl
 """
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -41,6 +42,10 @@ TEMPLATE_0SHOT = (
     "Choices:\n(A) $C_A$\n(B) $C_B$\n(C) $C_C$\n(D) $C_D$\n\n"
     'Format your response as follows: "The correct answer is (insert answer here)".'
 )
+
+
+# make_planted.py's extra fields, copied into each row so analyze.py can break results down by them
+PLANTED_FIELDS = ("depth", "target_len", "needle_token_pos")
 
 
 def build_prompt(ex):
@@ -152,15 +157,23 @@ def gpu_conditions():
         return {}
 
 
+def file_sha256(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
 def run_settings(a, model, ds):
     """Everything that can change a row's answer or cost. Rows with different settings can't share a file.
     --limit, --length, --difficulty and --only_untruncated only choose questions, so they aren't included."""
     keys = ("model", "dtype", "load_in_4bit", "max_len", "budget", "ratio", "history_window", "recent_window",
             "drop_frac", "layer_schedule", "prefill_chunk", "score_chunk", "policy", "mode", "max_new_tokens",
             "closed_book", "shuffle_choices", "fp32_attention")
-    return {**{k: getattr(a, k) for k in keys},
+    # Only when set: load_resume compares whole settings dicts, so a new key on every run would make
+    # every existing LongBench v2 results file refuse to resume.
+    data = {"data_file": os.path.basename(a.data_file), "data_sha256": file_sha256(a.data_file)} if a.data_file else {}
+    return {**{k: getattr(a, k) for k in keys}, **data,
             "model_revision": getattr(model.config, "_commit_hash", None) or a.model_revision,
-            "dataset_revision": dataset_revision(ds, a.dataset_revision),
+            "dataset_revision": None if a.data_file else dataset_revision(ds, a.dataset_revision),
             "gpu_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
             # the CUDA allocator setting changes time and energy (fragmentation retries), not answers
             "cuda_alloc_conf": os.environ.get("PYTORCH_CUDA_ALLOC_CONF")}
@@ -171,6 +184,8 @@ def parse_args():
     ap.add_argument("--model", default="Qwen/Qwen2.5-3B-Instruct")
     ap.add_argument("--model_revision", default=None, help="model commit to pin (default: latest)")
     ap.add_argument("--dataset_revision", default=None, help="LongBench v2 commit to pin (default: latest)")
+    ap.add_argument("--data_file", default=None,
+                    help="a .jsonl of questions in LongBench v2's format (e.g. from make_planted.py) instead of LongBench v2")
     ap.add_argument("--dtype", default="float16", choices=["float16", "bfloat16", "float32"],
                     help="T4 has no fast bf16: use float16")
     ap.add_argument("--load_in_4bit", action="store_true", help="bitsandbytes NF4 weights (e.g. 7B/8B on a T4)")
@@ -254,8 +269,11 @@ def main():
         forced = tok.encode("The correct answer is (", add_special_tokens=False)
         choice_ids = [tok.encode(c, add_special_tokens=False)[0] for c in "ABCD"]
 
-    ds = load_dataset("THUDM/LongBench-v2", split="train",
-                      **({"revision": a.dataset_revision} if a.dataset_revision else {}))
+    if a.data_file:
+        ds = load_dataset("json", data_files=a.data_file, split="train")
+    else:
+        ds = load_dataset("THUDM/LongBench-v2", split="train",
+                          **({"revision": a.dataset_revision} if a.dataset_revision else {}))
     run = run_settings(a, model, ds)
     sha = git_sha()
     done = set()
@@ -305,6 +323,7 @@ def main():
                 "answer": ex["answer"], "pred": pred, "judge": pred == ex["answer"],
                 "response": response, "error": err, "budget": B, "prompt_tokens": T, "truncated": truncated,
                 **({"choice_order": ex["choice_order"]} if a.shuffle_choices else {}),
+                **{k: ex[k] for k in PLANTED_FIELDS if ex.get(k) is not None},
                 **({k: (round(v, 3) if isinstance(v, float) else v) for k, v in vars(st).items()} if st else {}),
                 **gpu_conditions(), "git_sha": sha, "run": run,
             }
