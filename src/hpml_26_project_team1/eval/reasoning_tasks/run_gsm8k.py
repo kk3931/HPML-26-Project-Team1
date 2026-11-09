@@ -118,7 +118,7 @@ def run_eval(
     total_time = 0
     torch.manual_seed(0)
 
-    start_i, _, _ = get_ckpt_start_i(args.output_dir, run_id=0, batch_size=1)
+    start_i, _, _, _ = get_ckpt_start_i(args.output_dir, run_id=0, batch_size=1)
     for batch_i, inputs in enumerate(tokenized_data):
         if batch_i < start_i: continue
         begin = time.time()

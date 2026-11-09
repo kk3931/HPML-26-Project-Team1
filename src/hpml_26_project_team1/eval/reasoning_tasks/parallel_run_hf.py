@@ -24,6 +24,14 @@ def choose_task_config(model_size):
     return task_config
 
 
+def scoring_limit(limit, n_examples):
+    """Questions summary_results.py scores. VaSE's `limit` is scoring-only and is kept as-is
+    without --n_examples; with it, never score more questions than were generated."""
+    if n_examples is None:
+        return limit
+    return n_examples if limit <= 0 else min(limit, n_examples)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run tasks using subprocess.")
     parser.add_argument("--model_dir", type=str,
@@ -44,12 +52,15 @@ if __name__ == "__main__":
     parser.add_argument("--max_tokens", default="32768", type=str)
     parser.add_argument("--run_id", default=0, type=int)
     parser.add_argument("--run_end_id", type=int)
+    parser.add_argument("--n_examples", type=int, default=None,
+                        help="Use only the first n questions of each task (generation and scoring); default: all")
+    parser.add_argument("--zeus", action="store_true", help="measure GPU energy per batch with Zeus")
     parser.add_argument("--verbose", action="store_true", help="whether to print verbose information or not")
     args, _ = parser.parse_known_args()
     parser = expand_parser_for_methods(parser, args.sparsity_method)
     args = parser.parse_args()
 
-    limit = args.limit
+    limit = scoring_limit(args.limit, args.n_examples)
     num_gpus = args.num_gpus
     max_tokens = args.max_tokens
 
@@ -124,7 +135,16 @@ if __name__ == "__main__":
             # Build job queue over (rollout_id, data_shard) pairs
             num_data_parallel = num_gpus
             n_examples = task_config[task]["n_examples"]
+            if args.n_examples is not None:
+                n_examples = min(args.n_examples, n_examples)
             shard_size = n_examples // num_data_parallel
+
+            write_run_config(output_config_subdir, {
+                "model": model_dir, "task": task, "sparsity_method": sparsity_method,
+                "bs": bs, "total_run": total_run, "n_examples": n_examples,
+                "max_tokens": int(max_tokens), "attention_implementation": attention_implementation,
+                "cli_params": cli_params, "zeus": args.zeus,
+            })
 
             job_queue = deque()
             run_counter_start = args.run_id // bs
@@ -157,7 +177,7 @@ if __name__ == "__main__":
 
                     env = os.environ.copy()
                     cmd = [
-                        "python", "eval_hf.py",
+                        sys.executable, "eval_hf.py",
                         "--model_name_or_path", model_dir,
                         "--data_name", task,
                         "--batch_size", str(bs),
@@ -170,8 +190,12 @@ if __name__ == "__main__":
                         "--run_id", str(current_run_id),
                         "--max_tokens", str(max_tokens),
                     ] + cli_params
-                    if num_gpus > 1:
+                    # VaSE passes the question range only when sharding across GPUs; we also
+                    # pass it for --n_examples (otherwise a single-GPU run generates everything).
+                    if num_gpus > 1 or args.n_examples is not None:
                         cmd += ["--ex_start_i", str(ex_start_i), "--ex_end_i", str(ex_end_i)]
+                    if args.zeus:
+                        cmd.append("--zeus")
 
                     proc = subprocess.Popen(cmd, env=env)
                     active_procs[proc] = {"gpu_id": gpu_id, "run_id": current_run_id, "ex_start_i": ex_start_i}
@@ -181,7 +205,7 @@ if __name__ == "__main__":
 
             if task != "livecodebench": # remove this line at last
                 get_results_cmd = [
-                    "python", "summary_results.py",
+                    sys.executable, "summary_results.py",
                     "--model_name_or_path", model_dir,
                     "--data_name", task,
                     "--limit", str(limit),

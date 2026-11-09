@@ -19,6 +19,7 @@ from math import comb
 from my_utils import *
 from generation_utils import batch_exist_generate
 from typing import Optional, Tuple
+from energy_utils import EnergyMonitor
 
 
 def parse_args():
@@ -41,6 +42,7 @@ def parse_args():
     parser.add_argument("--use_batch_exist", action="store_true")
     parser.add_argument("--run_id", default=0, type=int)
     parser.add_argument("--verbose", action="store_true", help="whether to print verbose information or not")
+    parser.add_argument("--zeus", action="store_true", help="measure GPU energy per batch with Zeus")
     parser.add_argument("--ex_start_i", default=0, type=int, help="Start example index for data parallelism")
     parser.add_argument("--ex_end_i", default=None, type=int, help="End example index for data parallelism")
     args, _ = parser.parse_known_args()
@@ -87,6 +89,10 @@ def get_three_prompt(prompt_type, data_name):
 
 def infer(args):
         
+    monitor = None
+    if args.zeus:
+        print(f"Setting up energy monitor on GPU {args.rank}")
+        monitor = EnergyMonitor(gpu_index=args.rank)
     print(args)
     model_name_or_path = args.model_name_or_path
     print(f"current eval model: {model_name_or_path}")
@@ -130,9 +136,10 @@ def infer(args):
     completion_filename = f"completions_shard{args.ex_start_i}.jsonl" if is_data_parallel else "completions.jsonl"
     other_info_filename = f"other_info_shard{args.ex_start_i}.json" if is_data_parallel else "other_info.json"
 
-    start_i, generate_lens, batch_times = get_ckpt_start_i(
+    start_i, generate_lens, batch_times, batch_energy = get_ckpt_start_i(
         args.output_dir, args.run_id, args.batch_size,
         completion_filename, other_info_filename,
+        zeus=args.zeus,
     )
     if start_i >= len(examples):
         print(f"Already completed. Exit.")
@@ -163,6 +170,8 @@ def infer(args):
     batch_size = args.batch_size
 
 
+    # One energy measurement per batch (= one question x bs rollouts), shared by all
+    # run_{run_id+j} dirs of this batch, like batch_times. Restored on resume.
     for i in range(start_i, len(prompt_batch)):
         inputs = prompt_batch[i].to(device)
         batch_input_ids = inputs['input_ids'].expand(batch_size, -1)
@@ -170,6 +179,11 @@ def infer(args):
         if i == start_i: visualize_token(tokenizer, batch_input_ids[0])
 
         print("start batch: ", i, flush=True)
+        # Energy windows per batch: "batch" spans generation + postprocess (not the file
+        # writes below, which record it). Inside it: prefill/decode (from batch_exist_generate)
+        # and postprocess (token counting + detokenization).
+        phase_energy = {}
+        if monitor: monitor.begin("batch")
         begin = time.time()
         if args.use_batch_exist:
             outputs = batch_exist_generate(
@@ -179,6 +193,8 @@ def infer(args):
                 max_length = args.max_tokens,
                 do_sample=True,
                 verbose=args.verbose,
+                monitor=monitor,
+                energy_out=phase_energy,
                 **forward_kwargs,
             )
         else:
@@ -197,6 +213,7 @@ def infer(args):
         print("get output in batch: ", i, "time (min):", round(batch_time / 60), "output:", outputs.shape, outputs.device, flush=True)
         
 
+        if monitor: monitor.begin("postprocess")
         for j in range(len(outputs)):
             output_seq = outputs[j]
             output_tokens = (output_seq != eos_token_id).sum().item()
@@ -204,6 +221,13 @@ def infer(args):
             generate_lens[j].append(output_tokens - prompt_tokens)
 
         completions = tokenizer.batch_decode(outputs, skip_special_tokens=True)
+        if monitor:
+            phase_energy["postprocess"] = monitor.end("postprocess")
+            batch_energy.append({**monitor.end("batch"), **phase_energy})
+            e = batch_energy[-1]
+            print("energy in batch: ", i, f"total {e['gpu_energy_j']:.0f} J |",
+                  " | ".join(f"{p} {e[p]['gpu_energy_j']:.0f} J" for p in ("prefill", "decode", "postprocess") if p in e),
+                  flush=True)
         print("finish batch: ", i, flush=True)
 
         # Write after each batch
@@ -217,6 +241,8 @@ def infer(args):
                 "generate_lens": generate_lens[j],
                 "batch_times": batch_times,
             }
+            if monitor:
+                other_info["batch_energy"] = batch_energy
             with open(other_info_filepath, 'w') as f:
                 json.dump(other_info, f)
             with open(completion_filepath, 'a') as f:

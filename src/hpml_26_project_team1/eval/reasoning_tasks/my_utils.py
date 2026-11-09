@@ -131,8 +131,15 @@ def load_raw_gsm8k(tokenizer, n_samples, split, model_name): # for vllm
 
 def get_ckpt_start_i(output_dir, run_id, batch_size,
                      completion_filename="completions.jsonl",
-                     other_info_filename="other_info.json"):
-    """Return (start_i, generate_lens, batch_times) for resuming a run."""
+                     other_info_filename="other_info.json",
+                     zeus=False):
+    """Return (start_i, generate_lens, batch_times, batch_energy) for resuming a run.
+
+    batch_times and batch_energy hold one entry per completed batch and are shared by all
+    run_{run_id+j} dirs of the batch, so they are read from run_{run_id} only.
+    zeus (energy is being measured, --zeus): fail if the checkpoint has no batch_energy,
+    since the resumed run would otherwise record energy for only the new batches.
+    """
     completion_filepath = os.path.join(output_dir, f"run_{run_id}", completion_filename)
     lines = []
     if os.path.exists(completion_filepath):
@@ -146,6 +153,7 @@ def get_ckpt_start_i(output_dir, run_id, batch_size,
 
     generate_lens = [[] for _ in range(batch_size)]
     batch_times = []
+    batch_energy = []
     if start_i > 0:
         for j in range(batch_size):
             info_path = os.path.join(output_dir, f"run_{run_id + j}", other_info_filename)
@@ -154,8 +162,56 @@ def get_ckpt_start_i(output_dir, run_id, batch_size,
             generate_lens[j] = list(info['generate_lens'])
             if j == 0:
                 batch_times = list(info['batch_times'])
+                if zeus:
+                    if 'batch_energy' not in info:
+                        raise ValueError(
+                            f"{info_path} has no 'batch_energy' (written without energy measurement); "
+                            f"use a fresh output_dir instead of resuming it"
+                        )
+                    batch_energy = list(info['batch_energy'])
 
-    return start_i, generate_lens, batch_times
+    return start_i, generate_lens, batch_times, batch_energy
+
+
+def write_run_config(config_dir, params):
+    """Write config_dir/config.json: the generation parameters plus provenance.
+
+    If config.json already exists (resumed run), its params must match: results produced
+    with different settings must not be mixed in one directory.
+    """
+    import subprocess
+    from datetime import datetime, timezone
+
+    path = os.path.join(config_dir, "config.json")
+    params = json.loads(json.dumps(params))  # normalize (tuples -> lists) for comparison
+    if os.path.exists(path):
+        with open(path) as f:
+            existing = json.load(f)["params"]
+        if existing != params:
+            raise ValueError(f"{path} was written with different parameters:\n"
+                             f"  existing: {existing}\n  new:      {params}")
+        return
+
+    def run(cmd):
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True, check=True,
+                                  cwd=os.path.dirname(os.path.abspath(__file__))).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            return None
+
+    status = run(["git", "status", "--porcelain"])
+    record = {
+        "params": params,
+        "provenance": {
+            "git_commit": run(["git", "rev-parse", "HEAD"]),
+            "git_dirty": bool(status) if status is not None else None,
+            "gpu": run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader", "-i", "0"]),
+            "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        },
+    }
+    os.makedirs(config_dir, exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(record, f, indent=2)
 
 
 def visualize_token(tokenizer, tokens: list[int]):

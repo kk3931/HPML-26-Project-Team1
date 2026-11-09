@@ -12,12 +12,22 @@ def batch_exist_generate(
     max_length: int = 100,
     do_sample: bool = False,
     verbose: bool = False,
+    monitor=None,
+    energy_out: Optional[dict] = None,
     **model_kwargs,
 ):
     """
     Modified generation loop that dynamically adjusts batch size by filtering finished sequences
     and reorganizing the KV cache.
+
+    If `monitor` (an energy_utils.EnergyMonitor) is given, `energy_out` is filled with:
+      prefill:        energy of step 0 (forward over the full prompt + sampling the first token)
+      decode:         energy of steps 1..N (one token per active row; eviction happens here)
+      prefill_tokens: tokens processed in prefill (rows x prompt length)
+      decode_tokens:  tokens processed in decode (sum of active rows over decode steps)
     """
+    if monitor:
+        assert energy_out is not None, "pass energy_out={} to receive the measurements"
     # Initialize variables
     if model_kwargs.get('cache_implementation', None) == 'evict':
         cache_config = model_kwargs['cache_config'].copy()
@@ -45,7 +55,15 @@ def batch_exist_generate(
     if do_sample:
         top_p_warper = TopPLogitsWarper(top_p=generation_config.top_p, min_tokens_to_keep=1)
 
+    if monitor:
+        phase = "prefill"
+        decode_tokens = 0
+        monitor.begin("prefill")
+
     for step in range(max_length - generated.shape[1]):
+        if monitor and step > 0:
+            decode_tokens += cur_input.shape[0]  # one token per active row (shape only, no sync (~finished).sum().item())
+
         # Forward pass: get next token logits and updated past_key_values
         with torch.no_grad():
             outputs = model(
@@ -66,6 +84,12 @@ def batch_exist_generate(
             next_tokens = torch.multinomial(probs, num_samples=1)
         else:
             next_tokens = torch.argmax(logits, dim=-1, keepdim=True)
+
+        # Prefill ends once the first token is sampled; everything after is decode.
+        if monitor and step == 0:
+            energy_out["prefill"] = monitor.end("prefill")
+            phase = "decode"
+            monitor.begin("decode")
 
         # Update the kv cache with the new keys and values.
         current_cache = outputs.past_key_values
@@ -106,5 +130,11 @@ def batch_exist_generate(
 
         # Prepare the next input tokens using the updated mapping.
         cur_input = generated[cur_to_orig, -1:].clone()
+
+    if monitor:
+        energy_out[phase] = monitor.end(phase)  # closes decode (or prefill if the loop never ran)
+        energy_out.setdefault("decode", {"time_s": 0.0, "gpu_energy_j": 0.0})
+        energy_out["prefill_tokens"] = input_ids.shape[0] * input_ids.shape[1]
+        energy_out["decode_tokens"] = decode_tokens
 
     return generated

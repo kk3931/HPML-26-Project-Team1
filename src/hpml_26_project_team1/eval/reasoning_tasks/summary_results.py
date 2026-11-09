@@ -13,6 +13,7 @@ from Utils.math_normalization import *
 from Utils.grader import *
 from Utils.livecodebench import compute_scores as livecodebench_compute_scores
 from parallel_run_hf import choose_task_config
+from energy_utils import summarize_energy, format_energy_summary
 import pickle
 import subprocess
 
@@ -36,15 +37,22 @@ def merge_shard_files(output_runnum_subdir):
         key=lambda f: int(re.search(r'shard(\d+)', f).group(1))
     )
 
-    merged_lens, merged_batch_times = [], []
+    merged_lens, merged_batch_times, merged_batch_energy = [], [], []
+    has_energy = True
     for info_file in info_files:
         with open(info_file, 'r') as f:
             info = json.load(f)
         merged_lens.extend(info['generate_lens'])
         merged_batch_times.extend(info.get('batch_times', []))
+        if 'batch_energy' in info:
+            merged_batch_energy.extend(info['batch_energy'])
+        else:
+            has_energy = False  # a shard without energy: don't write a partial list
     merged_info = {}
     merged_info['generate_lens'] = merged_lens
     merged_info['batch_times'] = merged_batch_times
+    if has_energy:
+        merged_info['batch_energy'] = merged_batch_energy
     with open(os.path.join(output_runnum_subdir, "other_info.json"), 'w') as f:
         json.dump(merged_info, f)
 
@@ -98,6 +106,21 @@ def infer(args):
         else:
             total_time += info['total_time'] * 60  # min -> sec
 
+    # Energy: like batch_times, batch_energy is shared within a bs-group, so read it once per
+    # group (from its first run). Batch b of a group is question b, so [:limit] keeps energy
+    # on the same questions that are scored below. None if any group lacks energy.
+    energy_by_group = {}  # first run_id of the group -> per-question energy records
+    for run_i in range(0, args.total_run, bs):
+        with open(os.path.join(args.output_dir, f"run_{run_i}", "other_info.json"), 'r') as f:
+            records = json.load(f).get('batch_energy')
+        if records is None:
+            energy_by_group = None
+            break
+        energy_by_group[run_i] = records[:limit] if limit > 0 else records
+    group_batch_energy = None if energy_by_group is None else [r for rs in energy_by_group.values() for r in rs]
+    energy_generated_tokens = 0  # generated tokens on the scored questions, all rollouts
+    scored_generate_lens = {}    # run_id -> generate_lens of the scored questions
+
     generate_lens_list = []
     no_ans_list = []
     total_is_correct_arr = np.zeros((args.total_run, len(examples)), dtype=bool)
@@ -122,6 +145,8 @@ def infer(args):
             other_info = json.load(f)
 
         generate_lens = other_info['generate_lens']
+        scored_generate_lens[run_i] = generate_lens[:limit] if limit > 0 else generate_lens
+        energy_generated_tokens += sum(scored_generate_lens[run_i])
 
         print(f"Successfully loaded run{run_i}!")
 
@@ -193,6 +218,20 @@ def infer(args):
     print(f"Total time (min): {total_time/60:.1f}")
     print(f"Average token per sec: {round(average_token_per_sec)}")
 
+    energy_lines = []
+    energy_metrics = None
+    if group_batch_energy:
+        energy_metrics = summarize_energy(
+            group_batch_energy,
+            generated_tokens=energy_generated_tokens,
+            n_correct=int(total_is_correct_arr.sum()),
+        )
+        energy_lines = format_energy_summary(energy_metrics)
+    else:
+        print("No batch_energy in other_info: energy metrics skipped")
+    for line in energy_lines:
+        print(line)
+
     overall_summary_filepath = os.path.join(args.output_dir, "overall_summary.txt")
     with open(overall_summary_filepath, "w") as f:
         f.write(f"# Examples: {len(examples)}\n")
@@ -204,11 +243,47 @@ def infer(args):
         f.write(f"Max generate length: {max_generate_len}\n")
         f.write(f"Total time (min): {total_time/60:.1f}\n")
         f.write(f"Average token per sec: {round(average_token_per_sec)}\n")
+        for line in energy_lines:
+            f.write(line + "\n")
         f.write("\n")
 
 
     np.save(os.path.join(args.output_dir, "total_is_correct_arr.npy"), total_is_correct_arr)
+
+    # Machine-readable outputs for plotting (overall_summary.txt is for humans/aggregate).
+    with open(os.path.join(args.output_dir, "metrics.json"), "w") as f:
+        json.dump({
+            "n_examples": len(examples),
+            "total_run": args.total_run,
+            "acc_mean": float(Acc_list.mean()),
+            "acc_per_run": [float(a) for a in Acc_list],
+            "no_ans_count": avg_no_ans_cnt,
+            "avg_generate_len": average_generate_len,
+            "max_generate_len": max_generate_len,
+            "total_time_s": total_time,
+            "energy": energy_metrics,
+        }, f, indent=2)
+    write_per_question(os.path.join(args.output_dir, "per_question.jsonl"),
+                       total_is_correct_arr, scored_generate_lens, energy_by_group, bs)
     print("Results saved to ", overall_summary_filepath)
+
+
+def write_per_question(path, total_is_correct_arr, scored_generate_lens, energy_by_group, bs):
+    """One row per (run group, question): its energy record (shared by the group's rollouts)
+    plus correctness and generated length of each rollout. energy_by_group may be None."""
+    total_run, n_questions = total_is_correct_arr.shape
+    with open(path, "w") as f:
+        for group_start in range(0, total_run, bs):
+            for q in range(n_questions):
+                runs = range(group_start, min(group_start + bs, total_run))
+                row = {
+                    "question": q,
+                    "run_group": group_start,
+                    "correct": [bool(total_is_correct_arr[r, q]) for r in runs],
+                    "generate_len": [scored_generate_lens[r][q] for r in runs],
+                    "energy": energy_by_group[group_start][q] if energy_by_group else None,
+                }
+                f.write(json.dumps(row) + "\n")
 
 
 
