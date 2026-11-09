@@ -6,6 +6,8 @@
 # BUDGETS="4000 8000": fixed-budget runs (--budget B) after the ratio runs. POLICY=random|recent: the eviction
 # rule for every compressed run (default scissorhands; other policies get a _<policy> file suffix).
 # FULL=0 skips the full-cache run, e.g. when another VM already ran the reference.
+# DATA_FILE=data/planted_v1.jsonl: questions from that file (--data_file) instead of LongBench v2; its name goes in
+# the file tag and EXPECT defaults to its line count. CLOSED_BOOK=1 adds a closed-book run (_closedbook file).
 # EXPECT is the usable rows each run must reach (default: LIMIT, or else all 503 questions).
 # ONLY_UNTRUNCATED=1 needs it set, because how many questions fit depends on the tokenizer and MAX_LEN.
 # Exits 0 and writes the summary only if the whole sweep finished. Rerun it to resume.
@@ -27,15 +29,22 @@ EXPECT="${EXPECT:-}"
 BUDGETS="${BUDGETS:-}"
 POLICY="${POLICY:-scissorhands}"
 FULL="${FULL:-1}"
+DATA_FILE="${DATA_FILE:-}"
+CLOSED_BOOK="${CLOSED_BOOK:-}"
 if [ -n "$ONLY_UNTRUNCATED" ] && [ -z "$EXPECT" ]; then
   echo "ONLY_UNTRUNCATED=1 needs EXPECT, the number of questions that fit (116 for Qwen2.5 at 32000)" >&2
   exit 2
+fi
+if [ -n "$DATA_FILE" ]; then
+  if [ ! -f "$DATA_FILE" ]; then echo "DATA_FILE $DATA_FILE not found (run make_planted.py first)" >&2; exit 2; fi
+  if [ -z "$EXPECT" ] && [ -z "$LIMIT" ]; then EXPECT=$(wc -l < "$DATA_FILE" | tr -d " "); fi
 fi
 EXPECT="${EXPECT:-${LIMIT:-503}}"
 
 # Each kind of run gets its own files, so a smoke run can't be mistaken for part of a full sweep.
 TAG=$(basename "$MODEL")_${MAX_LEN}_${MODE}
 ARGS=(--model "$MODEL" --max_len "$MAX_LEN" --mode "$MODE")
+if [ -n "$DATA_FILE" ]; then TAG+=_$(basename "$DATA_FILE" .jsonl); ARGS+=(--data_file "$DATA_FILE"); fi
 if [ -n "$LOAD_IN_4BIT" ]; then TAG+=_4bit; ARGS+=(--load_in_4bit); fi
 if [ -n "$ONLY_UNTRUNCATED" ]; then TAG+=_whole; ARGS+=(--only_untruncated); fi
 if [ -n "$SHUFFLE" ]; then TAG+=_shuf; ARGS+=(--shuffle_choices); fi
@@ -50,13 +59,15 @@ if [ "$RATIOS" = "none" ]; then RATIOS=""; if [ -z "$BUDGETS" ]; then S+="_fullo
 elif [ "$RATIOS" != "2 3 4 5" ]; then S+="_r${RATIOS// /-}"; fi
 if [ -n "$BUDGETS" ]; then S+="_b${BUDGETS// /-}"; fi
 if [ -n "$RATIOS$BUDGETS" ]; then S+="$PSUF"; fi
+if [ -n "$CLOSED_BOOK" ]; then S+="_cb"; fi
 SUMMARY="results/${TAG}${S}_summary.txt"
 
 FILES=()
 if [ "$FULL" != "0" ]; then FILES+=("results/${TAG}_full.jsonl"); fi
+if [ -n "$CLOSED_BOOK" ]; then FILES+=("results/${TAG}_closedbook.jsonl"); fi
 for R in $RATIOS; do FILES+=("results/${TAG}_r${R}${PSUF}.jsonl"); done
 for B in $BUDGETS; do FILES+=("results/${TAG}_b${B}${PSUF}.jsonl"); done
-if [ ${#FILES[@]} -eq 0 ]; then echo "nothing to run: FULL=0 with no RATIOS or BUDGETS" >&2; exit 2; fi
+if [ ${#FILES[@]} -eq 0 ]; then echo "nothing to run: FULL=0 with no RATIOS, BUDGETS or CLOSED_BOOK" >&2; exit 2; fi
 
 PY="uv run --frozen python"
 complete() { $PY summarize.py --expect "$EXPECT" "${FILES[@]}"; }
@@ -70,6 +81,9 @@ mkdir -p results logs
 rm -f "$SUMMARY"
 if [ "$FULL" != "0" ]; then
   $PY eval_longbench_v2.py "${ARGS[@]}" --budget none --out "results/${TAG}_full.jsonl" 2>&1 | tee "logs/${TAG}_full.log"
+fi
+if [ -n "$CLOSED_BOOK" ]; then
+  $PY eval_longbench_v2.py "${ARGS[@]}" --budget none --closed_book --out "results/${TAG}_closedbook.jsonl" 2>&1 | tee "logs/${TAG}_closedbook.log"
 fi
 
 for R in $RATIOS; do

@@ -255,6 +255,35 @@ def test_watchdog_passes_shuffle_through(e):
     assert "Qwen2.5-3B-Instruct_32000_choice_shuf_limit4_r10.jsonl" in e.results()
 
 
+def planted(e, rows=4):
+    (e.repo / "data").mkdir(exist_ok=True)
+    (e.repo / "data/planted_v1.jsonl").write_text("{}\n" * rows)
+
+
+def test_data_file_and_closed_book_get_their_own_files_and_expect_the_files_rows(e):
+    assert e.run_sweep(MODE="choice", RATIOS="none", DATA_FILE="data/planted_v1.jsonl").returncode == 2  # missing
+    planted(e)
+    r = e.run_sweep(MODE="choice", RATIOS="none", DATA_FILE="data/planted_v1.jsonl", CLOSED_BOOK=1)
+    assert r.returncode == 0, r.stdout + r.stderr                   # 4 rows each satisfies EXPECT = 4 lines
+    tag = "Qwen2.5-3B-Instruct_32000_choice_planted_v1"
+    assert e.results() == sorted([f"{tag}_full.jsonl", f"{tag}_closedbook.jsonl", f"{tag}_fullonly_cb_summary.txt"])
+    calls = e.read("eval_calls").splitlines()
+    assert len(calls) == 2 and all("--data_file data/planted_v1.jsonl" in c for c in calls)
+    assert "--closed_book" not in calls[0] and "--closed_book" in calls[1]
+    planted(e, rows=5)                                              # a longer file: the runs are no longer complete
+    assert e.run_sweep("--check", MODE="choice", RATIOS="none", DATA_FILE="data/planted_v1.jsonl",
+                       CLOSED_BOOK=1).returncode != 0
+
+
+def test_watchdog_passes_data_file_and_closed_book_through(e):
+    planted(e)
+    r = e.watchdog(MODE="choice", RATIOS="5", POLICY="random", DATA_FILE="data/planted_v1.jsonl", CLOSED_BOOK=1, LIMIT="")
+    assert r.returncode == 0, r.stdout + r.stderr
+    tag = "Qwen2.5-3B-Instruct_32000_choice_planted_v1"
+    assert e.results() == sorted([f"{tag}_full.jsonl", f"{tag}_closedbook.jsonl", f"{tag}_r5_random.jsonl",
+                                  f"{tag}_r5_random_cb_summary.txt"])
+
+
 def test_full_zero_with_nothing_else_is_refused(e):
     assert e.run_sweep(LIMIT=4, MODE="choice", RATIOS="none", FULL=0).returncode == 2
 
