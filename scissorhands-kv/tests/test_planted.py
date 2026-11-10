@@ -85,6 +85,7 @@ def test_eval_reads_a_data_file_and_records_it(run_eval, tmp_path, monkeypatch):
 def test_longbench_settings_are_unchanged_so_old_files_still_resume(run_eval):
     rows = read(run_eval("--budget", "none"))
     assert "data_file" not in rows[0]["run"] and "data_sha256" not in rows[0]["run"]
+    assert "keep_first" not in rows[0]["run"]
     assert "depth" not in rows[0]
 
 
@@ -119,3 +120,26 @@ def test_depth_breakdown_only_when_rows_have_depth(tmp_path, capsys):
     A.main([write("y_full.jsonl", lb), write("y_r4.jsonl", lb), "--bootstraps", "100"])
     out = capsys.readouterr().out
     assert "By depth" not in out and "By target_len" not in out and "By document" in out
+
+
+def test_keep_first_is_recorded_when_set(run_eval):
+    rows = read(run_eval("--ratio", "2", "--keep_first", "2"))
+    assert rows[0]["run"]["keep_first"] == 2
+
+
+def test_needle_positions_point_at_the_answer_code():
+    import pytest
+    try:
+        from transformers import AutoTokenizer
+        tok = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-3B-Instruct", local_files_only=True)
+    except Exception:
+        pytest.skip("Qwen2.5-3B tokenizer not cached")
+    ex = next(r for r in ROWS if r["target_len"] == P.LENGTHS[0] and r["depth"] == 40)
+    ids, truncated = E.encode(tok, E.build_prompt(ex), 32000)
+    pos = E.needle_positions(tok, ex, ids, truncated)
+    assert pos and pos == list(range(pos[0], pos[-1] + 1))
+    assert tok.decode(ids[0, pos]).strip() == code_of(ex)
+    # the first occurrence is the needle, before the options that repeat the code
+    assert pos[-1] < ids.shape[1] - 50
+    assert E.needle_positions(tok, {**ex, "needle_token_pos": None}, ids, truncated) is None
+    assert E.needle_positions(tok, ex, ids, True) is None

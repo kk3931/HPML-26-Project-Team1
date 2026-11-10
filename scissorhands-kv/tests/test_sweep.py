@@ -401,3 +401,20 @@ def test_autostop_waits_while_a_sweep_is_running(e):
         subprocess.run([BASH, str(e.repo / "deploy/vm_autostop.sh")], env=e.env(AUTOSTOP_IDLE_S=120),
                        capture_output=True, text=True, timeout=3)
     assert not e.has("shutdown")
+
+
+def test_keep_first_adds_a_sink_suffix_and_the_flag_to_compressed_runs_only(e):
+    r = e.run_sweep(LIMIT=4, MODE="choice", RATIOS="5", POLICY="recent", KEEP_FIRST=4)
+    assert r.returncode == 0, r.stdout + r.stderr
+    tag = "Qwen2.5-3B-Instruct_32000_choice_limit4"
+    assert e.results() == sorted([f"{tag}_full.jsonl", f"{tag}_r5_recent_sink4.jsonl",
+                                  f"{tag}_r5_recent_sink4_summary.txt"])
+    calls = e.read("eval_calls").splitlines()
+    assert "--keep_first" not in calls[0] and "--keep_first 4" in calls[1] and "--policy recent" in calls[1]
+
+
+def test_watchdog_passes_keep_first_through(e):
+    r = e.watchdog(MODE="choice", RATIOS="5", FULL=0, KEEP_FIRST=4)
+    assert r.returncode == 0, r.stdout + r.stderr
+    tag = "Qwen2.5-3B-Instruct_32000_choice_limit4"
+    assert e.results() == sorted([f"{tag}_r5_sink4.jsonl", f"{tag}_nofull_r5_sink4_summary.txt"])

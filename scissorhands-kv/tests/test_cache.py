@@ -191,3 +191,49 @@ import pytest  # noqa: E402
 @pytest.mark.parametrize("arch", ["qwen2", "llama"])
 def test_tiny_models(arch):
     run_model_tests(f"tiny-random-{arch}", "cuda" if torch.cuda.is_available() else "cpu")
+
+
+@pytest.mark.parametrize("policy", ["scissorhands", "random", "recent"])
+def test_keep_first_protects_the_first_tokens_under_every_policy(policy):
+    torch.manual_seed(0)
+    b, H, Hkv, d, n = 1, 4, 2, 16, 64
+    cfg = ScissorhandsConfig(budget=32, history_window=20, recent_window=4, drop_frac=0.5, policy=policy,
+                             keep_first=3)
+    c = ScissorhandsCache(1, H, Hkv, d, cfg)
+    pos = torch.arange(n)
+    c.append(0, torch.randn(b, Hkv, n, d), torch.randn(b, Hkv, n, d), pos)
+    c.record_queries(0, torch.randn(b, H, n, d), pos)
+    c.maybe_compress(0, current_pos=n - 1)
+    for h in range(Hkv):
+        kept = c.layers[0].pos[0, h].tolist()
+        assert len(kept) <= 32 and all(j in kept for j in (0, 1, 2)), (policy, kept)
+        assert all(j in kept for j in range(n - 4, n)), (policy, kept)
+    if policy == "recent":   # without keep_first, recent eviction drops the start
+        c0 = ScissorhandsCache(1, H, Hkv, d, ScissorhandsConfig(budget=32, recent_window=4, policy="recent"))
+        c0.append(0, torch.randn(b, Hkv, n, d), torch.randn(b, Hkv, n, d), pos)
+        c0.maybe_compress(0, current_pos=n - 1)
+        assert 0 not in c0.layers[0].pos[0, 0].tolist()
+
+
+def test_keep_first_raises_the_budget_floor():
+    from scissorhands.cache import min_budget
+    with pytest.raises(ValueError):
+        ScissorhandsConfig(budget=min_budget(10, 0.5), recent_window=10, keep_first=4)
+    ScissorhandsConfig(budget=min_budget(14, 0.5), recent_window=10, keep_first=4)
+    with pytest.raises(ValueError):
+        ScissorhandsConfig(budget=100, keep_first=-1)
+
+
+def test_seen_share_reports_what_the_last_pass_attended_over():
+    b, H, Hkv, d = 1, 2, 2, 8
+    c = ScissorhandsCache(2, H, Hkv, d, ScissorhandsConfig(budget=8, recent_window=2, policy="recent"))
+    assert c.seen_share([1]) is None                      # nothing attended yet
+    for layer in range(2):
+        c.append(layer, torch.randn(b, Hkv, 12, d), torch.randn(b, Hkv, 12, d), torch.arange(12))
+    assert c.seen_share([1, 2]) == 1.0                    # the pass saw all 12 before compressing
+    for layer in range(2):
+        c.maybe_compress(layer, current_pos=11)           # recent keeps 8..11 at most; 1 is gone
+        c.append(layer, torch.randn(b, Hkv, 2, d), torch.randn(b, Hkv, 2, d), torch.arange(12, 14))
+    assert c.seen_share([1]) == 0.0
+    assert c.seen_share([11, 12]) == 1.0
+    assert c.seen_share([]) is None

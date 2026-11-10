@@ -5,6 +5,7 @@
 # Env knobs: MODEL, MAX_LEN, MODE (generate|choice), LIMIT, RATIOS (or "none"), LOAD_IN_4BIT=1, ONLY_UNTRUNCATED=1, EXPECT, SHUFFLE=1 (reorder each question's options, _shuf files)
 # BUDGETS="4000 8000": fixed-budget runs (--budget B) after the ratio runs. POLICY=random|recent: the eviction
 # rule for every compressed run (default scissorhands; other policies get a _<policy> file suffix).
+# KEEP_FIRST=4: never evict the first 4 tokens (attention sinks) in compressed runs; files get a _sink4 suffix.
 # FULL=0 skips the full-cache run, e.g. when another VM already ran the reference.
 # DATA_FILE=data/planted_v1.jsonl: questions from that file (--data_file) instead of LongBench v2; its name goes in
 # the file tag and EXPECT defaults to its line count. CLOSED_BOOK=1 adds a closed-book run (_closedbook file).
@@ -28,6 +29,7 @@ SHUFFLE="${SHUFFLE:-}"
 EXPECT="${EXPECT:-}"
 BUDGETS="${BUDGETS:-}"
 POLICY="${POLICY:-scissorhands}"
+KEEP_FIRST="${KEEP_FIRST:-}"
 FULL="${FULL:-1}"
 DATA_FILE="${DATA_FILE:-}"
 CLOSED_BOOK="${CLOSED_BOOK:-}"
@@ -52,6 +54,7 @@ if [ -n "$LIMIT" ]; then TAG+=_limit$LIMIT; ARGS+=(--limit "$LIMIT"); fi
 PSUF=""
 if [ "$POLICY" != "scissorhands" ]; then PSUF="_$POLICY"; fi
 COMP_ARGS=(--policy "$POLICY")
+if [ -n "$KEEP_FIRST" ] && [ "$KEEP_FIRST" != 0 ]; then PSUF+="_sink$KEEP_FIRST"; COMP_ARGS+=(--keep_first "$KEEP_FIRST"); fi
 # The summary's name says which runs it covers. RATIOS=none: no ratio runs (an empty RATIOS falls back to the default above).
 S=""
 if [ "$FULL" = "0" ]; then S+="_nofull"; fi

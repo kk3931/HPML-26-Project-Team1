@@ -53,6 +53,9 @@ class GenStats:
     compress_s: float = 0.0                      # part of prefill_s + decode_s spent in Algorithm 2
     evict_tie_share: Optional[float] = None      # share of evicted tokens that tied with the worst kept
     kept_by_position: Optional[List[float]] = None  # share of tokens kept per tenth of the sequence
+    # Share of (layer, KV head) pairs whose answer pass attended over every `watch_positions` token
+    # (e.g. a planted needle's answer code); None if no positions were given.
+    needle_seen: Optional[float] = None
     choice_logits: Optional[List[float]] = None  # A/B/C/D logits in choice mode
     # Zeus energy (Joules); None when energy measurement is off/unavailable
     energy_prefill_j: Optional[float] = None
@@ -139,7 +142,8 @@ class ScissorhandsLM:
     def generate(self, input_ids: torch.Tensor, sh_cfg: ScissorhandsConfig,
                  max_new_tokens: int = 128, prefill_chunk: int = 512,
                  stop_ids: Optional[List[int]] = None, forced_prefix: Optional[List[int]] = None,
-                 choice_token_ids: Optional[List[int]] = None, meter=None):
+                 choice_token_ids: Optional[List[int]] = None, meter=None,
+                 watch_positions: Optional[List[int]] = None):
         """Greedy decoding. If choice_token_ids is given, returns the argmax over those
         ids at the first step after the (optional) forced prefix instead of generating.
         `meter` (scissorhands.energy.EnergyMeter) records Zeus energy for prefill, decode
@@ -165,6 +169,8 @@ class ScissorhandsLM:
         if self.device.type == "cuda":
             torch.cuda.synchronize()
         stats.prefill_s = time.perf_counter() - t0
+        if watch_positions:
+            stats.needle_seen = cache.seen_share(watch_positions)
         e_pre = meter.end("prefill") if meter else {}
         # In choice mode nothing is decoded, so a decode window would only read counter noise.
         measure_decode = meter is not None and choice_token_ids is None

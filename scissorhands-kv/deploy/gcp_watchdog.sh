@@ -5,7 +5,7 @@
 # sweep ends. Rerun it to pick up where it left off.
 #   PROJECT=my-proj ZONE=us-west1-b VM=scissorhands-t4-spot MODE=choice ./deploy/gcp_watchdog.sh
 # Sweep settings, passed on to run_sweep.sh: MODEL, MAX_LEN, MODE, RATIOS, BUDGETS, POLICY, FULL, LIMIT, LOAD_IN_4BIT,
-# ONLY_UNTRUNCATED, EXPECT, SHUFFLE, DATA_FILE, CLOSED_BOOK
+# ONLY_UNTRUNCATED, EXPECT, SHUFFLE, DATA_FILE, CLOSED_BOOK, KEEP_FIRST
 # Exits 0 only if the sweep finished and its results were copied.
 set -uo pipefail
 PROJECT="${PROJECT:-$(gcloud config get-value project 2>/dev/null)}"
@@ -22,6 +22,7 @@ SHUFFLE="${SHUFFLE:-}"
 EXPECT="${EXPECT:-}"
 BUDGETS="${BUDGETS:-}"
 POLICY="${POLICY:-scissorhands}"
+KEEP_FIRST="${KEEP_FIRST:-}"
 FULL="${FULL:-1}"
 DATA_FILE="${DATA_FILE:-}"
 CLOSED_BOOK="${CLOSED_BOOK:-}"
@@ -29,7 +30,7 @@ MAX_FAILS="${MAX_FAILS:-5}"                    # sweep exits without finishing, 
 FAIL_LIMIT="${FAIL_LIMIT:-3600}"               # seconds of SSH or gcloud errors before giving up
 export PROJECT ZONE VM
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SWEEP_ENV="MODEL=$MODEL MAX_LEN=$MAX_LEN MODE=$MODE RATIOS=\"$RATIOS\" BUDGETS=\"$BUDGETS\" POLICY=$POLICY FULL=$FULL LIMIT=$LIMIT LOAD_IN_4BIT=$LOAD_IN_4BIT ONLY_UNTRUNCATED=$ONLY_UNTRUNCATED SHUFFLE=$SHUFFLE EXPECT=$EXPECT DATA_FILE=$DATA_FILE CLOSED_BOOK=$CLOSED_BOOK"
+SWEEP_ENV="MODEL=$MODEL MAX_LEN=$MAX_LEN MODE=$MODE RATIOS=\"$RATIOS\" BUDGETS=\"$BUDGETS\" POLICY=$POLICY FULL=$FULL LIMIT=$LIMIT LOAD_IN_4BIT=$LOAD_IN_4BIT ONLY_UNTRUNCATED=$ONLY_UNTRUNCATED SHUFFLE=$SHUFFLE EXPECT=$EXPECT DATA_FILE=$DATA_FILE CLOSED_BOOK=$CLOSED_BOOK KEEP_FIRST=$KEEP_FIRST"
 AUTOSTOP="tmux has-session -t autostop 2>/dev/null || tmux new -d -s autostop 'bash ~/scissorhands-kv/deploy/vm_autostop.sh'"
 ERR="$(mktemp)"
 trap 'rm -f "$ERR"' EXIT

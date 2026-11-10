@@ -55,6 +55,26 @@ def build_prompt(ex):
             .replace("$C_C$", ex["choice_C"].strip()).replace("$C_D$", ex["choice_D"].strip()))
 
 
+def needle_positions(tok, ex, ids, truncated):
+    """Token positions of a planted needle's answer code in `ids`, or None (not planted, truncated, or the
+    tokenizer can't map characters to tokens). The code appears only in the needle before the options
+    (make_planted.py checks), so its first occurrence in the prompt is the needle's."""
+    if ex.get("needle_token_pos") is None or truncated or not tok.chat_template:
+        return None
+    try:
+        code = ex["choice_" + ex["answer"]].strip()
+        text = tok.apply_chat_template([{"role": "user", "content": build_prompt(ex)}],
+                                       add_generation_prompt=True, tokenize=False)
+        enc = tok(text, add_special_tokens=False, return_offsets_mapping=True)
+        if list(enc["input_ids"]) != ids[0].tolist():
+            return None
+        c = text.find(code)
+        pos = [i for i, (s, e) in enumerate(enc["offset_mapping"]) if s < c + len(code) and e > c]
+        return pos if c >= 0 and pos else None
+    except (NotImplementedError, KeyError, TypeError, ValueError):
+        return None
+
+
 def extract_answer(response: str):
     response = response.replace("*", "")
     m = re.search(r"The correct answer is \(([A-D])\)", response)
@@ -171,6 +191,8 @@ def run_settings(a, model, ds):
     # Only when set: load_resume compares whole settings dicts, so a new key on every run would make
     # every existing LongBench v2 results file refuse to resume.
     data = {"data_file": os.path.basename(a.data_file), "data_sha256": file_sha256(a.data_file)} if a.data_file else {}
+    if a.keep_first:
+        data["keep_first"] = a.keep_first
     return {**{k: getattr(a, k) for k in keys}, **data,
             "model_revision": getattr(model.config, "_commit_hash", None) or a.model_revision,
             "dataset_revision": None if a.data_file else dataset_revision(ds, a.dataset_revision),
@@ -202,6 +224,8 @@ def parse_args():
                     help="history queries scored per block during compression (memory knob)")
     ap.add_argument("--policy", default="scissorhands", choices=POLICIES,
                     help="what to evict: scissorhands, or a baseline: random, recent (keep the last B)")
+    ap.add_argument("--keep_first", type=int, default=0,
+                    help="never evict the first N tokens (attention sinks), under any policy")
     ap.add_argument("--fp32_attention", action="store_true", help="run the prefill softmax in fp32")
     ap.add_argument("--closed_book", action="store_true",
                     help="remove the document, to see what the model can answer without reading it")
@@ -238,7 +262,7 @@ def parse_args():
 def eviction_config(a, budget):
     return ScissorhandsConfig(budget=budget, history_window=a.history_window, recent_window=a.recent_window,
                               drop_frac=a.drop_frac, layer_schedule=a.layer_schedule,
-                              score_chunk=a.score_chunk, policy=a.policy)
+                              score_chunk=a.score_chunk, policy=a.policy, keep_first=a.keep_first)
 
 
 def main():
@@ -301,12 +325,13 @@ def main():
                 skipped += 1
                 continue
             T = ids.shape[1]
-            B = max(math.ceil(T / a.ratio), min_budget(a.recent_window, a.drop_frac)) if a.ratio else a.fixed_budget
+            B = max(math.ceil(T / a.ratio), min_budget(a.recent_window + a.keep_first, a.drop_frac)) if a.ratio else a.fixed_budget
             cfg = eviction_config(a, B)
             try:
                 out_ids, choice, st = lm.generate(ids, cfg, max_new_tokens=a.max_new_tokens,
                                                   prefill_chunk=a.prefill_chunk, stop_ids=list(stop_ids),
-                                                  forced_prefix=forced, choice_token_ids=choice_ids, meter=meter)
+                                                  forced_prefix=forced, choice_token_ids=choice_ids, meter=meter,
+                                                  watch_positions=needle_positions(tok, ex, ids, truncated))
                 err = None
             except torch.cuda.OutOfMemoryError:
                 meter.cancel_open()

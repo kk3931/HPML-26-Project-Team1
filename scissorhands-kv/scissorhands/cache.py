@@ -54,18 +54,19 @@ class ScissorhandsConfig:
     score_chunk: int = 128            # history queries processed per block when scoring (memory knob)
     policy: str = "scissorhands"      # which tokens to evict; "random" and "recent" (keep-last-B) are baselines
     seed: int = 0                     # for policy="random"
+    keep_first: int = 0               # the first N tokens of the sequence are never evicted (attention sinks)
 
     def __post_init__(self):
         if self.policy not in POLICIES:
             raise ValueError(f"unknown policy {self.policy!r}; choose from {POLICIES}")
         if not 0 < self.drop_frac < 1:
             raise ValueError(f"drop_frac must be between 0 and 1, got {self.drop_frac}")
-        if self.recent_window < 0 or self.history_window < 1 or self.score_chunk < 1:
-            raise ValueError("need recent_window >= 0, history_window >= 1 and score_chunk >= 1")
-        floor = min_budget(self.recent_window, self.drop_frac)
+        if self.recent_window < 0 or self.history_window < 1 or self.score_chunk < 1 or self.keep_first < 0:
+            raise ValueError("need recent_window >= 0, history_window >= 1, score_chunk >= 1 and keep_first >= 0")
+        floor = min_budget(self.recent_window + self.keep_first, self.drop_frac)
         if self.budget is not None and self.budget < floor:
-            raise ValueError(f"budget {self.budget} can't keep the {self.recent_window} most recent tokens "
-                             f"at drop_frac={self.drop_frac}; the minimum is {floor}")
+            raise ValueError(f"budget {self.budget} can't keep the {self.recent_window} most recent and "
+                             f"{self.keep_first} first tokens at drop_frac={self.drop_frac}; the minimum is {floor}")
 
 
 class _LayerState:
@@ -98,6 +99,7 @@ class ScissorhandsCache:
         self.layers: List[_LayerState] = [_LayerState(b) for b in self._layer_budgets()]
         self.peak_tokens = 0  # max tokens held by any head at any moment (incl. in-flight chunk)
         self.attended_tokens = 0  # tokens per head the latest forward pass attended over (max over layers)
+        self.attended_pos: List[Optional[torch.Tensor]] = [None] * num_layers  # their positions, per layer
         self.peak_bytes = 0   # max bytes held at any moment: KV + stored queries, summed over layers
         self.compress_s = 0.0  # time spent in Algorithm 2
         self._rng = None
@@ -133,6 +135,7 @@ class ScissorhandsCache:
         # What this forward pass attends over: attention runs on the K, V returned here, before
         # maybe_compress cuts them, so the cache left afterwards can be much smaller than this.
         self.attended_tokens = st.k.shape[2] if layer_idx == 0 else max(self.attended_tokens, st.k.shape[2])
+        self.attended_pos[layer_idx] = st.pos  # compression replaces st.pos with a new tensor, so this stays
         self.peak_bytes = max(self.peak_bytes, self.kv_bytes() + self.q_bytes())
         return st.k, st.v
 
@@ -205,9 +208,11 @@ class ScissorhandsCache:
         b, hkv, n, d = st.k.shape
         scores = self._eviction_scores(st)
 
-        # Never evict the r most recent tokens.
-        recent = st.pos > (current_pos - self.cfg.recent_window)
-        scores = scores.masked_fill(recent, float("-inf"))
+        # Never evict the r most recent tokens, nor the first keep_first tokens of the sequence.
+        protected = st.pos > (current_pos - self.cfg.recent_window)
+        if self.cfg.keep_first:
+            protected |= st.pos < self.cfg.keep_first
+        scores = scores.masked_fill(protected, float("-inf"))
 
         # Keep the (n - drop) tokens with the lowest scores (FEWEST low-score counts).
         keep = n - drop
@@ -247,6 +252,20 @@ class ScissorhandsCache:
         """Share of evicted tokens that tied with the worst token kept, so their eviction was arbitrary."""
         evicted = sum(st.evicted for st in self.layers)
         return sum(st.tied for st in self.layers) / evicted if evicted else None
+
+    def seen_share(self, positions: List[int]) -> Optional[float]:
+        """Share of (layer, KV head) pairs whose latest forward pass attended over every one of `positions`.
+        After prefill in choice mode, that pass is the one that produced the answer."""
+        if not positions or any(p is None for p in self.attended_pos):
+            return None
+        want = torch.tensor(positions)
+        hit = total = 0
+        for p in self.attended_pos:
+            p = p.cpu()
+            present = (p[..., None] == want).any(dim=-2).all(dim=-1)  # (b, Hkv)
+            hit += int(present.sum())
+            total += present.numel()
+        return hit / total
 
     def kept_by_position(self, total: int, bins: int = 10) -> Optional[List[float]]:
         """Share of tokens still cached in each of `bins` equal slices of the sequence, over all
