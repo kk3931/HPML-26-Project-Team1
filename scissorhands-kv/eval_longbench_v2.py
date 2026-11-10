@@ -42,33 +42,45 @@ TEMPLATE_0SHOT = (
     "Choices:\n(A) $C_A$\n(B) $C_B$\n(C) $C_C$\n(D) $C_D$\n\n"
     'Format your response as follows: "The correct answer is (insert answer here)".'
 )
+# --question_first: the question and options also come before the document, so the cache is filled with the
+# question in view (question-agnostic eviction can't know which fact matters otherwise). They are repeated
+# after it, so the answer is still asked for right after the question, as in the default template.
+TEMPLATE_QFIRST = (
+    "Read the question below, then the text, and answer the question.\n\n"
+    "Question: $Q$\n"
+    "Choices:\n(A) $C_A$\n(B) $C_B$\n(C) $C_C$\n(D) $C_D$\n\n"
+    "<text>\n$DOC$\n</text>\n\n"
+    "What is the correct answer to this question: $Q$\n"
+    "Choices:\n(A) $C_A$\n(B) $C_B$\n(C) $C_C$\n(D) $C_D$\n\n"
+    'Format your response as follows: "The correct answer is (insert answer here)".'
+)
 
 
 # make_planted.py's extra fields, copied into each row so analyze.py can break results down by them
 PLANTED_FIELDS = ("depth", "target_len", "needle_token_pos")
 
 
-def build_prompt(ex):
-    return (TEMPLATE_0SHOT.replace("$DOC$", ex["context"].strip())
+def build_prompt(ex, question_first=False):
+    return ((TEMPLATE_QFIRST if question_first else TEMPLATE_0SHOT).replace("$DOC$", ex["context"].strip())
             .replace("$Q$", ex["question"].strip())
             .replace("$C_A$", ex["choice_A"].strip()).replace("$C_B$", ex["choice_B"].strip())
             .replace("$C_C$", ex["choice_C"].strip()).replace("$C_D$", ex["choice_D"].strip()))
 
 
-def needle_positions(tok, ex, ids, truncated):
+def needle_positions(tok, ex, ids, truncated, question_first=False):
     """Token positions of a planted needle's answer code in `ids`, or None (not planted, truncated, or the
-    tokenizer can't map characters to tokens). The code appears only in the needle before the options
-    (make_planted.py checks), so its first occurrence in the prompt is the needle's."""
+    tokenizer can't map characters to tokens). Inside the document the code appears only in the needle
+    (make_planted.py checks), so its first occurrence after "<text>" is the needle's."""
     if ex.get("needle_token_pos") is None or truncated or not tok.chat_template:
         return None
     try:
         code = ex["choice_" + ex["answer"]].strip()
-        text = tok.apply_chat_template([{"role": "user", "content": build_prompt(ex)}],
+        text = tok.apply_chat_template([{"role": "user", "content": build_prompt(ex, question_first)}],
                                        add_generation_prompt=True, tokenize=False)
         enc = tok(text, add_special_tokens=False, return_offsets_mapping=True)
         if list(enc["input_ids"]) != ids[0].tolist():
             return None
-        c = text.find(code)
+        c = text.find(code, text.find("<text>"))
         pos = [i for i, (s, e) in enumerate(enc["offset_mapping"]) if s < c + len(code) and e > c]
         return pos if c >= 0 and pos else None
     except (NotImplementedError, KeyError, TypeError, ValueError):
@@ -193,6 +205,8 @@ def run_settings(a, model, ds):
     data = {"data_file": os.path.basename(a.data_file), "data_sha256": file_sha256(a.data_file)} if a.data_file else {}
     if a.keep_first:
         data["keep_first"] = a.keep_first
+    if a.question_first:
+        data["question_first"] = True
     return {**{k: getattr(a, k) for k in keys}, **data,
             "model_revision": getattr(model.config, "_commit_hash", None) or a.model_revision,
             "dataset_revision": None if a.data_file else dataset_revision(ds, a.dataset_revision),
@@ -229,6 +243,8 @@ def parse_args():
     ap.add_argument("--fp32_attention", action="store_true", help="run the prefill softmax in fp32")
     ap.add_argument("--closed_book", action="store_true",
                     help="remove the document, to see what the model can answer without reading it")
+    ap.add_argument("--question_first", action="store_true",
+                    help="also put the question and options before the document (they stay after it too)")
     ap.add_argument("--shuffle_choices", action="store_true",
                     help="reorder each question's answer options, reproducibly")
     ap.add_argument("--only_untruncated", action="store_true",
@@ -320,7 +336,7 @@ def main():
                 ex = shuffled_choices(ex)
             if a.closed_book:
                 ex = {**ex, "context": ""}
-            ids, truncated = encode(tok, build_prompt(ex), a.max_len)
+            ids, truncated = encode(tok, build_prompt(ex, a.question_first), a.max_len)
             if truncated and a.only_untruncated:
                 skipped += 1
                 continue
@@ -331,7 +347,7 @@ def main():
                 out_ids, choice, st = lm.generate(ids, cfg, max_new_tokens=a.max_new_tokens,
                                                   prefill_chunk=a.prefill_chunk, stop_ids=list(stop_ids),
                                                   forced_prefix=forced, choice_token_ids=choice_ids, meter=meter,
-                                                  watch_positions=needle_positions(tok, ex, ids, truncated))
+                                                  watch_positions=needle_positions(tok, ex, ids, truncated, a.question_first))
                 err = None
             except torch.cuda.OutOfMemoryError:
                 meter.cancel_open()

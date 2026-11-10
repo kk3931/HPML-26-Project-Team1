@@ -418,3 +418,19 @@ def test_watchdog_passes_keep_first_through(e):
     assert r.returncode == 0, r.stdout + r.stderr
     tag = "Qwen2.5-3B-Instruct_32000_choice_limit4"
     assert e.results() == sorted([f"{tag}_r5_sink4.jsonl", f"{tag}_nofull_r5_sink4_summary.txt"])
+
+
+def test_question_first_tags_every_run_and_passes_the_flag(e):
+    r = e.run_sweep(LIMIT=4, MODE="choice", RATIOS="5", QUESTION_FIRST=1, KEEP_FIRST=4)
+    assert r.returncode == 0, r.stdout + r.stderr
+    tag = "Qwen2.5-3B-Instruct_32000_choice_qfirst_limit4"
+    assert e.results() == sorted([f"{tag}_full.jsonl", f"{tag}_r5_sink4.jsonl", f"{tag}_r5_sink4_summary.txt"])
+    calls = e.read("eval_calls").splitlines()
+    assert all("--question_first" in c for c in calls)
+
+
+def test_watchdog_passes_question_first_through(e):
+    r = e.watchdog(MODE="choice", RATIOS="5", FULL=0, QUESTION_FIRST=1)
+    assert r.returncode == 0, r.stdout + r.stderr
+    tag = "Qwen2.5-3B-Instruct_32000_choice_qfirst_limit4"
+    assert e.results() == sorted([f"{tag}_r5.jsonl", f"{tag}_nofull_r5_summary.txt"])

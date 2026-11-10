@@ -143,3 +143,33 @@ def test_needle_positions_point_at_the_answer_code():
     assert pos[-1] < ids.shape[1] - 50
     assert E.needle_positions(tok, {**ex, "needle_token_pos": None}, ids, truncated) is None
     assert E.needle_positions(tok, ex, ids, True) is None
+
+
+def test_question_first_is_recorded_only_when_set(run_eval):
+    rows = read(run_eval("--ratio", "2", "--question_first"))
+    assert rows[0]["run"]["question_first"] is True
+
+
+def test_question_first_puts_question_and_options_on_both_sides_of_the_document():
+    ex = next(r for r in ROWS if r["depth"] == 40)
+    p = E.build_prompt(ex, question_first=True)
+    doc = p.index("<text>")
+    assert p.index(ex["question"].strip()) < doc < p.rindex(ex["question"].strip())
+    assert p.index(code_of(ex)) < doc  # the options show the code before the document
+    assert p.endswith(E.build_prompt(ex)[-200:])  # same ending as the default prompt
+    assert E.build_prompt(ex) == E.build_prompt(ex, question_first=False)
+
+
+def test_needle_positions_skip_the_options_before_the_document():
+    import pytest
+    try:
+        from transformers import AutoTokenizer
+        tok = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-3B-Instruct", local_files_only=True)
+    except Exception:
+        pytest.skip("Qwen2.5-3B tokenizer not cached")
+    ex = next(r for r in ROWS if r["target_len"] == P.LENGTHS[0] and r["depth"] == 40)
+    ids, truncated = E.encode(tok, E.build_prompt(ex, True), 32000)
+    pos = E.needle_positions(tok, ex, ids, truncated, True)
+    assert tok.decode(ids[0, pos]).strip() == code_of(ex)
+    # the needle inside the document, not the copy of the code in the options before it
+    assert "<text>" in tok.decode(ids[0, :pos[0]]) and "</text>" not in tok.decode(ids[0, :pos[0]])

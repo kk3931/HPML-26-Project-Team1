@@ -5,6 +5,7 @@
 # Env knobs: MODEL, MAX_LEN, MODE (generate|choice), LIMIT, RATIOS (or "none"), LOAD_IN_4BIT=1, ONLY_UNTRUNCATED=1, EXPECT, SHUFFLE=1 (reorder each question's options, _shuf files)
 # BUDGETS="4000 8000": fixed-budget runs (--budget B) after the ratio runs. POLICY=random|recent: the eviction
 # rule for every compressed run (default scissorhands; other policies get a _<policy> file suffix).
+# QUESTION_FIRST=1: the question and options also go before the document (--question_first, _qfirst files).
 # KEEP_FIRST=4: never evict the first 4 tokens (attention sinks) in compressed runs; files get a _sink4 suffix.
 # FULL=0 skips the full-cache run, e.g. when another VM already ran the reference.
 # DATA_FILE=data/planted_v1.jsonl: questions from that file (--data_file) instead of LongBench v2; its name goes in
@@ -30,6 +31,7 @@ EXPECT="${EXPECT:-}"
 BUDGETS="${BUDGETS:-}"
 POLICY="${POLICY:-scissorhands}"
 KEEP_FIRST="${KEEP_FIRST:-}"
+QUESTION_FIRST="${QUESTION_FIRST:-}"
 FULL="${FULL:-1}"
 DATA_FILE="${DATA_FILE:-}"
 CLOSED_BOOK="${CLOSED_BOOK:-}"
@@ -50,6 +52,7 @@ if [ -n "$DATA_FILE" ]; then TAG+=_$(basename "$DATA_FILE" .jsonl); ARGS+=(--dat
 if [ -n "$LOAD_IN_4BIT" ]; then TAG+=_4bit; ARGS+=(--load_in_4bit); fi
 if [ -n "$ONLY_UNTRUNCATED" ]; then TAG+=_whole; ARGS+=(--only_untruncated); fi
 if [ -n "$SHUFFLE" ]; then TAG+=_shuf; ARGS+=(--shuffle_choices); fi
+if [ -n "$QUESTION_FIRST" ]; then TAG+=_qfirst; ARGS+=(--question_first); fi
 if [ -n "$LIMIT" ]; then TAG+=_limit$LIMIT; ARGS+=(--limit "$LIMIT"); fi
 PSUF=""
 if [ "$POLICY" != "scissorhands" ]; then PSUF="_$POLICY"; fi
