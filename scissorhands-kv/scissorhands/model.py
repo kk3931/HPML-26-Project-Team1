@@ -40,7 +40,10 @@ class GenStats:
     prefill_s: float = 0.0
     decode_s: float = 0.0
     peak_kv_tokens_per_head: int = 0
-    final_kv_tokens_per_head: int = 0
+    final_kv_tokens_per_head: int = 0            # left after the last pass's compression; NOT what the answer saw
+    # Tokens per head the last forward pass attended over. In choice mode that pass produces the answer,
+    # so this is the cache the answer was read from: the cache before the last chunk plus that chunk.
+    answer_kv_tokens_per_head: int = 0
     final_kv_mb: float = 0.0
     full_kv_mb: float = 0.0
     compressions: int = 0
@@ -204,6 +207,7 @@ class ScissorhandsLM:
         stats.new_tokens = len(out_ids)
         stats.peak_kv_tokens_per_head = cache.peak_tokens
         stats.final_kv_tokens_per_head = max(cache.kv_tokens())
+        stats.answer_kv_tokens_per_head = cache.attended_tokens
         stats.final_kv_mb = cache.kv_bytes() / 2**20
         total = T + len(out_ids)
         elt = torch.finfo(self.dtype).bits // 8

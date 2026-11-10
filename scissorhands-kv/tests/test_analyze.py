@@ -157,3 +157,20 @@ def test_main_reports_a_baseline_with_no_rows(tmp_path):
     empty = tmp_path / "X_full.jsonl"
     empty.write_text("", encoding="utf-8")
     assert A.main([str(empty)]) == 1
+
+
+def test_config_names_stay_distinct_when_files_share_their_last_piece(tmp_path, capsys):
+    """X_r5_random.jsonl and X_r20_random.jsonl both end in 'random': neither may replace the other."""
+    paths = ["res/X_r5.jsonl", "res/X_r5_random.jsonl", "res/X_r20_random.jsonl", "res/X_closedbook.jsonl"]
+    assert A.config_names(paths) == {paths[0]: "r5", paths[1]: "r5_random", paths[2]: "r20_random",
+                                     paths[3]: "closedbook"}
+    assert A.config_name("res/X_r5.jsonl") == "r5"
+
+    files = {"X_full": [True, True, True, True], "X_r5_random": [True, False, False, False],
+             "X_r20_random": [False, False, False, False]}
+    for name, judges in files.items():
+        (tmp_path / f"{name}.jsonl").write_text(
+            "".join(json.dumps(r) + "\n" for r in rows(judges).values()), encoding="utf-8")
+    assert A.main([str(tmp_path / f"{n}.jsonl") for n in files] + ["--bootstraps", "50"]) == 0
+    out = capsys.readouterr().out
+    assert "r5_random" in out and "r20_random" in out

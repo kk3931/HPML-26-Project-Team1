@@ -198,9 +198,25 @@ def breakdown(base, configs, field, max_len, n_boot=2000, seed=0):
 
 
 # ---------------------------------------------------------------- report
-def config_name(path):
-    m = re.search(r"_([^_]+)\.jsonl$", os.path.basename(path))
-    return m.group(1) if m else os.path.basename(path)
+def config_name(path, parts=1):
+    """The last `parts` underscore-separated pieces of the file name: 'r5', or 'r5_random' with parts=2."""
+    stem = re.sub(r"\.jsonl$", "", os.path.basename(path))
+    return "_".join(stem.split("_")[-parts:])
+
+
+def config_names(paths):
+    """{path: name}, with names lengthened until they differ. 'X_r5_random.jsonl' and 'X_r20_random.jsonl'
+    both end in 'random'; as dict keys one would silently replace the other."""
+    paths = list(dict.fromkeys(paths))
+    parts = {p: 1 for p in paths}
+    while True:
+        names = {p: config_name(p, parts[p]) for p in paths}
+        clash = [p for p in paths if list(names.values()).count(names[p]) > 1
+                 and parts[p] < len(os.path.basename(p).split("_"))]
+        if not clash:
+            return names
+        for p in clash:
+            parts[p] += 1
 
 
 def report(base_name, base, configs, a):
@@ -280,7 +296,12 @@ def main(argv=None):
     if not base:
         print(f"no usable rows in {baseline}", file=sys.stderr)
         return 1
-    configs = {config_name(p): usable(p) for p in a.paths if os.path.abspath(p) != os.path.abspath(baseline)}
+    others = [p for p in a.paths if os.path.abspath(p) != os.path.abspath(baseline)]
+    names = config_names(others)
+    configs = {names[p]: usable(p) for p in names}
+    if len(configs) != len(names):
+        print("two result files share a name, so one would be dropped: rename one", file=sys.stderr)
+        return 1
     report(config_name(baseline), base, configs, a)
     return 0
 

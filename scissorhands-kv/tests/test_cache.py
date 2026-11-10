@@ -148,6 +148,17 @@ def run_model_tests(model_name, device):
     assert st.compressions > 0
     assert st.peak_kv_tokens_per_head <= B + chunk, st.peak_kv_tokens_per_head
     assert st.final_kv_tokens_per_head <= B + 1, st.final_kv_tokens_per_head
+    # Choice mode: the answer comes from the last prefill chunk, which attends before its compression.
+    _, _, ch = lm.generate(ids, cfg, prefill_chunk=chunk, choice_token_ids=[1, 2, 3, 4])
+    n = seen = 0
+    for s in range(0, T, chunk):
+        n += min(chunk, T - s)
+        seen = n
+        if n > B:
+            n -= max(int(0.5 * B), n - B)
+    assert ch.answer_kv_tokens_per_head == seen and ch.final_kv_tokens_per_head == n, (ch, seen, n)
+    assert lm.generate(ids, ScissorhandsConfig(budget=None), prefill_chunk=chunk,
+                       choice_token_ids=[1, 2, 3, 4])[2].answer_kv_tokens_per_head == T
     print(f"ok  B={B}: {st.compressions} compressions, peak {st.peak_kv_tokens_per_head} tok/head, "
           f"KV {st.final_kv_mb:.2f}MB vs full {st.full_kv_mb:.2f}MB "
           f"({st.full_kv_mb / st.final_kv_mb:.1f}x) ->", repr(tok.decode(small)))

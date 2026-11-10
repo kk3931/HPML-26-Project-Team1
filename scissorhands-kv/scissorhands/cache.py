@@ -97,6 +97,7 @@ class ScissorhandsCache:
         self.scale = head_dim ** -0.5
         self.layers: List[_LayerState] = [_LayerState(b) for b in self._layer_budgets()]
         self.peak_tokens = 0  # max tokens held by any head at any moment (incl. in-flight chunk)
+        self.attended_tokens = 0  # tokens per head the latest forward pass attended over (max over layers)
         self.peak_bytes = 0   # max bytes held at any moment: KV + stored queries, summed over layers
         self.compress_s = 0.0  # time spent in Algorithm 2
         self._rng = None
@@ -129,6 +130,9 @@ class ScissorhandsCache:
             st.v = torch.cat([st.v, v], dim=2)
             st.pos = torch.cat([st.pos, p], dim=2)
         self.peak_tokens = max(self.peak_tokens, st.k.shape[2])
+        # What this forward pass attends over: attention runs on the K, V returned here, before
+        # maybe_compress cuts them, so the cache left afterwards can be much smaller than this.
+        self.attended_tokens = st.k.shape[2] if layer_idx == 0 else max(self.attended_tokens, st.k.shape[2])
         self.peak_bytes = max(self.peak_bytes, self.kv_bytes() + self.q_bytes())
         return st.k, st.v
 
