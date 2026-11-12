@@ -115,7 +115,7 @@ class ScissorhandsCache:
             # Same total memory as uniform, but later layers (lower persistence ratio) get more.
             s = self.cfg.linear_skew
             raw = [(1 - s) + 2 * s * i / (L - 1) for i in range(L)]
-            floor = min_budget(self.cfg.recent_window, self.cfg.drop_frac)
+            floor = min_budget(self.cfg.recent_window + self.cfg.keep_first, self.cfg.drop_frac)
             return [max(floor, int(round(B * x))) for x in raw]
         raise ValueError(f"unknown layer_schedule {self.cfg.layer_schedule}")
 

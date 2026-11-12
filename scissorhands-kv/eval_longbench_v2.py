@@ -80,8 +80,10 @@ def needle_positions(tok, ex, ids, truncated, question_first=False):
         enc = tok(text, add_special_tokens=False, return_offsets_mapping=True)
         if list(enc["input_ids"]) != ids[0].tolist():
             return None
-        c = text.find(code, text.find("<text>"))
-        pos = [i for i, (s, e) in enumerate(enc["offset_mapping"]) if s < c + len(code) and e > c]
+        # Only inside the document: with no document (closed book) the options' copy of the code, which
+        # every pass sees, would otherwise be reported as the needle.
+        c = text.find(code, text.find("<text>"), text.rfind("</text>"))
+        pos =[i for i, (s, e) in enumerate(enc["offset_mapping"]) if s < c + len(code) and e > c]
         return pos if c >= 0 and pos else None
     except (NotImplementedError, KeyError, TypeError, ValueError):
         return None

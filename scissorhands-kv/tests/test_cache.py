@@ -237,3 +237,12 @@ def test_seen_share_reports_what_the_last_pass_attended_over():
     assert c.seen_share([1]) == 0.0
     assert c.seen_share([11, 12]) == 1.0
     assert c.seen_share([]) is None
+
+
+def test_linear_schedule_floor_makes_room_for_keep_first():
+    """The early layers of a linear schedule get less than B; they must still fit the protected tokens."""
+    from scissorhands.cache import min_budget
+    floor = min_budget(10 + 20, 0.5)
+    c = ScissorhandsCache(4, 2, 2, 8, ScissorhandsConfig(budget=floor + 2, recent_window=10, keep_first=20,
+                                                         layer_schedule="linear"))
+    assert min(l.budget for l in c.layers) >= floor

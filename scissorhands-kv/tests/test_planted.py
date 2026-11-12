@@ -173,3 +173,17 @@ def test_needle_positions_skip_the_options_before_the_document():
     assert tok.decode(ids[0, pos]).strip() == code_of(ex)
     # the needle inside the document, not the copy of the code in the options before it
     assert "<text>" in tok.decode(ids[0, :pos[0]]) and "</text>" not in tok.decode(ids[0, :pos[0]])
+
+
+def test_needle_positions_are_none_without_a_document():
+    """Closed book: the code is only in the options, which must not be reported as the needle."""
+    import pytest
+    try:
+        from transformers import AutoTokenizer
+        tok = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-3B-Instruct", local_files_only=True)
+    except Exception:
+        pytest.skip("Qwen2.5-3B tokenizer not cached")
+    ex = {**next(r for r in ROWS if r["depth"] == 40), "context": ""}
+    for qfirst in (False, True):
+        ids, truncated = E.encode(tok, E.build_prompt(ex, qfirst), 32000)
+        assert E.needle_positions(tok, ex, ids, truncated, qfirst) is None
