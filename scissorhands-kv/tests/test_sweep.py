@@ -434,3 +434,25 @@ def test_watchdog_passes_question_first_through(e):
     assert r.returncode == 0, r.stdout + r.stderr
     tag = "Qwen2.5-3B-Instruct_32000_choice_qfirst_limit4"
     assert e.results() == sorted([f"{tag}_r5.jsonl", f"{tag}_nofull_r5_summary.txt"])
+
+
+def test_protect_question_adds_a_suffix_and_the_flag_to_compressed_runs_only(e):
+    r = e.run_sweep(LIMIT=4, MODE="choice", RATIOS="5", QUESTION_FIRST=1, KEEP_FIRST=4, PROTECT_QUESTION=1)
+    assert r.returncode == 0, r.stdout + r.stderr
+    tag = "Qwen2.5-3B-Instruct_32000_choice_qfirst_limit4"
+    assert e.results() == sorted([f"{tag}_full.jsonl", f"{tag}_r5_sink4_protq.jsonl",
+                                  f"{tag}_r5_sink4_protq_summary.txt"])
+    calls = e.read("eval_calls").splitlines()
+    assert "--protect_question" not in calls[0] and "--protect_question" in calls[1]
+
+
+def test_protect_question_needs_question_first(e):
+    r = e.run_sweep(LIMIT=4, MODE="choice", RATIOS="5", PROTECT_QUESTION=1)
+    assert r.returncode == 2 and "QUESTION_FIRST" in r.stderr
+
+
+def test_watchdog_passes_protect_question_through(e):
+    r = e.watchdog(MODE="choice", RATIOS="5", FULL=0, QUESTION_FIRST=1, PROTECT_QUESTION=1)
+    assert r.returncode == 0, r.stdout + r.stderr
+    tag = "Qwen2.5-3B-Instruct_32000_choice_qfirst_limit4"
+    assert e.results() == sorted([f"{tag}_r5_protq.jsonl", f"{tag}_nofull_r5_protq_summary.txt"])

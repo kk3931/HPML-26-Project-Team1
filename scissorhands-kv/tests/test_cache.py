@@ -246,3 +246,31 @@ def test_linear_schedule_floor_makes_room_for_keep_first():
     c = ScissorhandsCache(4, 2, 2, 8, ScissorhandsConfig(budget=floor + 2, recent_window=10, keep_first=20,
                                                          layer_schedule="linear"))
     assert min(l.budget for l in c.layers) >= floor
+
+
+@pytest.mark.parametrize("policy", ["scissorhands", "random", "recent"])
+def test_protect_keeps_chosen_positions_under_every_policy(policy):
+    torch.manual_seed(0)
+    b, H, Hkv, d, n = 1, 4, 2, 16, 64
+    keep = (20, 21, 22, 23)
+    cfg = ScissorhandsConfig(budget=32, history_window=20, recent_window=4, policy=policy, keep_first=2, protect=keep)
+    c = ScissorhandsCache(1, H, Hkv, d, cfg)
+    pos = torch.arange(n)
+    for _ in range(2):  # protected tokens survive repeated compressions
+        c.append(0, torch.randn(b, Hkv, n, d), torch.randn(b, Hkv, n, d), pos)
+        c.record_queries(0, torch.randn(b, H, n, d), pos)
+        c.maybe_compress(0, current_pos=int(pos[-1]))
+        for h in range(Hkv):
+            kept = c.layers[0].pos[0, h].tolist()
+            assert len(kept) <= 32 and all(j in kept for j in (0, 1, *keep)), (policy, kept)
+        pos = pos + n
+
+
+def test_protect_raises_the_budget_floor():
+    from scissorhands.cache import min_budget
+    with pytest.raises(ValueError):
+        ScissorhandsConfig(budget=min_budget(10, 0.5), recent_window=10, protect=(5, 6, 7))
+    cfg = ScissorhandsConfig(budget=min_budget(13, 0.5), recent_window=10, protect=(7, 5, 6, 6))
+    assert cfg.protect == (5, 6, 7) and cfg.floor() == min_budget(13, 0.5)
+    with pytest.raises(ValueError):
+        ScissorhandsConfig(budget=100, protect=(-1,))

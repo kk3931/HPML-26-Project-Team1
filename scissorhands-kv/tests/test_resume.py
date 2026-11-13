@@ -36,7 +36,9 @@ class FakeTok:
     def convert_tokens_to_ids(self, _):
         return None
 
-    def __call__(self, text, return_tensors="pt"):
+    def __call__(self, text, return_tensors="pt", add_special_tokens=False, return_offsets_mapping=False):
+        if return_offsets_mapping:  # one token per character
+            return {"input_ids": self.encode(text), "offset_mapping": [(i, i + 1) for i in range(len(text))]}
         return SimpleNamespace(input_ids=torch.tensor([self.encode(text)]))
 
 

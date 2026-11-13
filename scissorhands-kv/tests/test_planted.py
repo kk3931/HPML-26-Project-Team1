@@ -187,3 +187,46 @@ def test_needle_positions_are_none_without_a_document():
     for qfirst in (False, True):
         ids, truncated = E.encode(tok, E.build_prompt(ex, qfirst), 32000)
         assert E.needle_positions(tok, ex, ids, truncated, qfirst) is None
+
+
+def test_question_positions_cover_the_first_question_only():
+    """FakeTok is one token per character and has no chat template, so positions are prompt offsets."""
+    ex = ROWS[0]
+    p = E.build_prompt(ex, question_first=True)
+    ids, _ = E.encode(FakeTok(), p, 10**6)
+    pos = E.question_positions(FakeTok(), ex, ids)
+    q = ex["question"].strip()
+    assert pos == list(range(p.index(q), p.index(q) + len(q))) and pos[-1] < p.index("<text>")
+
+
+def test_question_positions_fail_loudly():
+    import pytest
+    ex = ROWS[0]
+    ids, _ = E.encode(FakeTok(), E.build_prompt(ex, question_first=True), 10**6)
+    with pytest.raises(ValueError):
+        E.question_positions(FakeTok(), {**ex, "question": "   "}, ids)
+    with pytest.raises(ValueError):  # ids from a different prompt
+        E.question_positions(FakeTok(), ex, E.encode(FakeTok(), E.build_prompt(ex), 10**6)[0])
+
+
+def test_protect_question_is_recorded_and_needs_question_first(run_eval):
+    import pytest
+    rows = read(run_eval("--ratio", "2", "--question_first", "--protect_question"))
+    assert rows[0]["run"]["protect_question"] is True
+    assert all(r["protected_tokens"] == len(f"Q{i}?") for i, r in enumerate(rows))
+    with pytest.raises(SystemExit):
+        run_eval("--ratio", "2", "--protect_question")
+
+
+def test_question_positions_with_the_real_tokenizer():
+    import pytest
+    try:
+        from transformers import AutoTokenizer
+        tok = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-3B-Instruct", local_files_only=True)
+    except Exception:
+        pytest.skip("Qwen2.5-3B tokenizer not cached")
+    for ex in (ROWS[0], next(r for r in ROWS if r["target_len"] == P.LENGTHS[-1])):
+        ids, truncated = E.encode(tok, E.build_prompt(ex, True), 32000)
+        pos = E.question_positions(tok, ex, ids)
+        assert tok.decode(ids[0, pos]).strip() == ex["question"].strip()
+        assert "<text>" not in tok.decode(ids[0, :pos[-1] + 1])

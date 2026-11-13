@@ -13,6 +13,8 @@ Implements Algorithm 1 (inference under a fixed KV budget B) and Algorithm 2
     the tokens that kept being important (persistence of importance hypothesis).
   * The `r` most recent tokens (paper uses r=10) are never dropped because there
     is not yet enough evidence about their importance.
+  * Not in the paper: `keep_first` and `protect` exempt chosen positions (attention
+    sinks, the question) from eviction under every policy.
 
 Following the paper's "Overhead Tradeoff" paragraph, the importance counts are
 computed at compression time by re-running attention for the stored last-w query
@@ -26,7 +28,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import torch
 
@@ -55,6 +57,7 @@ class ScissorhandsConfig:
     policy: str = "scissorhands"      # which tokens to evict; "random" and "recent" (keep-last-B) are baselines
     seed: int = 0                     # for policy="random"
     keep_first: int = 0               # the first N tokens of the sequence are never evicted (attention sinks)
+    protect: Tuple[int, ...] = ()     # these token positions are never evicted either (e.g. the question)
 
     def __post_init__(self):
         if self.policy not in POLICIES:
@@ -63,10 +66,18 @@ class ScissorhandsConfig:
             raise ValueError(f"drop_frac must be between 0 and 1, got {self.drop_frac}")
         if self.recent_window < 0 or self.history_window < 1 or self.score_chunk < 1 or self.keep_first < 0:
             raise ValueError("need recent_window >= 0, history_window >= 1, score_chunk >= 1 and keep_first >= 0")
-        floor = min_budget(self.recent_window + self.keep_first, self.drop_frac)
+        self.protect = tuple(sorted({int(p) for p in self.protect}))
+        if any(p < 0 for p in self.protect):
+            raise ValueError("protected positions must be >= 0")
+        floor = self.floor()
         if self.budget is not None and self.budget < floor:
-            raise ValueError(f"budget {self.budget} can't keep the {self.recent_window} most recent and "
-                             f"{self.keep_first} first tokens at drop_frac={self.drop_frac}; the minimum is {floor}")
+            raise ValueError(f"budget {self.budget} can't keep the {self.recent_window} most recent, "
+                             f"{self.keep_first} first and {len(self.protect)} protected tokens at "
+                             f"drop_frac={self.drop_frac}; the minimum is {floor}")
+
+    def floor(self) -> int:
+        """Smallest budget that always has room for the recent, first and protected tokens."""
+        return min_budget(self.recent_window + self.keep_first + len(self.protect), self.drop_frac)
 
 
 class _LayerState:
@@ -115,7 +126,7 @@ class ScissorhandsCache:
             # Same total memory as uniform, but later layers (lower persistence ratio) get more.
             s = self.cfg.linear_skew
             raw = [(1 - s) + 2 * s * i / (L - 1) for i in range(L)]
-            floor = min_budget(self.cfg.recent_window + self.cfg.keep_first, self.cfg.drop_frac)
+            floor = self.cfg.floor()
             return [max(floor, int(round(B * x))) for x in raw]
         raise ValueError(f"unknown layer_schedule {self.cfg.layer_schedule}")
 
@@ -212,6 +223,8 @@ class ScissorhandsCache:
         protected = st.pos > (current_pos - self.cfg.recent_window)
         if self.cfg.keep_first:
             protected |= st.pos < self.cfg.keep_first
+        if self.cfg.protect:
+            protected |= torch.isin(st.pos, torch.tensor(self.cfg.protect, device=st.pos.device))
         scores = scores.masked_fill(protected, float("-inf"))
 
         # Keep the (n - drop) tokens with the lowest scores (FEWEST low-score counts).

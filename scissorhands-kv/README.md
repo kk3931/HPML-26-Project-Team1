@@ -150,6 +150,8 @@ Caveats:
 | `--only_untruncated` | skips questions over `--max_len`, so every document is read whole and eviction is the only thing removing evidence |
 | `--closed_book` | removes the document. If the score barely drops, the benchmark can't judge eviction on that model |
 | `--policy random`, `--policy recent` | evict at random, or keep the last B. Does the scoring rule beat doing nothing clever? |
+| `--question_first` | also puts the question and options before the document, so the cache fills with the question in view |
+| `--protect_question` | with `--question_first`: never evicts the question sentence before the document (not its choices), under any policy. Rows record `protected_tokens`, and the budget floor makes room for them. In the sweep: `PROTECT_QUESTION=1`, `_protq` files |
 | `--shuffle_choices` | reorders each question's options, reproducibly. Does a weak letter follow the position or the questions? |
 | `--fp32_attention` | runs the prefill softmax in fp32. With a different `--prefill_chunk`, this measures how many answer changes are just numerics |
 

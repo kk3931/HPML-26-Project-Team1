@@ -89,6 +89,25 @@ def needle_positions(tok, ex, ids, truncated, question_first=False):
         return None
 
 
+def question_positions(tok, ex, ids):
+    """Token positions of the question sentence before the document in a --question_first prompt (the
+    choices and the copy after the document are not included). Raises ValueError if they can't be found,
+    since a run that silently protected nothing would look like a working one."""
+    prompt = build_prompt(ex, question_first=True)
+    text = tok.apply_chat_template([{"role": "user", "content": prompt}], add_generation_prompt=True,
+                                   tokenize=False) if tok.chat_template else prompt
+    q = ex["question"].strip()
+    c = text.find(q)  # the first copy, which comes before "<text>"
+    if not q or c < 0 or c > text.find("<text>"):
+        raise ValueError(f"{ex['_id']}: question not found before the document")
+    enc = tok(text, add_special_tokens=False, return_offsets_mapping=True)
+    pos = [i for i, (s, e) in enumerate(enc["offset_mapping"]) if s < c + len(q) and e > c]
+    # The prompt may have been middle-truncated after this, which leaves its start as it was.
+    if not pos or list(enc["input_ids"][:pos[-1] + 1]) != ids[0, :pos[-1] + 1].tolist():
+        raise ValueError(f"{ex['_id']}: question tokens don't match the encoded prompt")
+    return pos
+
+
 def extract_answer(response: str):
     response = response.replace("*", "")
     m = re.search(r"The correct answer is \(([A-D])\)", response)
@@ -209,6 +228,8 @@ def run_settings(a, model, ds):
         data["keep_first"] = a.keep_first
     if a.question_first:
         data["question_first"] = True
+    if a.protect_question:
+        data["protect_question"] = True
     return {**{k: getattr(a, k) for k in keys}, **data,
             "model_revision": getattr(model.config, "_commit_hash", None) or a.model_revision,
             "dataset_revision": None if a.data_file else dataset_revision(ds, a.dataset_revision),
@@ -247,6 +268,9 @@ def parse_args():
                     help="remove the document, to see what the model can answer without reading it")
     ap.add_argument("--question_first", action="store_true",
                     help="also put the question and options before the document (they stay after it too)")
+    ap.add_argument("--protect_question", action="store_true",
+                    help="with --question_first: never evict the question sentence before the document "
+                         "(not its choices), under any policy")
     ap.add_argument("--shuffle_choices", action="store_true",
                     help="reorder each question's answer options, reproducibly")
     ap.add_argument("--only_untruncated", action="store_true",
@@ -268,6 +292,8 @@ def parse_args():
     if a.ratio is not None and a.ratio <= 0:
         ap.error("--ratio must be > 0")
     a.fixed_budget = None if (a.ratio or str(a.budget).lower() == "none") else int(a.budget)
+    if a.protect_question and not a.question_first:
+        ap.error("--protect_question needs --question_first: the question must come before the document")
     if a.closed_book and (a.ratio or a.fixed_budget is not None):
         ap.error("--closed_book has no document to compress: use it with the full cache")
     try:  # bad settings should stop the run here, not at the first question
@@ -277,10 +303,11 @@ def parse_args():
     return a
 
 
-def eviction_config(a, budget):
+def eviction_config(a, budget, protect=()):
     return ScissorhandsConfig(budget=budget, history_window=a.history_window, recent_window=a.recent_window,
                               drop_frac=a.drop_frac, layer_schedule=a.layer_schedule,
-                              score_chunk=a.score_chunk, policy=a.policy, keep_first=a.keep_first)
+                              score_chunk=a.score_chunk, policy=a.policy, keep_first=a.keep_first,
+                              protect=tuple(protect))
 
 
 def main():
@@ -343,8 +370,10 @@ def main():
                 skipped += 1
                 continue
             T = ids.shape[1]
-            B = max(math.ceil(T / a.ratio), min_budget(a.recent_window + a.keep_first, a.drop_frac)) if a.ratio else a.fixed_budget
-            cfg = eviction_config(a, B)
+            protect = question_positions(tok, ex, ids) if a.protect_question else []
+            floor = min_budget(a.recent_window + a.keep_first + len(protect), a.drop_frac)
+            B = max(math.ceil(T / a.ratio), floor) if a.ratio else a.fixed_budget
+            cfg = eviction_config(a, B, protect)
             try:
                 out_ids, choice, st = lm.generate(ids, cfg, max_new_tokens=a.max_new_tokens,
                                                   prefill_chunk=a.prefill_chunk, stop_ids=list(stop_ids),
@@ -365,6 +394,7 @@ def main():
                 "difficulty": ex["difficulty"], "length": ex["length"],
                 "answer": ex["answer"], "pred": pred, "judge": pred == ex["answer"],
                 "response": response, "error": err, "budget": B, "prompt_tokens": T, "truncated": truncated,
+                **({"protected_tokens": len(protect)} if a.protect_question else {}),
                 **({"choice_order": ex["choice_order"]} if a.shuffle_choices else {}),
                 **{k: ex[k] for k in PLANTED_FIELDS if ex.get(k) is not None},
                 **({k: (round(v, 3) if isinstance(v, float) else v) for k, v in vars(st).items()} if st else {}),
