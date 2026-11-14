@@ -125,3 +125,44 @@ def test_write_run_config_refuses_mixing_different_params(tmp_path):
 
     with pytest.raises(ValueError, match="different parameters"):
         write_run_config(str(tmp_path), {**PARAMS, "cli_params": ["--token_budget", "1024"]})
+
+
+def make_repo(path):
+    """A git repo with one committed code file, like the harness."""
+    import subprocess
+    path.mkdir()
+    for cmd in (["git", "init", "-q"], ["git", "config", "user.email", "t@t"], ["git", "config", "user.name", "t"]):
+        subprocess.run(cmd, cwd=path, check=True)
+    (path / "eval_hf.py").write_text("print('code')\n")
+    subprocess.run(["git", "add", "."], cwd=path, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=path, check=True)
+    return path
+
+
+def dirty_flag(tmp_path, repo):
+    cfg = tmp_path / f"cfg{len(list(tmp_path.glob('cfg*')))}"
+    write_run_config(str(cfg), PARAMS, code_dir=str(repo))
+    return json.load(open(cfg / "config.json"))["provenance"]["git_dirty"]
+
+
+def test_git_dirty_ignores_run_outputs(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    (repo / "results" / "math").mkdir(parents=True)
+    (repo / "results" / "math" / "overall_summary.txt").write_text("Average Acc: 50%\n")
+    (repo / "results_sweep_math.log").write_text("log\n")
+
+    assert dirty_flag(tmp_path, repo) is False
+
+
+def test_git_dirty_reports_code_changes(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    (repo / "eval_hf.py").write_text("print('changed')\n")
+
+    assert dirty_flag(tmp_path, repo) is True
+
+
+def test_git_dirty_reports_new_untracked_code(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    (repo / "new_method.py").write_text("x = 1\n")
+
+    assert dirty_flag(tmp_path, repo) is True

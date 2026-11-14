@@ -173,10 +173,11 @@ def get_ckpt_start_i(output_dir, run_id, batch_size,
     return start_i, generate_lens, batch_times, batch_energy
 
 
-def write_run_config(config_dir, params):
+def write_run_config(config_dir, params, code_dir=None):
     """Write config_dir/config.json: the generation parameters plus provenance.
 
-    If config.json already exists (resumed run), its params must match: results produced
+    Provenance is the git state of code_dir (default: this harness). If config.json already
+    exists (resumed run), its params must match: results produced
     with different settings must not be mixed in one directory.
     """
     import subprocess
@@ -195,11 +196,13 @@ def write_run_config(config_dir, params):
     def run(cmd):
         try:
             return subprocess.run(cmd, capture_output=True, text=True, check=True,
-                                  cwd=os.path.dirname(os.path.abspath(__file__))).stdout.strip()
+                                  cwd=code_dir or os.path.dirname(os.path.abspath(__file__))).stdout.strip()
         except (OSError, subprocess.CalledProcessError):
             return None
 
-    status = run(["git", "status", "--porcelain"])
+    # Code changes only: run outputs (results/, logs) live in the repo and would otherwise
+    # make every run look dirty.
+    status = run(["git", "status", "--porcelain", "--", ".", ":(exclude)results", ":(exclude)*.log"])
     record = {
         "params": params,
         "provenance": {

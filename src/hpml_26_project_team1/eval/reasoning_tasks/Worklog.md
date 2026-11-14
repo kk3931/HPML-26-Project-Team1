@@ -278,12 +278,12 @@ python vase.py --model Qwen/Qwen3-0.6B --tasks math --budgets 512,1024 --n_examp
 |---|---|---|
 | `--model` | required | one model per invocation |
 | `--tasks` | `math` | `bs` / rollouts from `choose_task_config` |
-| `--methods` | `dense,range_sink_sample_attn` | also `attn`, `attn_rkv`, `cur_fixed_gauss`, `cur_resample_gauss` |
+| `--methods` | `dense,range_sink_sample_attn,cur_resample_gauss` | VASE-ATTNV + VASE-DKV; also `attn` (SnapKV), `attn_rkv` (R-KV), `cur_fixed_gauss` (CurDKV) |
 | `--budgets` | VaSE per-task (math 1024; gpqa, livecodebench 2048; aime25/26, hmmt 4096) | ignored for dense |
 | `--n_large` | `budget // 4` (VaSE) | `range_sink_sample_attn` only |
 | `--rkv_lambda` | `0.5` | `attn_rkv` only |
 | `--residual_length` | `64` | |
-| `--max_tokens` | `32768` | must exceed every budget |
+| `--max_tokens` | `32768` | >= every budget; budget = `max_tokens` is the no-eviction control |
 | `--n_examples` | all | first n questions, generation and scoring |
 | `--num_gpus` | `1` | |
 | `--zeus` | off | measure GPU energy (see the `--zeus` entry below) |
@@ -295,7 +295,8 @@ as in VaSE's scripts. Invalid settings (budget >= `max_tokens`, budget not a mul
 `residual_length`, bad `n_large`, unknown task / method) fail before anything runs.
 vLLM is out of scope: VaSE uses it only for dense; eviction needs the patched HF attention.
 
-Output per config, `results/{task}/{model}/{method}/{task}_bs{bs}_{config}/`:
+Output per config, `results/{task}/{model}/max_tokens_{N}/{method}/{task}_bs{bs}_{config}/`
+(`max_tokens_{N}` added later, see "Results layout" below):
 
 | File | Content |
 |---|---|
@@ -374,3 +375,126 @@ Verify (GPU, dense + VaSE budget 512, 1 math question x 8 rollouts, run once wit
 with `--zeus`): without it, no energy in any output and `N/A` columns; with it, 3.283 kJ dense
 / 2.845 kJ VaSE. Re-running the no-zeus results dir with `--zeus` raised the `config.json`
 mismatch error and launched nothing.
+
+### First sweep and two fixes: no-eviction control, `git_dirty`
+
+First sweep (`ffb83e4`): Qwen3-0.6B, math, 10 questions x 8 rollouts, `max_tokens 4096`,
+dense + VaSE at budgets 512 / 1024 / 2048, `--zeus`.
+
+| Config | Acc | Rollouts past budget | Rollouts hitting `max_tokens` | Decode J/tok | J/correct |
+|---|---|---|---|---|---|
+| dense | 72.5% | n/a | 23/80 | 0.735 | 2348 |
+| VaSE 512 | 62.5% | 80/80 | 38/80 | 0.425 | 1728 |
+| VaSE 1024 | 67.5% | 69/80 | 23/80 | 0.503 | 1738 |
+| VaSE 2048 | 73.8% | 40/80 | 23/80 | 0.500 | 1549 |
+
+Observations:
+
+- Eviction only acts on rollouts whose cache grows past the budget. Dense decode cost per
+  token grows with length (~0.50-0.56 J/tok for ~1.3k-token batches, 0.73-0.95 J/tok at
+  4096); at budget 512 it stays ~0.40-0.48 J/tok regardless of length.
+- Confound: on the 4 questions where no rollout passed 2048 (no eviction at budget 2048),
+  the eviction path still used ~14% less decode energy per token than dense (0.46 vs
+  0.54 J/tok; 4.9 vs 5.6 ms/tok). Dense uses HF `DynamicCache` (concatenates every step) and
+  HF flash attention; the eviction path uses a pre-allocated cache and fused
+  `flash_attn_with_kvcache`. Dense vs. VaSE therefore mixes eviction with cache
+  implementation.
+- At budget 512, rollouts ran longer and hit `max_tokens` more often (38/80 vs 23/80 for
+  dense; avg length 2539 vs 2315), and accuracy was lower. The budget does not set length
+  (that is `max_tokens` / EOS), but eviction changes what context the model sees, which can
+  change when it emits EOS; a plausible mechanism is lost context making it harder to finish.
+  Not established: 10 questions, correlated rollouts, and per question it goes both ways.
+  If it holds, the lowest J/token does not give the lowest J/correct.
+- `max_tokens 4096` truncated 29% of dense rollouts; too short for a budget study.
+- 10 questions: accuracy differences of 5-10 points are within noise.
+
+Fixes:
+
+- No-eviction control: `vase.py` now accepts budget = `max_tokens` (still rejects larger).
+  With it, eviction can never trigger (the cache reaches at most `max_tokens - 1`), while
+  everything else stays on VaSE's code path. Use it as the baseline for the eviction effect;
+  dense -> control measures the cache implementation. Include it in every sweep, e.g.
+  `--budgets 512,1024,2048,8192 --max_tokens 8192`. In tables it appears as the VaSE config
+  with `budget={max_tokens}`; its `n_large` is unused. Budgets between the largest real budget
+  and `max_tokens` still evict on long rollouts.
+- `git_dirty` in `config.json` now checks code only:
+  `git status --porcelain -- . ':(exclude)results' ':(exclude)*.log'` in the harness dir.
+  Previously any run output (e.g. a `tee` log, earlier configs' `results/`) marked every run
+  dirty; the first sweep's configs all say `git_dirty: true` although the code was clean at
+  `ffb83e4`.
+- Tests: budget = `max_tokens` accepted, > rejected; `git_dirty` false with only outputs
+  present, true with modified or new code files (temporary git repo). 54 total.
+
+### Results layout: `max_tokens` in the path
+
+A second sweep with `--max_tokens 8192` mapped to the same config dirs as the first (4096)
+sweep, because the config dir name (e.g. `math_bs8_dense`) does not encode `max_tokens`.
+The `config.json` check refused it; without that check, resume would have skipped the
+"completed" questions and reported 4096-token results as 8192.
+
+- `vase.py` now writes to
+  `{output_root}/{task}/{model}/max_tokens_{N}/{method}/{task}_bs{bs}_{config}/`.
+  Sweeps that differ only in methods or budgets still share (and resume) directories; sweeps
+  with different `max_tokens` never do.
+- Summarize one generation length at a time:
+  `python aggregate_results.py results/math/Qwen3-0.6B/max_tokens_4096`.
+- First sweep moved to `results/math/Qwen3-0.6B/max_tokens_4096/` (aggregates unchanged; a
+  4096 `vase.py` run maps to the same dirs).
+- Other settings not in the dir name (`n_examples`, `residual_length`) are still caught only by
+  the `config.json` check; use a separate `--output_root` if you vary them.
+- Test: different `max_tokens` never share directories. 55 total.
+
+### Default methods: both VaSE variants
+
+`vase.py --methods` now defaults to `dense,range_sink_sample_attn,cur_resample_gauss`.
+
+| `--methods` value | Paper name | Paper result (Qwen3-4B, `tables/results.md`) |
+|---|---|---|
+| `range_sink_sample_attn` | VASE-ATTNV | best on AIME25/26, HMMT25, LCB |
+| `cur_resample_gauss` | VASE-DKV | best on MATH (all three models) |
+| `cur_fixed_gauss` | CurDKV | baseline |
+| `attn_rkv` | R-KV | baseline; best on GPQA-D |
+| `attn` | SnapKV | baseline |
+
+VASE-DKV = `cur_resample_gauss` follows the "CurDKV/VASE-DKV: fixed/resampled" order in
+`repo_walkthrough.md` (and the "stochastic" in VaSE: a new random projection per eviction);
+the repo does not state it explicitly. DKV runs without `--smooth` / `n_large`, as in VaSE's
+scripts. Its scoring needs no query buffer or attention scores, so its eviction overhead may
+be lower than ATTNV's; not measured yet.
+
+### Before a large sweep: check GPU memory at the target `max_tokens`
+
+Run dense (and the no-eviction control, budget = `max_tokens`) at the longest planned
+`max_tokens` on 1 question per task first, to see how much GPU memory it needs. Both keep the
+full KV cache:
+
+| `max_tokens` | math / gpqa / LCB (8 rollouts) | aime / hmmt (16 rollouts) |
+|---|---|---|
+| 8192 | 7.5 GB | 15 GB |
+| 16384 | 15 GB | 30 GB |
+| 32768 (VaSE default) | 30 GB | 60 GB (does not fit a 40 GB A100) |
+
+- Estimate for Qwen3-0.6B: 2 (K, V) x 28 layers x 8 KV heads x 128 head dim x 2 bytes
+  ~ 115 KB per token per rollout; a lower bound, larger models need more (Qwen3-4B ~30% more).
+- Dense uses HF `DynamicCache`, which allocates a larger tensor every step; a dense math run
+  at 8192 (bs 8) showed 32.9 GB on the GPU in `nvidia-smi` vs. a 7.5 GB estimate (reserved,
+  not necessarily in use), so fragmentation can make dense run out of memory before the table
+  says.
+- The control pre-allocates the full cache (`budget + 64` tokens per rollout) up front, so it
+  always uses its maximum, even for short answers.
+- VaSE's 32768 likely assumes 80 GB GPUs; on 40 GB A100s, 8192-16384 is the realistic range.
+
+```bash
+python vase.py --model Qwen/Qwen3-0.6B --tasks math,gpqa,aime25,hmmt --methods dense,range_sink_sample_attn \
+  --budgets 16384 --max_tokens 16384 --n_examples 1 --output_root /tmp/memcheck
+```
+
+Other open items before a large sweep:
+
+- Commit code first, so `config.json` records a clean commit (`git_dirty: false`).
+- LiveCodeBench: upstream `parallel_run_hf.py` skips `summary_results.py` for it, so it gets
+  no summary, metrics, or energy table. Leave it out until that is enabled and tested.
+- gpqa / aime / hmmt not yet run end to end through `vase.py` (only math); multi-GPU
+  (`--num_gpus > 1`) not yet run on real GPUs.
+- No fixed seed (upstream `eval_hf.py` imports `set_seed` but never calls it): reruns are not
+  reproducible token for token.

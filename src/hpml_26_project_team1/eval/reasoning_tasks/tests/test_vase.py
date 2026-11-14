@@ -15,29 +15,42 @@ def flag(cmd, name):
     return cmd[cmd.index(name) + 1] if name in cmd else None
 
 
-def test_defaults_run_dense_and_vase_at_vase_budget():
+def test_defaults_run_dense_and_both_vase_variants_at_vase_budget():
     cmds = commands()
 
-    assert [flag(c, "--sparsity_method") for c in cmds] == ["dense", "eviction"]
-    vase = cmds[1]
-    assert flag(vase, "--eviction_mode") == "range_sink_sample_attn"
-    assert flag(vase, "--token_budget") == "1024"   # VaSE's math budget
-    assert flag(vase, "--n_large") == "256"         # budget // 4
-    assert "--smooth" in vase
-    assert flag(vase, "--max_tokens") == "32768"
+    assert [(flag(c, "--sparsity_method"), flag(c, "--eviction_mode")) for c in cmds] == [
+        ("dense", None), ("eviction", "range_sink_sample_attn"), ("eviction", "cur_resample_gauss")]
+    attnv, dkv = cmds[1], cmds[2]
+    assert flag(attnv, "--token_budget") == flag(dkv, "--token_budget") == "1024"   # VaSE's math budget
+    assert flag(attnv, "--n_large") == "256" and "--smooth" in attnv                # VASE-ATTNV settings
+    assert "--n_large" not in dkv and "--smooth" not in dkv                         # VASE-DKV settings
+    assert all(flag(c, "--max_tokens") == "32768" for c in cmds)
 
 
-def test_output_dir_is_task_model_method():
-    dense, vase = commands("--output_root", "/tmp/r")
+def test_output_dir_is_task_model_max_tokens_method():
+    dense, attnv, _ = commands("--output_root", "/tmp/r", "--max_tokens", "8192")
 
-    assert flag(dense, "--output_dir") == "/tmp/r/math/Qwen3-0.6B/dense"
-    assert flag(vase, "--output_dir") == "/tmp/r/math/Qwen3-0.6B/range_sink_sample_attn"
+    assert flag(dense, "--output_dir") == "/tmp/r/math/Qwen3-0.6B/max_tokens_8192/dense"
+    assert flag(attnv, "--output_dir") == "/tmp/r/math/Qwen3-0.6B/max_tokens_8192/range_sink_sample_attn"
+
+
+def test_different_max_tokens_never_share_directories():
+    a = {flag(c, "--output_dir") for c in commands("--max_tokens", "4096")}
+    b = {flag(c, "--output_dir") for c in commands("--max_tokens", "8192")}
+
+    assert a.isdisjoint(b)
 
 
 def test_budget_sweep_one_command_per_budget_with_budget_scaled_n_large():
     cmds = commands("--methods", "range_sink_sample_attn", "--budgets", "512,2048")
 
     assert [(flag(c, "--token_budget"), flag(c, "--n_large")) for c in cmds] == [("512", "128"), ("2048", "512")]
+
+
+def test_budget_equal_to_max_tokens_is_the_no_eviction_control():
+    (cmd,) = commands("--methods", "range_sink_sample_attn", "--budgets", "4096", "--max_tokens", "4096")
+
+    assert flag(cmd, "--token_budget") == "4096" and flag(cmd, "--max_tokens") == "4096"
 
 
 def test_dense_ignores_budgets():
@@ -66,7 +79,7 @@ def test_n_examples_passed_through_only_when_set():
 
 
 @pytest.mark.parametrize("argv, message", [
-    (["--budgets", "32768"], "never trigger"),
+    (["--budgets", "32832"], "no-eviction control"),
     (["--budgets", "1000"], "multiple of residual_length"),
     (["--budgets", "64"], "multiple of residual_length"),
     (["--budgets", "512", "--n_large", "448"], "n_large"),

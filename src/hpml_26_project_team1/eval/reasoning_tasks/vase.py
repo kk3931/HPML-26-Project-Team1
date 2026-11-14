@@ -4,7 +4,7 @@
 Each (task, method, budget) runs VaSE's pipeline once: parallel_run_hf.py -> eval_hf.py per
 GPU -> summary_results.py. Results land in
 
-    {output_root}/{task}/{model_name}/{method}/{task}_bs{bs}_{config}/
+    {output_root}/{task}/{model_name}/max_tokens_{N}/{method}/{task}_bs{bs}_{config}/
         config.json            parameters + provenance (git commit, GPU, time)
         run_{k}/               per-rollout completions and other_info (lens, times, energy)
         overall_summary.txt    human-readable summary (parsed by aggregate_results.py)
@@ -12,7 +12,10 @@ GPU -> summary_results.py. Results land in
         per_question.jsonl     per question: energy, and correctness/length per rollout
         total_is_correct_arr.npy
 
-Summarize with: python aggregate_results.py {output_root}/{task}/{model_name}
+Summarize with: python aggregate_results.py {output_root}/{task}/{model_name}/max_tokens_{N}
+
+max_tokens is part of the path because the config dir name does not encode it: sweeps with
+different max_tokens must not share (and resume into) the same directories.
 
 Example (small test):
     python vase.py --model Qwen/Qwen3-0.6B --tasks math --budgets 512,1024 --n_examples 4 --zeus
@@ -31,6 +34,9 @@ HARNESS_DIR = os.path.dirname(os.path.abspath(__file__))
 VASE_BUDGETS = {"math": 1024, "gpqa": 2048, "livecodebench": 2048, "aime25": 4096, "aime26": 4096, "hmmt": 4096}
 
 # Eviction modes (modified/transformers/cache_utils.py) and the VaSE settings each one uses.
+# Paper names (repo_walkthrough.md, tables/results.md): range_sink_sample_attn = VASE-ATTNV,
+# cur_resample_gauss = VASE-DKV (fixed/resampled order in the walkthrough; not stated
+# explicitly), cur_fixed_gauss = CurDKV, attn_rkv = R-KV, attn = SnapKV.
 EVICTION_MODES = ("range_sink_sample_attn", "attn", "attn_rkv", "cur_fixed_gauss", "cur_resample_gauss")
 USES_N_LARGE = ("range_sink_sample_attn",)            # keeps the n_large largest-value tokens
 USES_SMOOTH = ("range_sink_sample_attn", "attn", "attn_rkv")  # attention-score smoothing
@@ -41,7 +47,7 @@ def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--model", required=True, help="HF model id, e.g. Qwen/Qwen3-0.6B")
     p.add_argument("--tasks", default="math", help=f"comma list from {sorted(VASE_BUDGETS)}")
-    p.add_argument("--methods", default="dense,range_sink_sample_attn",
+    p.add_argument("--methods", default="dense,range_sink_sample_attn,cur_resample_gauss",
                    help=f"comma list: dense and/or {', '.join(EVICTION_MODES)}")
     p.add_argument("--budgets", default=None,
                    help="comma list of token budgets for eviction methods; default: VaSE's per-task budget")
@@ -63,8 +69,9 @@ def split(s):
 
 def eviction_params(mode, budget, args):
     """parallel_run_hf.py flags for one eviction config; raises ValueError if invalid."""
-    if budget >= args.max_tokens:
-        raise ValueError(f"budget {budget} >= max_tokens {args.max_tokens}: eviction would never trigger")
+    if budget > args.max_tokens:
+        raise ValueError(f"budget {budget} > max_tokens {args.max_tokens}; use budget = max_tokens "
+                         f"for a no-eviction control on the same code path")
     if budget <= args.residual_length or budget % args.residual_length:
         raise ValueError(f"budget {budget} must be a multiple of residual_length {args.residual_length} and larger")
     flags = ["--sparsity_method", "eviction", "--eviction_mode", mode, "--token_budget", str(budget),
@@ -95,7 +102,8 @@ def build_commands(args):
                 raise ValueError(f"unknown method {method!r}")
             base = [sys.executable, "parallel_run_hf.py",
                     "--model_dir", args.model, "--tasks", task,
-                    "--output_dir", os.path.join(output_root, task, model_name, method),
+                    "--output_dir", os.path.join(output_root, task, model_name,
+                                                 f"max_tokens_{args.max_tokens}", method),
                     "--attention_implementation", "flash_attention_2",
                     "--num_gpus", str(args.num_gpus), "--max_tokens", str(args.max_tokens)]
             if args.n_examples is not None:
