@@ -86,6 +86,24 @@ def is_truncated(row, max_len):
     return row["truncated"] if "truncated" in row else row["prompt_tokens"] >= max_len
 
 
+def original_pred(row):
+    """The predicted option in its original LongBench letter: a --shuffle_choices row shows the options in
+    `choice_order`, so 'B' there may be another file's 'D'."""
+    order, pred = row.get("choice_order"), row.get("pred")
+    return order["ABCD".index(pred)] if order and pred else pred
+
+
+def original_logits(row):
+    """A/B/C/D logits in the original option order (see original_pred)."""
+    order, logits = row.get("choice_order"), row["choice_logits"]
+    if not order:
+        return logits
+    out = [0.0] * 4
+    for shown, original in enumerate(order):
+        out["ABCD".index(original)] = logits[shown]
+    return out
+
+
 def compare(base, cfg, n_boot=10000, seed=0):
     """Paired accuracy and answer stability on the questions present in both {id: row} dicts."""
     ids = sorted(base.keys() & cfg.keys())
@@ -96,14 +114,14 @@ def compare(base, cfg, n_boot=10000, seed=0):
 
     def change_rate(judge):
         sel = [i for i in ids if bool(base[i]["judge"]) == judge]
-        return 100 * sum(base[i]["pred"] != cfg[i]["pred"] for i in sel) / len(sel) if sel else float("nan")
+        return 100 * sum(original_pred(base[i]) != original_pred(cfg[i]) for i in sel) / len(sel) if sel else float("nan")
 
     return {"n": n,
             "base_acc": 100 * sum(base[i]["judge"] for i in ids) / n if n else float("nan"),
             "acc": 100 * sum(cfg[i]["judge"] for i in ids) / n if n else float("nan"),
             "delta": 100 * (gained - lost) / n if n else float("nan"),
             "ci": (low, high), "lost": lost, "gained": gained, "p": mcnemar(lost, gained),
-            "changed": sum(base[i]["pred"] != cfg[i]["pred"] for i in ids),
+            "changed": sum(original_pred(base[i]) != original_pred(cfg[i]) for i in ids),
             "changed_when_right": change_rate(True), "changed_when_wrong": change_rate(False)}
 
 
@@ -115,6 +133,8 @@ def savings(base, cfg):
     """Percent saved on the shared questions. One idle power for every row, because each process
     restart measures its own and the differences would otherwise show up as energy changes."""
     ids = base.keys() & cfg.keys()
+    if not ids:
+        return {}
     out = {"time": 100 * (1 - sum(seconds(cfg[i]) for i in ids) / sum(seconds(base[i]) for i in ids)),
            "peak_gpu": 100 * (1 - max(cfg[i].get("peak_gpu_mb", 0) for i in ids)
                               / max(max(base[i].get("peak_gpu_mb", 0) for i in ids), 1e-9))}
@@ -156,7 +176,7 @@ def logit_shift(base, cfg):
         a, b = sorted(logits)[-2:]
         return b - a
 
-    kl = [kl_divergence(softmax(base[i]["choice_logits"]), softmax(cfg[i]["choice_logits"])) for i in ids]
+    kl = [kl_divergence(softmax(original_logits(base[i])), softmax(original_logits(cfg[i]))) for i in ids]
     return {"n": len(ids), "mean_kl": sum(kl) / len(kl), "median_kl": st.median(kl),
             "base_margin": st.median(margin(base[i]["choice_logits"]) for i in ids),
             "margin": st.median(margin(cfg[i]["choice_logits"]) for i in ids)}

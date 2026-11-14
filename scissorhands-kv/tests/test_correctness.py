@@ -345,3 +345,18 @@ def test_choice_mode_measures_no_decode_energy_but_generate_mode_does():
     assert not meter._open
     _, _, st = lm.generate(prompt(50), ScissorhandsConfig(budget=None), prefill_chunk=16, max_new_tokens=2, meter=meter)
     assert st.energy_decode_j is not None and not meter._open
+
+
+def test_mistral_sliding_window_is_refused_past_the_window_only():
+    import transformers as T
+    common = dict(vocab_size=VOCAB, hidden_size=64, intermediate_size=128, num_hidden_layers=1,
+                  num_attention_heads=4, num_key_value_heads=2, max_position_embeddings=256)
+    torch.manual_seed(0)
+    lm = ScissorhandsLM(T.MistralForCausalLM(T.MistralConfig(sliding_window=16, **common)).eval(), _NoTok())
+    lm._forward(prompt(16), 0, lm.new_cache(ScissorhandsConfig(budget=None)))  # within the window: fine
+    with pytest.raises(ValueError, match="sliding window"):
+        lm._forward(prompt(17), 0, lm.new_cache(ScissorhandsConfig(budget=None)))
+    # Qwen2 records a window it doesn't use unless use_sliding_window is set
+    qwen = ScissorhandsLM(T.Qwen2ForCausalLM(T.Qwen2Config(sliding_window=16, use_sliding_window=False,
+                                                           **common)).eval(), _NoTok())
+    qwen._forward(prompt(40), 0, qwen.new_cache(ScissorhandsConfig(budget=None)))

@@ -14,7 +14,8 @@ Implements Algorithm 1 (inference under a fixed KV budget B) and Algorithm 2
   * The `r` most recent tokens (paper uses r=10) are never dropped because there
     is not yet enough evidence about their importance.
   * Not in the paper: `keep_first` and `protect` exempt chosen positions (attention
-    sinks, the question) from eviction under every policy.
+    sinks, the question) from eviction under every policy, and `normalize_scores`
+    scores each token by the share of the queries that could see it, not the count.
 
 Following the paper's "Overhead Tradeoff" paragraph, the importance counts are
 computed at compression time by re-running attention for the stored last-w query
@@ -58,6 +59,9 @@ class ScissorhandsConfig:
     seed: int = 0                     # for policy="random"
     keep_first: int = 0               # the first N tokens of the sequence are never evicted (attention sinks)
     protect: Tuple[int, ...] = ()     # these token positions are never evicted either (e.g. the question)
+    # Not in the paper: score a token by the SHARE of the history queries that could see it which gave it a
+    # low score, not the count. Counts favour new tokens, which fewer of the stored queries could see.
+    normalize_scores: bool = False
 
     def __post_init__(self):
         if self.policy not in POLICIES:
@@ -80,19 +84,53 @@ class ScissorhandsConfig:
         return min_budget(self.recent_window + self.keep_first + len(self.protect), self.drop_frac)
 
 
+GROW = 256  # spare token slots a layer's buffers get when they grow, so decoding doesn't copy every step
+
+
 class _LayerState:
-    __slots__ = ("k", "v", "pos", "q_hist", "q_pos", "budget", "n_compressions", "evicted", "tied")
+    __slots__ = ("kbuf", "vbuf", "pbuf", "n", "q_hist", "q_pos", "budget", "n_compressions", "evicted", "tied")
 
     def __init__(self, budget: Optional[int]):
-        self.k: Optional[torch.Tensor] = None       # (b, Hkv, n, d)
-        self.v: Optional[torch.Tensor] = None       # (b, Hkv, n, d)
-        self.pos: Optional[torch.Tensor] = None     # (b, Hkv, n) original token positions (int64)
+        # k, v, pos below are the first n slots of these buffers, which have room to grow
+        self.kbuf: Optional[torch.Tensor] = None    # (b, Hkv, capacity, d)
+        self.vbuf: Optional[torch.Tensor] = None    # (b, Hkv, capacity, d)
+        self.pbuf: Optional[torch.Tensor] = None    # (b, Hkv, capacity) original token positions (int64)
+        self.n = 0
         self.q_hist: Optional[torch.Tensor] = None  # (b, H, <=w, d) last w post-RoPE queries
         self.q_pos: Optional[torch.Tensor] = None   # (<=w,) their positions
         self.budget = budget
         self.n_compressions = 0
         self.evicted = 0                            # tokens evicted, summed over heads
         self.tied = 0                               # of those, how many tied with the worst token kept
+
+    @property
+    def k(self) -> Optional[torch.Tensor]:          # (b, Hkv, n, d)
+        return None if self.kbuf is None else self.kbuf[:, :, :self.n]
+
+    @property
+    def v(self) -> Optional[torch.Tensor]:          # (b, Hkv, n, d)
+        return None if self.vbuf is None else self.vbuf[:, :, :self.n]
+
+    @property
+    def pos(self) -> Optional[torch.Tensor]:        # (b, Hkv, n)
+        return None if self.pbuf is None else self.pbuf[:, :, :self.n]
+
+    def replace(self, k, v, pos):
+        """Hold exactly these tensors (e.g. the tokens a compression kept); the next append regrows."""
+        self.kbuf, self.vbuf, self.pbuf, self.n = k, v, pos, k.shape[2]
+
+    def append(self, k, v, pos):
+        n, L = self.n, k.shape[2]
+        if self.kbuf is None or n + L > self.kbuf.shape[2]:
+            b, hkv, _, d = k.shape
+            cap = n + L + GROW
+            kbuf, vbuf = k.new_empty(b, hkv, cap, d), v.new_empty(b, hkv, cap, v.shape[3])
+            pbuf = pos.new_empty(b, hkv, cap)
+            if n:
+                kbuf[:, :, :n], vbuf[:, :, :n], pbuf[:, :, :n] = self.k, self.v, self.pos
+            self.kbuf, self.vbuf, self.pbuf = kbuf, vbuf, pbuf
+        self.kbuf[:, :, n:n + L], self.vbuf[:, :, n:n + L], self.pbuf[:, :, n:n + L] = k, v, pos
+        self.n = n + L
 
 
 class ScissorhandsCache:
@@ -136,17 +174,14 @@ class ScissorhandsCache:
         st = self.layers[layer_idx]
         b, hkv, L, _ = k.shape
         p = positions.view(1, 1, L).expand(b, hkv, L).to(k.device)
-        if st.k is None:
-            st.k, st.v, st.pos = k, v, p.clone()
-        else:
-            st.k = torch.cat([st.k, k], dim=2)
-            st.v = torch.cat([st.v, v], dim=2)
-            st.pos = torch.cat([st.pos, p], dim=2)
-        self.peak_tokens = max(self.peak_tokens, st.k.shape[2])
+        st.append(k, v, p)
+        self.peak_tokens = max(self.peak_tokens, st.n)
         # What this forward pass attends over: attention runs on the K, V returned here, before
         # maybe_compress cuts them, so the cache left afterwards can be much smaller than this.
-        self.attended_tokens = st.k.shape[2] if layer_idx == 0 else max(self.attended_tokens, st.k.shape[2])
-        self.attended_pos[layer_idx] = st.pos  # compression replaces st.pos with a new tensor, so this stays
+        self.attended_tokens = st.n if layer_idx == 0 else max(self.attended_tokens, st.n)
+        # A view of this pass's slots: later appends write only past them, and compression and growth
+        # move the layer to new buffers, so it keeps showing this pass's positions.
+        self.attended_pos[layer_idx] = st.pos
         self.peak_bytes = max(self.peak_bytes, self.kv_bytes() + self.q_bytes())
         return st.k, st.v
 
@@ -184,6 +219,7 @@ class ScissorhandsCache:
         b, hkv, n, d = st.k.shape
         g = self.groups
         importance = torch.zeros(b, hkv, n, device=st.k.device, dtype=torch.float32)
+        seen_by = torch.zeros(b, hkv, n, device=st.k.device, dtype=torch.float32)
 
         q_all = st.q_hist  # (b, H, w, d)
         qp_all = st.q_pos  # (w,)
@@ -201,6 +237,10 @@ class ScissorhandsCache:
             n_valid = valid.sum(-1, keepdim=True).clamp(min=1)               # t for the 1/t threshold
             low = (probs < (1.0 / n_valid)) & valid                          # "alpha_i < 1/t"
             importance += low.sum(dim=(2, 3)).float()                       # counter of low-score events
+            if self.cfg.normalize_scores:
+                seen_by += valid.sum(dim=(2, 3)).float() * g                # query heads that could see it
+        if self.cfg.normalize_scores:
+            return importance / seen_by.clamp(min=1)
         return importance
 
     def _eviction_scores(self, st: _LayerState) -> torch.Tensor:
@@ -235,9 +275,7 @@ class ScissorhandsCache:
         st.evicted += int((~kept).sum())
         keep_idx, _ = torch.sort(top.indices, dim=-1)                # preserve temporal order
         idx = keep_idx.unsqueeze(-1).expand(b, hkv, keep, d)
-        st.k = torch.gather(st.k, 2, idx).contiguous()
-        st.v = torch.gather(st.v, 2, idx).contiguous()
-        st.pos = torch.gather(st.pos, 2, keep_idx).contiguous()
+        st.replace(torch.gather(st.k, 2, idx), torch.gather(st.v, 2, idx), torch.gather(st.pos, 2, keep_idx))
         st.n_compressions += 1
         if st.k.device.type == "cuda":
             torch.cuda.synchronize()
@@ -249,7 +287,7 @@ class ScissorhandsCache:
 
     def kv_bytes(self) -> int:
         tot = 0
-        for st in self.layers:
+        for st in self.layers:  # tokens held, not the spare slots (at most GROW per layer) kept for growth
             if st.k is not None:
                 tot += st.k.numel() * st.k.element_size() * 2
         return tot

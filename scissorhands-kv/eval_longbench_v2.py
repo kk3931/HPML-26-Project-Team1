@@ -31,7 +31,7 @@ import torch
 from datasets import load_dataset
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from scissorhands.cache import POLICIES, ScissorhandsConfig, min_budget
+from scissorhands.cache import POLICIES, ScissorhandsConfig
 from scissorhands.energy import EnergyMeter
 from scissorhands.model import ScissorhandsLM
 
@@ -100,7 +100,9 @@ def question_positions(tok, ex, ids):
     c = text.find(q)  # the first copy, which comes before "<text>"
     if not q or c < 0 or c > text.find("<text>"):
         raise ValueError(f"{ex['_id']}: question not found before the document")
-    enc = tok(text, add_special_tokens=False, return_offsets_mapping=True)
+    # Tokenized as encode() does: without a chat template it adds special tokens (e.g. BOS), which shift
+    # every position; their (0, 0) offsets never overlap the question.
+    enc = tok(text, add_special_tokens=not tok.chat_template, return_offsets_mapping=True)
     pos = [i for i, (s, e) in enumerate(enc["offset_mapping"]) if s < c + len(q) and e > c]
     # The prompt may have been middle-truncated after this, which leaves its start as it was.
     if not pos or list(enc["input_ids"][:pos[-1] + 1]) != ids[0, :pos[-1] + 1].tolist():
@@ -230,6 +232,8 @@ def run_settings(a, model, ds):
         data["question_first"] = True
     if a.protect_question:
         data["protect_question"] = True
+    if a.normalize_scores:
+        data["normalize_scores"] = True
     return {**{k: getattr(a, k) for k in keys}, **data,
             "model_revision": getattr(model.config, "_commit_hash", None) or a.model_revision,
             "dataset_revision": None if a.data_file else dataset_revision(ds, a.dataset_revision),
@@ -263,6 +267,9 @@ def parse_args():
                     help="what to evict: scissorhands, or a baseline: random, recent (keep the last B)")
     ap.add_argument("--keep_first", type=int, default=0,
                     help="never evict the first N tokens (attention sinks), under any policy")
+    ap.add_argument("--normalize_scores", action="store_true",
+                    help="scissorhands: rank tokens by the share of the queries that could see them which scored "
+                         "them low, not the count (counts favour the newest tokens)")
     ap.add_argument("--fp32_attention", action="store_true", help="run the prefill softmax in fp32")
     ap.add_argument("--closed_book", action="store_true",
                     help="remove the document, to see what the model can answer without reading it")
@@ -307,7 +314,7 @@ def eviction_config(a, budget, protect=()):
     return ScissorhandsConfig(budget=budget, history_window=a.history_window, recent_window=a.recent_window,
                               drop_frac=a.drop_frac, layer_schedule=a.layer_schedule,
                               score_chunk=a.score_chunk, policy=a.policy, keep_first=a.keep_first,
-                              protect=tuple(protect))
+                              protect=tuple(protect), normalize_scores=a.normalize_scores)
 
 
 def main():
@@ -371,8 +378,15 @@ def main():
                 continue
             T = ids.shape[1]
             protect = question_positions(tok, ex, ids) if a.protect_question else []
-            floor = min_budget(a.recent_window + a.keep_first + len(protect), a.drop_frac)
-            B = max(math.ceil(T / a.ratio), floor) if a.ratio else a.fixed_budget
+            floor = eviction_config(a, None, protect).floor()
+            B = math.ceil(T / a.ratio) if a.ratio else a.fixed_budget
+            if B is not None and B < floor:
+                # A long protected question can need more room than --budget, which was checked at start-up
+                # without it. Raise B the way ratio runs always have; the row records the B it used.
+                if not a.ratio:
+                    print(f"{ex['_id']}: --budget {B} is below the floor {floor} for its {len(protect)} "
+                          f"protected tokens; using {floor}", flush=True)
+                B = floor
             cfg = eviction_config(a, B, protect)
             try:
                 out_ids, choice, st = lm.generate(ids, cfg, max_new_tokens=a.max_new_tokens,

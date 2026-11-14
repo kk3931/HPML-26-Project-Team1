@@ -174,3 +174,19 @@ def test_config_names_stay_distinct_when_files_share_their_last_piece(tmp_path, 
     assert A.main([str(tmp_path / f"{n}.jsonl") for n in files] + ["--bootstraps", "50"]) == 0
     out = capsys.readouterr().out
     assert "r5_random" in out and "r20_random" in out
+
+
+def test_savings_with_no_shared_questions_is_empty():
+    base, cfg = rows([True]), {"other": row(5, True)}
+    assert A.savings(base, cfg) == {}
+
+
+def test_shuffled_options_compare_by_original_option():
+    """The same option is 'B' in a shuffled file (choice_order 'CBAD' shows original C first) and 'A' unshuffled."""
+    base = {"id0": row(0, False, pred="A")}
+    cfg = {"id0": row(0, False, pred="C", choice_order="CBAD")}  # shown C = original A
+    assert A.compare(base, cfg)["changed"] == 0
+    assert A.original_logits({"choice_logits": [1.0, 2.0, 3.0, 4.0], "choice_order": "CBAD"}) == [3.0, 2.0, 1.0, 4.0]
+    b = {"id0": {**base["id0"], "choice_logits": [5.0, 0.0, 0.0, 0.0]}}
+    c = {"id0": {**cfg["id0"], "choice_logits": [0.0, 0.0, 5.0, 0.0]}}
+    assert A.logit_shift(b, c)["mean_kl"] == pytest.approx(0.0)

@@ -230,3 +230,31 @@ def test_question_positions_with_the_real_tokenizer():
         pos = E.question_positions(tok, ex, ids)
         assert tok.decode(ids[0, pos]).strip() == ex["question"].strip()
         assert "<text>" not in tok.decode(ids[0, :pos[-1] + 1])
+
+
+class BosTok(FakeTok):
+    """No chat template, and like a base Llama tokenizer it prepends BOS when asked for special tokens."""
+    BOS = 1
+
+    def __call__(self, text, return_tensors="pt", add_special_tokens=True, return_offsets_mapping=False):
+        ids = ([self.BOS] if add_special_tokens else []) + self.encode(text)
+        if return_offsets_mapping:
+            offsets = ([(0, 0)] if add_special_tokens else []) + [(i, i + 1) for i in range(len(text))]
+            return {"input_ids": ids, "offset_mapping": offsets}
+        return SimpleNamespace(input_ids=__import__("torch").tensor([ids]))
+
+
+def test_question_positions_account_for_bos_without_a_chat_template():
+    ex = ROWS[0]
+    p = E.build_prompt(ex, question_first=True)
+    ids, _ = E.encode(BosTok(), p, 10**6)
+    assert ids[0, 0].item() == BosTok.BOS
+    pos = E.question_positions(BosTok(), ex, ids)
+    q = ex["question"].strip()
+    assert pos == list(range(p.index(q) + 1, p.index(q) + len(q) + 1))
+
+
+def test_fixed_budget_below_the_protected_floor_is_raised_not_a_crash(run_eval):
+    # 17 passes the start-up check (10 recent tokens), but each question's 3 protected tokens need 23
+    rows = read(run_eval("--budget", "17", "--question_first", "--protect_question"))
+    assert len(rows) == 3 and all(r["budget"] == 23 and not r["error"] for r in rows)

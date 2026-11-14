@@ -274,3 +274,39 @@ def test_protect_raises_the_budget_floor():
     assert cfg.protect == (5, 6, 7) and cfg.floor() == min_budget(13, 0.5)
     with pytest.raises(ValueError):
         ScissorhandsConfig(budget=100, protect=(-1,))
+
+
+def test_normalized_scores_are_counts_over_the_queries_that_could_see_each_token():
+    torch.manual_seed(0)
+    H, Hkv, d, n = 4, 2, 8, 30
+    caches = []
+    for norm in (False, True):
+        c = ScissorhandsCache(1, H, Hkv, d, ScissorhandsConfig(budget=None, history_window=12, normalize_scores=norm))
+        caches.append(c)
+    k, v, q = torch.randn(1, Hkv, n, d), torch.randn(1, Hkv, n, d), torch.randn(1, H, n, d)
+    pos = torch.arange(n)
+    for c in caches:
+        c.append(0, k, v, pos)
+        st = c.layers[0]
+        st.q_hist, st.q_pos = q[:, :, -12:], pos[-12:]  # record_queries skips budget=None
+    counts = caches[0]._low_score_counts(caches[0].layers[0])
+    share = caches[1]._low_score_counts(caches[1].layers[0])
+    seen = torch.tensor([(pos[-12:] >= j).sum().item() * (H // Hkv) for j in range(n)], dtype=torch.float32)
+    assert torch.allclose(share, counts / seen.clamp(min=1))
+    assert share.max() <= 1
+
+
+def test_decoding_appends_in_place_until_the_buffer_is_full():
+    from scissorhands.cache import GROW
+    c = ScissorhandsCache(1, 2, 2, 4, ScissorhandsConfig(budget=None))
+    ks = [torch.randn(1, 2, 1, 4) for _ in range(GROW + 2)]
+    c.append(0, torch.randn(1, 2, 5, 4), torch.randn(1, 2, 5, 4), torch.arange(5))
+    first = c.layers[0].kbuf.data_ptr()
+    for i, k in enumerate(ks[:GROW]):
+        c.append(0, k, k, torch.tensor([5 + i]))
+    assert c.layers[0].kbuf.data_ptr() == first  # no copies while there was room
+    for i, k in enumerate(ks[GROW:]):
+        c.append(0, k, k, torch.tensor([5 + GROW + i]))
+    st = c.layers[0]
+    assert st.k.shape[2] == 5 + GROW + 2 and st.pos[0, 0].tolist() == list(range(5 + GROW + 2))
+    assert torch.equal(st.k[:, :, 5:], torch.cat(ks, dim=2)) and torch.equal(st.v[:, :, 5:], torch.cat(ks, dim=2))

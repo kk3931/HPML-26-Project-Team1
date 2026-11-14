@@ -83,6 +83,10 @@ class ScissorhandsLM:
         self.dtype = next(p for p in model.parameters() if p.is_floating_point()).dtype
         if getattr(cfg, "use_sliding_window", False):
             raise ValueError("sliding-window attention models are not supported")
+        # Qwen2/3 carry a `sliding_window` they only use with use_sliding_window=True. Mistral has no such
+        # switch: a set `sliding_window` (4096 in v0.1) is always on, and this loop attends over the whole
+        # cache, so refuse any pass that would reach past the window.
+        self.sliding_window = None if hasattr(cfg, "use_sliding_window") else getattr(cfg, "sliding_window", None)
 
     # ------------------------------------------------------------------ core
     @torch.no_grad()
@@ -112,7 +116,10 @@ class ScissorhandsLM:
     def _forward(self, input_ids, start_pos, cache: ScissorhandsCache):
         """Run tokens [start_pos, start_pos+L) through the model; returns last-position logits."""
         b, L = input_ids.shape
-        positions = torch.arange(start_pos, start_pos + L, device=self.device)
+        if self.sliding_window is not None and start_pos + L > self.sliding_window:
+            raise ValueError(f"position {start_pos + L - 1} is past this model's {self.sliding_window}-token "
+                             "sliding window, which isn't supported")
+        positions =torch.arange(start_pos, start_pos + L, device=self.device)
         x = self.base.embed_tokens(input_ids)
         cos, sin = self.base.rotary_emb(x, positions.unsqueeze(0))
         for i, layer in enumerate(self.base.layers):
