@@ -8,13 +8,35 @@ authors = [
 ]
 requires-python = ">=3.13"
 dependencies = [
-    "vllm>=0.32.0",
+    "accelerate>=1.0",
+    "datasets>=3.0",
+    "protobuf>=7.36.1",
+    "sentencepiece>=0.2.2",
+    "transformers>=4.56",
+    "vllm>=0.32.0 ; sys_platform == 'linux'",
     "zeus>=0.16.0",
 ]
 
 [project.scripts]
 hpml-26-project-team1 = "hpml_26_project_team1:main"
 
+[project.optional-dependencies]
+quant = [
+    "bitsandbytes>=0.45 ; sys_platform == 'linux'",
+]
+serve = [
+    "fastapi>=0.136.3",
+    "uvicorn>=0.54.0",
+]
+
 [build-system]
 requires = ["uv_build>=0.13.1,<0.14.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["lru-kv/tests"]

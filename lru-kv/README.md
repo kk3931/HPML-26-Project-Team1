@@ -1,0 +1,140 @@
+# LRU KV-cache eviction on LongBench v2 (GCP T4)
+
+Owner: Veronica Koval (vtk2106)
+
+LRU evicts the cached token whose last *meaningful use* is oldest. A token counts
+as used at step *t* when its attention weight that step is at least `1/t_keys`,
+an even share over the keys the query could see. It is the naive recency policy
+that Scissorhands, H2O and VASE are measured against.
+
+## What is implemented
+
+| piece | where |
+|---|---|
+| per-head, per-layer budget `B`; evict down to `B` whenever the cache exceeds it | `lru/cache.py: maybe_evict` |
+| last-use tracking, updated online from the attention weights | `lru/model.py: _attend` |
+| LRU scoring, with position breaking ties between equal last-use steps | `lru/cache.py: _scores` |
+| reference policies `recent` (keep the newest B) and `random` | same |
+| `keep_first` to protect attention sinks | `lru/cache.py: _evict` |
+| chunked prefill, so peak KV stays near `B + chunk` | `lru/model.py: generate` |
+| GQA: query heads in a group vote on their shared KV head | `lru/model.py: _attend` |
+| Zeus energy per answer, split into prefill and decode | `lru/energy.py` |
+
+Recency protects itself: a freshly arrived token's last use is its own position,
+which is the newest value in the cache, so LRU never needs a separate
+"protect the last r tokens" rule the way Scissorhands does.
+
+The forward pass in `lru/model.py` is written by hand against the standard module
+layout (`embed_tokens`, `layers[i].self_attn.{q,k,v,o}_proj`, norms, `mlp`,
+`rotary_emb`). It does not touch HuggingFace's `Cache` or mask internals, which
+change between releases. Tested against HF logits on Qwen2, Qwen3 and Llama.
+Sliding-window models are rejected.
+
+## Metrics
+
+Alongside accuracy and energy, each row records two LRU-specific numbers:
+
+- **`mean_staleness`**: steps since last use, averaged over evicted tokens. High
+  means the policy is evicting things it is confident about.
+- **`never_used_share`**: share of evicted tokens that were never attended to
+  above threshold after they arrived. These are the free wins; if this is near 1
+  the cache was holding mostly dead weight.
+
+`kept_by_position` shows what share of each tenth of the sequence survived, which
+is how you see whether LRU is quietly turning into a sliding window.
+
+`summarize.py` reports **J/correct**, total joules divided by correct answers.
+That is the project's headline metric, and it is the one that can move the
+opposite way from joules per token.
+
+## Setup
+
+The repo's top-level `pyproject.toml` and `uv.lock` are shared. This folder has
+no project of its own; uv finds them by walking up.
+
+```bash
+uv sync
+uv run pytest lru-kv/tests -q        # CPU, tiny random models, no downloads
+```
+
+Two shared-file changes are needed, so coordinate them with the team:
+
+1. `testpaths` in `pyproject.toml` must include `lru-kv/tests`.
+2. The dependencies need `transformers`, `datasets` and `accelerate`, and `vllm`
+   needs the marker `; sys_platform == 'linux'` or `uv sync` fails on Windows.
+   Daniel's branch already has all of this.
+
+## Run on the T4
+
+```bash
+PROJECT=my-proj ZONE=us-central1-a ./deploy/gcp_create_vm.sh     # SPOT=1 for cheaper
+PROJECT=my-proj ZONE=us-central1-a ./deploy/gcp_push_and_setup.sh
+gcloud compute ssh lru-t4 --zone us-central1-a
+# on the VM:
+cd ~/hpml/lru-kv
+LIMIT=10 ./deploy/run_sweep.sh                      # smoke run first
+tmux new -s sweep './deploy/run_sweep.sh'           # full sweep, Ctrl-b d to detach
+```
+
+`vm_setup.sh` stops immediately if `nvidia-smi` reports no `power.draw`, because
+Zeus cannot measure energy on such an instance and everything downstream would be
+meaningless. It then runs `uv sync --frozen` (fails rather than re-resolving if the
+lock is stale, so your VM matches everyone else's), the CPU tests, and
+`deploy/check_gpu.py`, which confirms energy readings rise under load and that the
+forward pass still matches HuggingFace in fp16 on the GPU.
+
+Limited runs write their own `_limN` files so a smoke run can never be mistaken
+for part of a real sweep. Reruns resume: finished questions are skipped, so a
+reclaimed Spot VM costs only the question in flight.
+
+## Single runs
+
+```bash
+uv run python eval_longbench_v2.py --budget none --out results/full.jsonl
+uv run python eval_longbench_v2.py --ratio 4 --out results/lru_r4.jsonl
+uv run python eval_longbench_v2.py --ratio 4 --policy recent --out results/recent_r4.jsonl
+uv run python summarize.py results/*.jsonl
+```
+
+`--budget none` is the full cache and the reference for everything else.
+`--budget 4096` fixes tokens per KV head per layer. `--ratio 4` sets
+`B = ceil(prompt_len / 4)` per question, which is what the compression papers plot.
+
+## Flags worth knowing
+
+| flag | why |
+|---|---|
+| `--policy recent` | keep the last B. If LRU cannot beat this, recency is all the signal there is |
+| `--policy random` | the floor. LRU should sit above it |
+| `--keep_first 4` | protect attention sinks. Worth an ablation; it often matters more than the policy |
+| `--closed_book` | drop the document. If accuracy barely falls, the benchmark cannot judge eviction on this model |
+| `--mode choice` | force `The correct answer is (` and take the argmax over A/B/C/D. No decode loop, no unparseable answers, roughly 2x faster. `generate` is comparable with the leaderboard |
+| `--score_chunk` | queries per attention block. Lower it if prefill runs out of memory |
+| `--prefill_chunk` | peak KV is about `B + chunk`. Smaller costs more passes |
+
+## T4 notes
+
+- **fp16, not bf16.** Turing has no fast bfloat16. `check_gpu.py` prints the
+  compute capability so you can confirm.
+- **Qwen2.5-3B-Instruct** is the default: 32k context, about 6 GB in fp16, not gated.
+- **`--max_len 32000`** matches that model's window. LongBench v2 contexts run from
+  8k to 2M words, so most get middle-truncated, which is what the official harness does.
+- Attention is computed manually rather than through SDPA, because the weights are
+  what the last-use tracking reads. That costs memory, bounded by `--score_chunk`,
+  and it is included in the energy totals, which is what you want for a fair comparison.
+
+## One thing to check on a real model
+
+The "used" test is `attention >= 1/t`. On a trained model attention is peaked, so
+this separates tokens cleanly. On a randomly initialised model attention is nearly
+uniform and almost everything looks used. If `never_used_share` comes back near
+zero on the real model too, the threshold is not discriminating and is worth
+making a flag.
+
+## Expectations
+
+LRU should land between `random` and Scissorhands. If it beats Scissorhands,
+suspect a bug before celebrating. LongBench v2 is hard: humans score 53.7% and the
+best direct-answer models around 50%, so a 3B model will sit near the 25% chance
+level. Compare against the `full` run of the *same* model at the *same* `max_len`,
+never against the leaderboard.
