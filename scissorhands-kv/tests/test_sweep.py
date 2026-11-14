@@ -456,3 +456,25 @@ def test_watchdog_passes_protect_question_through(e):
     assert r.returncode == 0, r.stdout + r.stderr
     tag = "Qwen2.5-3B-Instruct_32000_choice_qfirst_limit4"
     assert e.results() == sorted([f"{tag}_r5_protq.jsonl", f"{tag}_nofull_r5_protq_summary.txt"])
+
+
+def test_prefill_chunk_adds_a_suffix_and_the_flag_to_compressed_runs_only(e):
+    r = e.run_sweep(LIMIT=4, MODE="choice", RATIOS="1.75", PREFILL_CHUNK=128)
+    assert r.returncode == 0, r.stdout + r.stderr
+    tag = "Qwen2.5-3B-Instruct_32000_choice_limit4"
+    assert e.results() == sorted([f"{tag}_full.jsonl", f"{tag}_r1.75_pc128.jsonl", f"{tag}_r1.75_pc128_summary.txt"])
+    calls = e.read("eval_calls").splitlines()
+    assert "--prefill_chunk" not in calls[0] and "--prefill_chunk 128" in calls[1]
+
+
+def test_default_prefill_chunk_keeps_the_old_file_names(e):
+    r = e.run_sweep(LIMIT=4, MODE="choice", RATIOS="5", FULL=0, PREFILL_CHUNK=512)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "Qwen2.5-3B-Instruct_32000_choice_limit4_r5.jsonl" in e.results()
+
+
+def test_watchdog_passes_prefill_chunk_through(e):
+    r = e.watchdog(MODE="choice", RATIOS="5", FULL=0, PREFILL_CHUNK=128)
+    assert r.returncode == 0, r.stdout + r.stderr
+    tag = "Qwen2.5-3B-Instruct_32000_choice_limit4"
+    assert e.results() == sorted([f"{tag}_r5_pc128.jsonl", f"{tag}_nofull_r5_pc128_summary.txt"])

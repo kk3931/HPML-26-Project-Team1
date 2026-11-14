@@ -8,6 +8,8 @@
 # QUESTION_FIRST=1: the question and options also go before the document (--question_first, _qfirst files).
 # PROTECT_QUESTION=1 (needs QUESTION_FIRST=1): compressed runs never evict the question sentence before the
 # document (--protect_question); files get a _protq suffix.
+# PREFILL_CHUNK=128: compressed runs read the prompt in chunks of that many tokens (--prefill_chunk; default
+# 512, no suffix); files get a _pc128 suffix.
 # KEEP_FIRST=4: never evict the first 4 tokens (attention sinks) in compressed runs; files get a _sink4 suffix.
 # FULL=0 skips the full-cache run, e.g. when another VM already ran the reference.
 # DATA_FILE=data/planted_v1.jsonl: questions from that file (--data_file) instead of LongBench v2; its name goes in
@@ -35,6 +37,7 @@ POLICY="${POLICY:-scissorhands}"
 KEEP_FIRST="${KEEP_FIRST:-}"
 QUESTION_FIRST="${QUESTION_FIRST:-}"
 PROTECT_QUESTION="${PROTECT_QUESTION:-}"
+PREFILL_CHUNK="${PREFILL_CHUNK:-}"
 FULL="${FULL:-1}"
 DATA_FILE="${DATA_FILE:-}"
 CLOSED_BOOK="${CLOSED_BOOK:-}"
@@ -66,6 +69,7 @@ if [ "$POLICY" != "scissorhands" ]; then PSUF="_$POLICY"; fi
 COMP_ARGS=(--policy "$POLICY")
 if [ -n "$KEEP_FIRST" ] && [ "$KEEP_FIRST" != 0 ]; then PSUF+="_sink$KEEP_FIRST"; COMP_ARGS+=(--keep_first "$KEEP_FIRST"); fi
 if [ -n "$PROTECT_QUESTION" ]; then PSUF+="_protq"; COMP_ARGS+=(--protect_question); fi
+if [ -n "$PREFILL_CHUNK" ] && [ "$PREFILL_CHUNK" != 512 ]; then PSUF+="_pc$PREFILL_CHUNK"; COMP_ARGS+=(--prefill_chunk "$PREFILL_CHUNK"); fi
 # The summary's name says which runs it covers. RATIOS=none: no ratio runs (an empty RATIOS falls back to the default above).
 S=""
 if [ "$FULL" = "0" ]; then S+="_nofull"; fi
