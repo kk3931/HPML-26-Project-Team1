@@ -41,10 +41,12 @@ J per correct answer, with prefill and decode reported separately.
   warmup forward before the batch loop, or accept it (negligible over hundreds of batches)?
 - Small test runs: `vase.py --n_examples N` (decided in step 7; applied to generation and
   scoring alike).
-- Committing `results/`: completions are most of the size (~12 KB per rollout at ~1.5k
-  tokens; full runs at up to 32k tokens could reach hundreds of MB per config). Commit
-  everything, or keep `completions*.jsonl` out of git (the metrics, per-question data, and
-  energy do not need them)? Decide before the first full sweep is committed.
+- Committing `results/` (decided): commit everything except `completions*.jsonl`
+  (`results/.gitignore`). Completions are ~3 bytes per generated token (89% of the first
+  sweep's 5.4 MB; ~36 MB per full math config, ~320 MB per task and `max_tokens` for a
+  9-config sweep), too large for git. The rest (<1 MB per config) is enough for
+  `aggregate_results.py`, `plot.py` and comparing numbers; completions stay on the machine
+  that ran the sweep.
 
 ## Notes
 
@@ -498,3 +500,31 @@ Other open items before a large sweep:
   (`--num_gpus > 1`) not yet run on real GPUs.
 - No fixed seed (upstream `eval_hf.py` imports `set_seed` but never calls it): reruns are not
   reproducible token for token.
+
+### `plot.py`: sweep figures
+
+```bash
+python plot.py                     # all finished configs under results/ -> results/figures/
+python plot.py --results results/math/Qwen3-0.6B/max_tokens_8192 --out /tmp/fig
+```
+
+Reads `config.json`, `metrics.json`, `per_question.jsonl` (no text parsing). Per
+(model, max_tokens), columns = tasks:
+
+| File | Content |
+|---|---|
+| `{model}__max_tokens_{N}__budget_sweep.png` | accuracy, J/correct, J/token vs. budget (log2), a line per eviction method; dense dashed; no-eviction control (budget = `max_tokens`) circled and labeled "no evict" |
+| `{model}__max_tokens_{N}__acc_vs_energy.png` | accuracy vs. energy per question (all rollouts), points labeled by budget; dense as a star |
+| `{model}__max_tokens_{N}__decode_cost.png` | per question: decode J/token vs. longest sequence in the batch (the length effect eviction removes) |
+
+- Accuracy error bars: standard error over questions (rollouts of one question are
+  correlated, so questions are the independent samples); dense shown as a band.
+- Energy figures only when the runs used `--zeus`; configs without `metrics.json` (running or
+  failed) are skipped; warns if a task mixes configs with different numbers of questions.
+- Methods use the paper names (Dense (HF), VASE-ATTNV, VASE-DKV, CurDKV, R-KV, SnapKV).
+- Figure title: model, `max_tokens`, GPU, and a note on how to read the figure; panel titles:
+  `{task}: {questions} questions x {rollouts} rollouts` (warns if configs of a task differ).
+  Saved with constrained layout and `bbox_inches="tight"` so titles are not cut off.
+- Tests: `tests/test_plot.py` (SE over questions, method / budget / control parsing,
+  unfinished configs skipped, one figure set per model and max_tokens, no energy figures
+  without energy, panel titles). 62 total.
