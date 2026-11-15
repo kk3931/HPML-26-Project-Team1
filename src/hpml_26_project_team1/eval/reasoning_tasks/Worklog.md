@@ -528,3 +528,47 @@ Reads `config.json`, `metrics.json`, `per_question.jsonl` (no text parsing). Per
 - Tests: `tests/test_plot.py` (SE over questions, method / budget / control parsing,
   unfinished configs skipped, one figure set per model and max_tokens, no energy figures
   without energy, panel titles). 62 total.
+
+### `log_wandb.py`: W&B dashboards
+
+Uploads finished configs from `results/` after the run: one run per config (config,
+`metrics.json` summary, per-question history and table), grouped by `{model}/max_tokens_{N}`,
+plus one run with the `plot.py` figures. Uploads results only (no code, git, hostname, command
+line, or system stats). Already-uploaded configs are skipped; `--overwrite` replaces them;
+`--offline DIR` writes the runs locally to inspect what would be uploaded.
+
+Sharing: set the project's visibility on its W&B page (Overview -> Edit). Team = team members
+only; Public = anyone with the URL. A Report in a Team project can be shared as a view-only
+link (anyone holding the link can view). Personal projects cannot be shared; use a team.
+
+### Commands: sweep -> aggregate -> plot -> W&B
+
+```bash
+cd src/hpml_26_project_team1/eval/reasoning_tasks   # in the Python 3.11 eval venv (with zeus)
+
+# 0. GPU memory check at the target max_tokens (1 question; see "Before a large sweep")
+python vase.py --model Qwen/Qwen3-0.6B --tasks math --methods dense,range_sink_sample_attn \
+  --budgets 8192 --max_tokens 8192 --n_examples 1 --zeus --output_root /tmp/memcheck
+
+# 1. Sweep, inside tmux. Budget = max_tokens is the no-eviction control. Re-running resumes.
+tmux new -s sweep
+python vase.py --model Qwen/Qwen3-0.6B --tasks math --budgets 512,1024,2048,8192 \
+  --max_tokens 8192 --n_examples 10 --zeus --dry_run        # preview, then drop --dry_run
+python vase.py --model Qwen/Qwen3-0.6B --tasks math --budgets 512,1024,2048,8192 \
+  --max_tokens 8192 --n_examples 10 --zeus 2>&1 | tee sweep.log
+
+# 2. Aggregate (one max_tokens at a time)
+python aggregate_results.py results/math/Qwen3-0.6B/max_tokens_8192
+
+# 3. Plot (all of results/ -> results/figures/)
+python plot.py
+
+# 4. W&B, one-time setup: join or create the W&B team; key goes to ~/.netrc, never the repo
+uvx wandb login
+
+# 5. Upload (any machine with the repo's results/). --no-project: a plain env, not the repo's
+#    pyproject (vLLM). Current wandb has no wheel for old-glibc Linux (e.g. Amazon Linux 2).
+uv run --no-project --with wandb --with matplotlib python log_wandb.py --entity TEAM --project HPML_Team_1 --dry_run
+uv run --no-project --with wandb --with matplotlib python log_wandb.py --entity TEAM --project HPML_Team_1
+# then set the project's visibility on its W&B page
+```
