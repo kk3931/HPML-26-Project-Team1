@@ -1,2 +1,12 @@
 .DS_Store
 *.trace.json
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.cache/
+build/
+dist/
+*.egg-info/
+engines/tangram/.deps/

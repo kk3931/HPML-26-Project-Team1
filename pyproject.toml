@@ -7,12 +7,24 @@ authors = [
     { name = "Kushal Kumar", email = "kk3931@columbia.edu" },
     { name = "Daniel DeMasi", email = "djd2196@columbia.edu" },
 ]
-requires-python = ">=3.13"
+requires-python = ">=3.12,<3.13"
 dependencies = [
     "datasets>=3.0",
-    "vllm>=0.32.0",
+    "torch==2.9.0",
+    "torchvision==0.24.0",
+    "vllm",
     "zeus>=0.16.0",
 ]
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu130" }
+torchvision = { index = "pytorch-cu130" }
+vllm = { path = "engines/tangram", editable = true }
 
 [project.scripts]
 hpml-26-project-team1 = "hpml_26_project_team1:main"
@@ -20,3 +32,9 @@ hpml-26-project-team1 = "hpml_26_project_team1:main"
 [build-system]
 requires = ["uv_build>=0.13.1,<0.14.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "tblib>=3.0.0",
+]

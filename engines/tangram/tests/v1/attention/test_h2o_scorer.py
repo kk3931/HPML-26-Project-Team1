@@ -1,0 +1,157 @@
+import math
+
+import numpy as np
+import torch
+
+from vllm.v1.attention.compression.eviction_writeback import (
+    SlotCompactionTarget,
+    compact_slot_scores,
+)
+from vllm.v1.attention.compression.h2o import H2OScorer
+from vllm.v1.attention.compression.qk_scorer_base import QueryChunk
+from vllm.v1.attention.compression.slot_scores import (
+    ChunkScoreInputs,
+    H2OAccumulatedScores,
+    KVCacheView,
+    SlotFillTarget,
+)
+
+
+def test_h2o_independently_matches_causal_gqa_for_page_group_size_four():
+    num_kv_heads = 8
+    num_q_per_kv = 2
+    query = torch.arange(16, dtype=torch.float32).reshape(1, 16, 1)
+    query = query.expand(2, -1, -1).contiguous()
+    keys = torch.tensor([[[0.0], [1.0]]] * num_kv_heads)
+    scorer = H2OScorer(
+        num_kv_heads=num_kv_heads,
+        head_size=1,
+        num_q_per_kv=num_q_per_kv,
+        observation_window=2,
+    )
+
+    def expected_group(group_index):
+        expected = []
+        first_query_head = group_index * 4 * num_q_per_kv
+        for kv_offset in range(4):
+            q_heads = (
+                first_query_head + kv_offset * num_q_per_kv,
+                first_query_head + kv_offset * num_q_per_kv + 1,
+            )
+            # At query position 0, the causal mask leaves only key 0. At
+            # position 1, the independent scalar softmax is over logits [0, q].
+            key1_probabilities = [
+                1.0 / (1.0 + math.exp(-float(query[1, q_head, 0])))
+                for q_head in q_heads
+            ]
+            key1_mass = sum(key1_probabilities) / num_q_per_kv
+            expected.append([2.0 - key1_mass, key1_mass])
+        return torch.tensor(expected, dtype=torch.float32)
+
+    for group_index in range(2):
+        start = group_index * 4
+        actual = scorer.score_cached_queries(
+            query,
+            keys[start:start + 4],
+            prefix_len=0,
+            kv_head_start=start,
+            is_decode=False,
+        )
+        torch.testing.assert_close(
+            actual, expected_group(group_index), atol=1e-6, rtol=0)
+
+
+def test_h2o_accumulates_normalized_gqa_attention_and_tracks_compaction():
+    scorer = H2OScorer(
+        num_kv_heads=1, head_size=2, num_q_per_kv=2,
+        observation_window=2)
+    query = torch.tensor([
+        [[1.0, 0.0], [0.0, 1.0]],
+        [[1.0, 0.0], [1.0, 1.0]],
+        [[0.0, 1.0], [1.0, 0.0]],
+    ])
+    keys = torch.tensor([
+        [[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]],
+    ])
+    cache = torch.zeros(2, 1, 1, 4, 2)
+    cache[0, 0, 0, :3] = keys[0]
+    view = KVCacheView(
+        layer_kv_caches=[cache],
+        block_table_gpu=torch.zeros(1, 1, 1, dtype=torch.int32),
+        row_idx=0,
+        compressed_layer_ids=np.array([0]),
+        num_groups=1,
+        block_size=4,
+    )
+    buffer = torch.full((1, 1, 4), float("-inf"))
+    cluster_members = np.array([[0]], dtype=np.int64)
+    target = SlotFillTarget(
+        buffer=buffer,
+        flat=buffer.view(1, 4),
+        member_to_cluster=torch.tensor([0]),
+        cluster_members_cpu=cluster_members,
+        num_layers=1,
+        num_kv_heads=1,
+        num_groups=1,
+        neg_inf=float("-inf"),
+    )
+    pending = {0: [QueryChunk(
+        query=query,
+        prefix_lens=torch.zeros(1, 1, dtype=torch.long),
+        is_decode=False,
+    )]}
+    source = H2OAccumulatedScores(scorer)
+    source.fill(target, ChunkScoreInputs(
+        pending=torch.empty(1, 1, 0),
+        prev_lens_cpu=np.zeros((1, 1), dtype=np.int64),
+        prev_lens_device=torch.zeros(1, 1, dtype=torch.long),
+        chunk_len=3,
+        cache_view=view,
+        pending_queries=pending,
+    ))
+
+    expected = scorer.score_cached_queries(
+        query, keys, prefix_len=0, kv_head_start=0, is_decode=False)
+    torch.testing.assert_close(buffer[0, 0, :3], expected[0])
+    torch.testing.assert_close(expected.sum(), torch.tensor(2.0))
+    assert torch.isneginf(buffer[0, 0, 3])
+    assert not pending
+
+    decode_query = torch.tensor([[[1.0, 1.0], [0.0, 1.0]]])
+    decode_keys = torch.cat([keys, torch.tensor([[[0.0, 1.0]]])], dim=1)
+    cache[0, 0, 0, 3] = decode_keys[0, 3]
+    decode_pending = {0: [QueryChunk(
+        query=decode_query,
+        prefix_lens=torch.tensor([[3]]),
+        is_decode=True,
+    )]}
+    source.accumulate_pending(target, ChunkScoreInputs(
+        pending=torch.empty(1, 1, 0),
+        prev_lens_cpu=np.array([[3]], dtype=np.int64),
+        prev_lens_device=torch.tensor([[3]]),
+        chunk_len=1,
+        cache_view=view,
+        pending_queries=decode_pending,
+    ))
+    decode_expected = scorer.score_cached_queries(
+        decode_query, decode_keys, prefix_len=3, kv_head_start=0,
+        is_decode=True)
+    accumulated = expected[0] + decode_expected[0, :3]
+    torch.testing.assert_close(buffer[0, 0, :3], accumulated)
+    torch.testing.assert_close(buffer[0, 0, 3], decode_expected[0, 3])
+    torch.testing.assert_close(decode_expected.sum(), torch.tensor(1.0))
+
+    compact_slot_scores(
+        SlotCompactionTarget(
+            flat=buffer.view(1, 4),
+            cluster_members_cpu=cluster_members,
+            neg_inf=float("-inf"),
+        ),
+        cluster_id=0,
+        keep_positions=torch.tensor([[0, 2, 3]]),
+        kept_length=3,
+    )
+    torch.testing.assert_close(
+        buffer[0, 0, :3],
+        torch.stack([accumulated[0], accumulated[2], decode_expected[0, 3]]))
+    assert torch.isneginf(buffer[0, 0, 3])
