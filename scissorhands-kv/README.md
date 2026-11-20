@@ -45,6 +45,8 @@ Use `uv sync` alone for the core only, or `uv sync --extra serve` to pick extras
 scissorhands/cache.py      budgeted per-head KV cache, Algorithms 1 & 2
 scissorhands/model.py      chunked-prefill forward + greedy decoding through the cache
 eval_longbench_v2.py       official LongBench v2 protocol (0-shot prompt, middle truncation, regex answer)
+eval_reasoning.py          MATH-500 / GSM8K: short prompt, long chain of thought, eviction during decode
+scissorhands/grading.py    \boxed{} extraction and MATH-style answer equivalence
 summarize.py               accuracy overall/easy/hard/short/medium/long + KV memory ratio
 analyze.py                 each config against the full cache on the same questions: paired tests, savings, verdict
 scissorhands/energy.py     Zeus wrapper: GPU joules per answer (prefill / decode / total / dynamic)
@@ -156,6 +158,39 @@ Caveats:
 | `--fp32_attention` | runs the prefill softmax in fp32. With a different `--prefill_chunk`, this measures how many answer changes are just numerics |
 
 In `--mode choice`, every row stores `choice_logits` (A/B/C/D), which `analyze.py` uses for measures much more sensitive than right or wrong. Rows also record `truncated`, `peak_cache_mb`, `compress_s`, `evict_tie_share` (evictions decided by tied counts), `kept_by_position` (share of tokens kept per tenth of the sequence), `gpu_temp_c` and `gpu_clock_mhz`.
+
+## Compute-heavy tasks: MATH-500 and GSM8K (`eval_reasoning.py`)
+
+LongBench v2 mostly tests whether eviction keeps the right part of a long *prompt*. `eval_reasoning.py`
+tests the opposite case: a short problem (~100–300 tokens) and a long chain of thought (300–2000 tokens),
+so the cache fills during **decode** and Scissorhands keeps choosing which of the model's own reasoning steps
+to keep. That is the setting the paper's persistence-of-importance idea was proposed for, and the 3B model
+is well above chance here, so accuracy losses are easy to see. Same cache, forward pass, energy fields,
+resume rules, `summarize.py` and `analyze.py` as LongBench v2.
+
+* Datasets: `--task math500` (HuggingFaceH4/MATH-500, 500 problems, default `--max_new_tokens 2048`) or
+  `--task gsm8k` (openai/gsm8k test, 1319 problems, 1024). Or `--data_file x.jsonl` with `problem`/`question`
+  and `answer` fields (e.g. the files under `eval/reasoning_tasks/data/` on `feature/scissorhands_reasoning_dk`).
+* Prompt: Qwen's math system prompt ("reason step by step, … \boxed{}"), greedy decoding.
+* Grading (`scissorhands/grading.py`): last `\boxed{}` (GSM8K falls back to "the answer is N" or the last
+  number), MATH's `strip_string` normalisation, and exact numeric comparison. No symbolic algebra. Any
+  blind spot hits the full cache and every eviction config equally, and `analyze.py` compares them paired.
+* Budgets: `--budget N`, `--budget none`, or `--ratio R --ratio_ref results/X_full.jsonl`. The ratio form
+  sets B = (prompt + generated tokens of that problem's full-cache answer) / R, which is the paper's
+  compression ratio. A ratio based on the prompt alone would mean nothing here.
+* Rows also record `hit_max_tokens`. Eviction can make the model loop until it hits the limit, which costs
+  both accuracy and energy.
+
+```bash
+TASK=math500 ./deploy/run_reasoning_sweep.sh               # full cache, then ratios 2 3 4 5 (in tmux)
+TASK=gsm8k LIMIT=300 RATIOS="3 5" KEEP_FIRST=4 ./deploy/run_reasoning_sweep.sh
+TASK=gsm8k LIMIT=300 RATIOS="3 5" POLICY=recent FULL=0 ./deploy/run_reasoning_sweep.sh   # baseline
+```
+
+The sweep writes `results/<model>_<task>..._summary.txt`, with `summarize.py`'s table and `analyze.py`'s
+paired report against the full cache (accuracy CI, McNemar, time and energy savings, breakdown by MATH
+`level` and `subject`). On a T4, the 3B model decodes at roughly 20–30 tokens/s, so MATH-500 takes a few
+hours per config. Start with `LIMIT=100`.
 
 ## Expectations
 

@@ -7,6 +7,7 @@
 # Sweep settings, passed on to run_sweep.sh: MODEL, MAX_LEN, MODE, RATIOS, BUDGETS, POLICY, FULL, LIMIT, LOAD_IN_4BIT,
 # ONLY_UNTRUNCATED, EXPECT, SHUFFLE, DATA_FILE, CLOSED_BOOK, KEEP_FIRST, QUESTION_FIRST,
 # PROTECT_QUESTION, PREFILL_CHUNK, NORMALIZE_SCORES
+# SWEEP_SCRIPT=run_reasoning_sweep.sh runs the MATH-500 / GSM8K sweep instead (also passes TASK and MAX_NEW).
 # Exits 0 only if the sweep finished and its results were copied.
 set -uo pipefail
 PROJECT="${PROJECT:-$(gcloud config get-value project 2>/dev/null)}"
@@ -31,11 +32,15 @@ NORMALIZE_SCORES="${NORMALIZE_SCORES:-}"
 FULL="${FULL:-1}"
 DATA_FILE="${DATA_FILE:-}"
 CLOSED_BOOK="${CLOSED_BOOK:-}"
+SWEEP_SCRIPT="${SWEEP_SCRIPT:-run_sweep.sh}"
+TASK="${TASK:-}"
+MAX_NEW="${MAX_NEW:-}"
 MAX_FAILS="${MAX_FAILS:-5}"                    # sweep exits without finishing, in a row, before giving up
 FAIL_LIMIT="${FAIL_LIMIT:-3600}"               # seconds of SSH or gcloud errors before giving up
 export PROJECT ZONE VM
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SWEEP_ENV="MODEL=$MODEL MAX_LEN=$MAX_LEN MODE=$MODE RATIOS=\"$RATIOS\" BUDGETS=\"$BUDGETS\" POLICY=$POLICY FULL=$FULL LIMIT=$LIMIT LOAD_IN_4BIT=$LOAD_IN_4BIT ONLY_UNTRUNCATED=$ONLY_UNTRUNCATED SHUFFLE=$SHUFFLE EXPECT=$EXPECT DATA_FILE=$DATA_FILE CLOSED_BOOK=$CLOSED_BOOK KEEP_FIRST=$KEEP_FIRST QUESTION_FIRST=$QUESTION_FIRST PROTECT_QUESTION=$PROTECT_QUESTION PREFILL_CHUNK=$PREFILL_CHUNK NORMALIZE_SCORES=$NORMALIZE_SCORES"
+if [ "$SWEEP_SCRIPT" != run_sweep.sh ]; then SWEEP_ENV+=" TASK=$TASK MAX_NEW=$MAX_NEW"; fi
 AUTOSTOP="tmux has-session -t autostop 2>/dev/null || tmux new -d -s autostop 'bash ~/scissorhands-kv/deploy/vm_autostop.sh'"
 ERR="$(mktemp)"
 trap 'rm -f "$ERR"' EXIT
@@ -79,10 +84,10 @@ while true; do
     *) failure "can't read the VM's state: $(echo "$S" | tr -s ' \r\n' ' ' | cut -c1-500)"; continue ;;
   esac
 
-  T=$(remote "if [ ! -x ~/scissorhands-kv/deploy/run_sweep.sh ]; then echo STATE=NOREPO; elif tmux has-session -t sweep 2>/dev/null; then echo STATE=RUNNING; elif cd ~/scissorhands-kv && $SWEEP_ENV ./deploy/run_sweep.sh --check >/dev/null 2>&1; then echo STATE=DONE; else echo STATE=IDLE; fi" | tr -d '\r' | sed -n 's/^STATE=//p')
+  T=$(remote "if [ ! -x ~/scissorhands-kv/deploy/$SWEEP_SCRIPT ]; then echo STATE=NOREPO; elif tmux has-session -t sweep 2>/dev/null; then echo STATE=RUNNING; elif cd ~/scissorhands-kv && $SWEEP_ENV ./deploy/$SWEEP_SCRIPT --check >/dev/null 2>&1; then echo STATE=DONE; else echo STATE=IDLE; fi" | tr -d '\r' | sed -n 's/^STATE=//p')
   case "$T" in
     DONE) log "sweep finished"; break ;;
-    NOREPO) log "~/scissorhands-kv/deploy/run_sweep.sh isn't on the VM: run gcp_push_and_setup.sh first"; result=1; break ;;
+    NOREPO) log "~/scissorhands-kv/deploy/$SWEEP_SCRIPT isn't on the VM: run gcp_push_and_setup.sh first"; result=1; break ;;
     RUNNING)
       failing_since=""
       # A reclaim kills this session, so it is re-created here whenever it's missing.
@@ -93,7 +98,7 @@ while true; do
       failing_since=""
       if [ "$fails" -ge "$MAX_FAILS" ]; then log "sweep exited $fails times in a row without finishing: giving up"; result=1; break; fi
       fails=$((fails+1)); log "starting sweep (try $fails of $MAX_FAILS since the last reclaim)"
-      remote "$AUTOSTOP; cd ~/scissorhands-kv && tmux new -d -s sweep '$SWEEP_ENV ./deploy/run_sweep.sh'"
+      remote "$AUTOSTOP; cd ~/scissorhands-kv && tmux new -d -s sweep '$SWEEP_ENV ./deploy/$SWEEP_SCRIPT'"
       sleep 60 ;;
     *) failure "SSH failed: $(last_error)" ;;
   esac

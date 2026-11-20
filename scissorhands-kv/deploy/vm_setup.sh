@@ -47,6 +47,9 @@ from huggingface_hub import snapshot_download
 from datasets import load_dataset
 snapshot_download("$MODEL", allow_patterns=["*.json","*.safetensors","*.txt","*.model","tokenizer*"])
 ds = load_dataset("THUDM/LongBench-v2", split="train"); print("LongBench v2:", len(ds), "examples")
+# eval_reasoning.py's tasks (small)
+print("MATH-500:", len(load_dataset("HuggingFaceH4/MATH-500", split="test")), "problems")
+print("GSM8K:", len(load_dataset("openai/gsm8k", "main", split="test")), "problems")
 EOF
 
 uv run --frozen pytest -q

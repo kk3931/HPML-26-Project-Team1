@@ -21,7 +21,7 @@ from collections import defaultdict
 from summarize import load_rows
 
 # depth and target_len exist only for make_planted.py questions; a breakdown no row has is skipped.
-BREAKDOWNS = ("domain", "sub_domain", "difficulty", "length", "document", "depth", "target_len")
+BREAKDOWNS = ("domain", "sub_domain", "difficulty", "length", "document", "depth", "target_len", "subject", "level")
 
 
 # ---------------------------------------------------------------- statistics
@@ -242,9 +242,13 @@ def config_names(paths):
 def report(base_name, base, configs, a):
     ref = reference_lines(base)
     print(f"Baseline {base_name}: {ref['acc']:.1f}% of {ref['n']} questions")
-    print(f"  vs 25% chance: p = {ref['p_chance']:.3f}")
-    print(f"  vs always answering {ref['letter']} ({ref['letter_acc']:.1f}%): paired p = {ref['p_letter']:.3f}")
-    if ref["p_chance"] >= 0.05 or ref["p_letter"] >= 0.05:
+    # Chance and most-common-letter lines only mean something for A/B/C/D questions, not free-form
+    # answers (eval_reasoning.py's MATH-500 / GSM8K rows).
+    multiple_choice = all(r["answer"] in ("A", "B", "C", "D") for r in base.values())
+    if multiple_choice:
+        print(f"  vs 25% chance: p = {ref['p_chance']:.3f}")
+        print(f"  vs always answering {ref['letter']} ({ref['letter_acc']:.1f}%): paired p = {ref['p_letter']:.3f}")
+    if multiple_choice and (ref["p_chance"] >= 0.05 or ref["p_letter"] >= 0.05):
         print("  WARNING: the baseline isn't clearly above these reference lines, so accuracy has little "
               "room to show harm.")
 
@@ -292,6 +296,8 @@ def report(base_name, base, configs, a):
     for field in BREAKDOWNS:
         if field != "document" and all(r.get(field) is None for r in base.values()):
             continue
+        if field == "document" and all(r.get("task") for r in base.values()):
+            continue  # reasoning rows have no document
         lines = breakdown(base, configs, field, a.max_len, seed=a.seed)
         print(f"\nBy {field}: change in points (lost/gained), {len(lines)} tests, Holm-corrected p")
         print(f"{'group':36s} {'n':>4s} {'base':>6s} {'config':>7s} {'change':>7s} {'lost':>5s} {'gained':>6s} "
