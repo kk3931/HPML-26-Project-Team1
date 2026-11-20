@@ -97,3 +97,32 @@ def test_task_title_warns_when_settings_differ(capsys):
 
     assert task_title(recs, "math") == "math: 10/50 questions x 8 rollouts"
     assert "not like for like" in capsys.readouterr().out
+
+
+def test_place_labels_avoids_overlap_for_points_at_same_accuracy():
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from plot import place_labels
+
+    fig, ax = plt.subplots(figsize=(4.5, 3.8), layout="constrained")
+    pts = [("1024", 16.52, 0.75), ("no evict", 17.18, 0.75), ("1024", 13.68, 0.7625), ("2048", 13.93, 0.7625)]
+    ax.plot([p[1] for p in pts], [p[2] for p in pts], "o")
+    ax.set_xlim(12, 26)  # the real figure's range (dense at 25 kJ), so default labels collide
+    ax.set_ylim(0.5, 0.95)
+    fig.canvas.draw()
+    default = [ax.annotate(t, (x, y), textcoords="offset points", xytext=(4, 4), fontsize=7)
+               for t, x, y in pts]
+    fig.canvas.draw()
+    dboxes = [a.get_window_extent(fig.canvas.get_renderer()) for a in default]
+    assert any(dboxes[i].overlaps(dboxes[j]) for i in range(4) for j in range(i + 1, 4))  # precondition
+    for a in default:
+        a.remove()
+
+    place_labels(fig, ax, [(t, x, y, "k") for t, x, y in pts])
+
+    fig.canvas.draw()
+    boxes = [t.get_window_extent(fig.canvas.get_renderer()) for t in ax.texts]
+    assert len(boxes) == 4
+    assert not any(boxes[i].overlaps(boxes[j]) for i in range(4) for j in range(i + 1, 4))
+    plt.close(fig)

@@ -15,8 +15,9 @@ Each finished config dir (config.json + metrics.json) becomes a run:
              generated tokens, accuracy over its rollouts
     table    per_question rows
 
-The plot.py figures are uploaded as one extra run per (model, max_tokens), job type "figures".
-Runs already in the project (matched by results path) are skipped; --overwrite replaces them.
+The plot.py figures are uploaded as one extra run per (model, max_tokens), job type "figures";
+each upload replaces your previous figures run for that group (others' are left alone).
+Config runs already in the project (matched by results path) are skipped; --overwrite replaces them.
 Only results are uploaded: no code, git remote, hostname, command line, or system stats.
 Who can see the project is set on its W&B page, not here (see Worklog.md).
 """
@@ -209,10 +210,16 @@ def upload_all(args, specs, groups, scratch):
 
     fig_dir = os.path.join(scratch, "figures")
     plot.main(["--results", args.results, "--out", fig_dir])
+    me = api.viewer.username if api is not None else None
     for (model, max_tokens), rs in sorted(groups.items()):
         group = f"{model}/max_tokens_{max_tokens}"
-        if skip_or_replace("figures_group", group, f"figures {group}"):
-            continue
+        # Figures are regenerated from all results, so they always replace this user's
+        # previous figures run for the group (other users' figures runs are left alone).
+        if api is not None:
+            for old in existing_runs(api, args.entity, args.project, "figures_group", group):
+                if old.user is not None and old.user.username == me:
+                    old.delete()
+                    print(f"replace  figures {group} (previous upload by {me})")
         prefix = f"{model}__max_tokens_{max_tokens}__"
         images = {f[len(prefix):-4]: os.path.join(fig_dir, f) for f in sorted(os.listdir(fig_dir))
                   if f.startswith(prefix) and f.endswith(".png")}

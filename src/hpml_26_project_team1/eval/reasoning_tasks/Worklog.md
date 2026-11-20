@@ -568,7 +568,189 @@ uvx wandb login
 
 # 5. Upload (any machine with the repo's results/). --no-project: a plain env, not the repo's
 #    pyproject (vLLM). Current wandb has no wheel for old-glibc Linux (e.g. Amazon Linux 2).
-uv run --no-project --with wandb --with matplotlib python log_wandb.py --entity TEAM --project HPML_Team_1 --dry_run
-uv run --no-project --with wandb --with matplotlib python log_wandb.py --entity TEAM --project HPML_Team_1
+uv run --no-project --with wandb --with matplotlib python log_wandb.py --entity HPML-26-Project-Team-1 --project VaSE --dry_run
+uv run --no-project --with wandb --with matplotlib python log_wandb.py --entity HPML-26-Project-Team-1 --project VaSE
 # then set the project's visibility on its W&B page
 ```
+
+### VASE-DKV at max_tokens 8192, and plot label placement
+
+DKV (`cur_resample_gauss`) added to the 8192 sweep (same dirs as dense / ATTNV; Qwen3-0.6B,
+math, 10 questions x 8 rollouts):
+
+| Method | Budget | Acc | J/token | J/correct | kJ per question |
+|---|---|---|---|---|---|
+| Dense (HF) | - | 80.0% | 0.936 | 3904 | 25.0 |
+| VASE-ATTNV | 512 / 1024 / 2048 / 8192 (no evict) | 62.5 / 75.0 / 76.3 / 80.0% | 0.561 / 0.574 / 0.557 / 0.655 | 4784 / 2754 / 2283 / 2458 | 23.9 / 16.5 / 13.9 / 15.7 |
+| VASE-DKV | 512 / 1024 / 2048 / 8192 (no evict) | 68.8 / 76.3 / 78.8 / 75.0% | 0.419 / 0.559 / 0.568 / 0.626 | 2228 / 2243 / 2196 / 2863 | 12.3 / 13.7 / 13.8 / 17.2 |
+
+- DKV degrades less at small budgets than ATTNV (512: 68.8% and 2228 J/correct vs. 62.5% and
+  4784), and stays ~2200 J/correct across 512-2048, below both no-eviction controls.
+- The two no-eviction controls agree in accuracy within noise (80.0 vs. 75.0%; SE ~12 pts).
+  ATTNV's control uses ~5% more per token (0.655 vs. 0.626 J/tok) although neither evicts;
+  plausibly ATTNV's per-step query buffer copy (`update_queries`). Not yet profiled.
+- 10 questions: directions only.
+
+`j_per_correct` = energy per answer / accuracy (energy per answer = energy per question /
+rollouts), so it adds no information beyond `acc_vs_energy`; kept as a one-number summary.
+
+`plot.py`: in `acc_vs_energy`, points of different methods at the same accuracy had
+overlapping budget labels (e.g. DKV "no evict" and ATTNV "1024", both at 75.0%).
+`place_labels` now tries offsets around each point and takes the first that clears the labels
+already placed; labels are excluded from constrained layout so the placement does not go stale
+when the axes resize (that happened with matplotlib 3.11). Test uses the real figure's ranges
+and fails if placement is disabled. 63 tests.
+
+### Hardware and software backend
+
+From `profiling/device.txt` (cuda-samples `v12.4.1` `deviceQuery`) and the eval environment.
+All measurements use one GPU (cuda:0; other GPUs idle or running separate configs).
+
+| | |
+|---|---|
+| GPU | NVIDIA A100-SXM4-40GB (8 in the box, 1 per eval process), compute capability 8.0 |
+| GPU compute | 108 SMs, 6912 CUDA cores, max clock 1410 MHz |
+| GPU memory | 40 GB HBM2, 5120-bit bus, 1215 MHz memory clock (~1.55 TB/s peak), 40 MB L2 |
+| Driver / CUDA | NVIDIA driver 580.178.04 (CUDA 13.0 driver API); PyTorch built for CUDA 12.1; nvcc 12.4 |
+| CPU / RAM | Intel Xeon Platinum 8275CL @ 3.0 GHz, 96 vCPUs; 1.1 TB RAM |
+| OS | Ubuntu 26.04.1 LTS, kernel 7.0.0-1017-aws |
+| Python stack | Python 3.11.18, torch 2.4.1+cu121, transformers 5.0.0, flash-attn 2.8.3.post2, datasets 3.6.0 |
+| Energy | Zeus 0.16.0 (NVML energy counter, GPU only) |
+| Model | Qwen3-0.6B, bf16, `flash_attention_2` |
+
+### Profiling: where decode time goes
+
+`profiling/prof_check.py` (results in `profiling/README.md`, traces in `profiling/*.json.gz`
+for https://ui.perfetto.dev): `torch.profiler` over decode steps 600-620 of
+`batch_exist_generate`, one math prompt x 8 rollouts, all rows active, VaSE past its budget.
+
+| | Dense (HF `DynamicCache`) | VASE-ATTNV 512 |
+|---|---|---|
+| Step time (unprofiled) | 36.0 ms | 31.4 ms |
+| GPU busy per step | 6.2 ms (20%) | 5.1 ms (18%) |
+| GPU kernels per step | 890 | 848 |
+| Synchronizations per step | 2 | 16 |
+| Largest GPU-time shares | `torch.cat` cache copy 17.8%, elementwise 30%, GEMM 12.5% | elementwise 37%, GEMM 14%, flash-attn split-KV 9.5% |
+
+- Decode is launch-bound: ~870 small kernels per step at ~35 us of Python / HF / launch
+  overhead each; the GPU idles ~80% of the time. Removing that overhead could bring the step
+  down to GPU-busy time, an upper bound of ~5-6x on one GPU.
+- Dense copies its whole KV cache every step (`DynamicCache` concatenation), so its cost per
+  token grows with length; the pre-allocated eviction cache does not.
+- VaSE synchronizes ~8x more often (per-layer `.item()` in `EvictLayer.post_attention_update`),
+  which keeps the CPU from queuing work ahead.
+
+### Why the sweep is slow (from the 8192 math sweep's own records)
+
+| Config | Decode share of time | ms per step | Tokens/s | Batch occupancy | Avg power |
+|---|---|---|---|---|---|
+| dense | 99.9% | 36.4 | 167 | 76% | 156 W |
+| VASE-ATTNV 512 / 1024 / 2048 | 100.0 / 99.9 / 99.9% | 31.4 / 31.9 / 32.1 | 168 / 186 / 184 | 66 / 74 / 74% | 94 / 107 / 102 W |
+| no-eviction control (8192) | 99.9% | 32.9 | 156 | 64% | 102 W |
+
+- One token per step, up to 8192 sequential steps; at ~32 ms per step one question's batch can
+  take over 4 minutes. A decode step of a 0.6B model reads ~1.2 GB of weights (~1 ms at A100
+  bandwidth), so the loop runs ~30x below the hardware limit.
+- Each batch waits for its longest rollout (occupancy 64-76%); configs with long rollouts take
+  longer (ATTNV 512: 48/80 rollouts hit 8192, 80k steps vs. ~45k for the others).
+- Because the loop is overhead-bound, energy is mostly baseline power x time: absolute J/token
+  reflect this implementation as much as the methods.
+
+Sweep cost: the 8192 math sweep (10 questions x 8 rollouts) took 2.4 GPU-hours for 5 configs,
+22.7-42.3 min each (~2.5-3.5 min per question per config).
+
+### Analyses for the report
+
+- Rollouts: subsampling 1 / 3 of the 8 rollouts per question leaves mean accuracy unchanged;
+  extra noise is +-5-10 / +-2-5 points, small next to the 10-question standard error
+  (10-15 points). Steps only drop to ~65-76% (1 rollout) / ~84-90% (3 rollouts) of the 8-rollout
+  total, since step time barely depends on batch size and a batch lasts as long as its longest
+  rollout. Keep 8 rollouts (VaSE's setting); add questions instead.
+- Budget 1024 vs. 2048 (8192 sweep): 1024 used ~2.7% more energy because it generated ~2% more
+  tokens (186k vs. 183k) at the same J/token (0.504 vs. 0.501); sampling noise, not a budget
+  effect. 1024 is not cheaper per token than 2048, plausibly because attention is a small part
+  of a 0.6B decode step and smaller budgets evict twice as often (22 vs. 11 times per rollout).
+- Evaluation code: VaSE's `eval/reasoning_tasks`, adapted from SeerAttention, with answer
+  grading from Hendrycks MATH / ToRA / DeepSeek-Math and LiveCodeBench metrics. Not
+  lm-evaluation-harness or LongBench: the benchmarks are long-reasoning (short prompt, long
+  generated chain of thought), so the cache grows during decode.
+
+### Project report brief
+
+Outline required by the course:
+
+1. Project summary
+   - Optimization methodology: what will be improved (decode loop overhead and KV-cache
+     handling on one GPU, measured by energy per correct answer and J/token at fixed accuracy).
+   - Profiling: `torch.profiler` traces (Perfetto), kernel / sync counts, GPU-busy fraction.
+   - Benchmarking tools: Zeus (NVML GPU energy), the VaSE harness (`vase.py` sweeps,
+     `aggregate_results.py`, `plot.py`), CUDA events / `torch.profiler`, cuda-samples
+     `deviceQuery`, W&B for sharing (`log_wandb.py`).
+2. Current progress
+   - Setup: VaSE harness imported and extended (energy measurement, prefill / decode split,
+     resume-safe per-batch records, sweep driver, plotting, W&B upload); environment notes
+     (Python 3.11 venv, dependency pins).
+   - Baselining: math, Qwen3-0.6B, 10 questions x 8 rollouts at `max_tokens` 4096 and 8192;
+     dense vs. no-eviction control vs. VASE-ATTNV / VASE-DKV at budgets 512-2048 (tables in
+     the entries above; figures in `results/figures/`). Key result: most of the energy saving
+     vs. dense comes from the cache implementation (dense -> control: -37% J/correct at equal
+     accuracy); eviction adds up to ~10-23% on top (DKV), with DKV degrading less than ATTNV at
+     small budgets.
+   - Hardware / backend: "Hardware and software backend" above.
+   - Profiling analysis: "Profiling" and "Why the sweep is slow" above.
+   - First optimization (planned): remove per-step synchronizations (`.item()` in the eviction
+     cache and generation loop), then a static KV cache for dense, then CUDA graphs /
+     `torch.compile` for the decode step; each checked for unchanged outputs and measured
+     against the profiling baseline.
+3. Future work / remaining
+   - Implement and measure the optimizations above; re-run a small sweep to show their effect
+     on energy.
+   - More questions (accuracy SE ~12 points at 10) and more tasks (GPQA running; AIME / HMMT
+     need a memory check at 16 rollouts; LiveCodeBench scoring not enabled).
+   - Turn `profiling/prof_check.py` into a repo tool; time eviction separately (CUDA events).
+   - Open items: question count in the results path, first-batch warmup, fixed seed.
+
+Caveats to state: 10 questions (accuracy SE ~ +-12 points); GPU-only energy with no idle-power
+baseline subtracted; absolute numbers reflect HF's launch-bound loop; batches shrink as
+rollouts finish but are not refilled (not serving-style continuous batching), and all rows of
+a batch share one prompt; no fixed seed; the 8192 sweep's configs record different commits
+(code changes between them did not touch generation).
+
+Lessons so far: the dense vs. eviction comparison mixes in the cache implementation, hence the
+no-eviction control (budget = `max_tokens`); energy measurement needs care (CUDA sync at window
+boundaries, NVML counter quantization in short windows, first-batch warmup, GPU only);
+questions, not rollouts, dominate uncertainty; environments are not portable across machines
+(venvs tied to one interpreter, dependency pins, removed driver kernel module after an OS
+upgrade).
+
+Citations: VaSE (arXiv 2606.03928), SeerAttention (`microsoft/SeerAttention`), Zeus
+(`ml-energy/zeus`), R-KV and SnapKV (eviction baselines), NVIDIA kvpress (CUR / SnapKV
+reference code).
+
+### GPQA at max_tokens 8192
+
+Qwen3-0.6B, GPQA-Diamond, 10 questions x 8 rollouts, dense + VASE-ATTNV / VASE-DKV at budgets
+512 / 1024 / 2048 / 8192 (no evict); 9 configs, 6.2 GPU-hours. Prompts are ~2x longer than math
+(~210 vs. ~110 tokens).
+
+| Method | Budget | Acc (SE) | Rollouts hitting 8192 | J/token | kJ per question |
+|---|---|---|---|---|---|
+| Dense (HF) | - | 15.0% (7.4) | 32/80 | 1.016 | 47.8 |
+| VASE-ATTNV | 512 / 1024 / 2048 / 8192 | 1.2 / 7.5 / 10.0 / 11.2% | 77 / 70 / 37 / 33 | 0.410 / 0.527 / 0.602 / 0.611 | 25.4 / 30.8 / 28.7 / 29.7 |
+| VASE-DKV | 512 / 1024 / 2048 / 8192 | 6.2 / 8.8 / 11.2 / 11.2% | 66 / 54 / 35 / 29 | 0.420 / 0.492 / 0.599 / 0.619 | 23.5 / 26.3 / 29.4 / 27.2 |
+
+- Accuracy is below chance (25%, four choices) for every config: Qwen3-0.6B is too small for
+  GPQA at this length, so the accuracy and J/correct comparisons are not informative here.
+  J/correct is omitted from the table (e.g. ATTNV 512: 1 correct in 80 rollouts).
+- Many failures are truncation, not wrong answers: rollouts cut off at 8192 tokens have no
+  `\boxed{}` answer (dense: 32/80; ATTNV 512: 77/80). Answer extraction itself works.
+- The harness's GPQA file (`data/gpqa/test.jsonl`, as shipped by VaSE) has the correct answer
+  as option A for all 198 questions: choices are not shuffled. Scores are therefore sensitive
+  to the model's letter preference and not comparable to standard GPQA evaluations (which
+  shuffle); kept as is for comparability with VaSE. State this in the report.
+- Energy follows math: dense -> no-eviction control cuts J/token by ~40% (1.016 -> ~0.61);
+  eviction lowers J/token further at small budgets, but those rollouts run to the limit more
+  often, so energy per question does not fall in proportion.
+- For accuracy on GPQA, a larger model is needed (VaSE reports Qwen3-4B at 56%). Qwen3-4B at
+  8 rollouts x 8192 tokens needs ~9.7 GB of KV cache (36 layers x 8 KV heads x 128 dims, bf16,
+  ~144 KB per token) plus ~8 GB of weights; run the memory check first.

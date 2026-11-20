@@ -121,6 +121,33 @@ def task_title(records, task):
     return f"{task}: {joined(r['n_examples'] for r in rs)} questions x {joined(r['total_run'] for r in rs)} rollouts"
 
 
+# Label offsets (points) tried in order: right, then left of the point, then further out.
+LABEL_OFFSETS = ((4, 4), (4, -10), (-4, 4), (-4, -10), (4, 14), (4, -20), (-4, 14), (-4, -20))
+
+
+def place_labels(fig, ax, labels):
+    """Annotate points so labels do not overlap each other: each label takes the first offset
+    in LABEL_OFFSETS that clears every label already placed (else the first offset)."""
+    fig.canvas.draw()  # positions are only known after a draw
+    renderer = fig.canvas.get_renderer()
+    placed = []
+    for text, x, y, color in labels:
+        for dx, dy in LABEL_OFFSETS:
+            ann = ax.annotate(text, (x, y), textcoords="offset points", xytext=(dx, dy), fontsize=7,
+                              color=color, ha="left" if dx > 0 else "right")
+            ann.set_in_layout(False)  # labels must not resize the axes, or the placement goes stale
+            box = ann.get_window_extent(renderer)
+            if not any(box.overlaps(b) for b in placed):
+                break
+            ann.remove()
+        else:  # nothing clear: keep the first position
+            ann = ax.annotate(text, (x, y), textcoords="offset points", xytext=LABEL_OFFSETS[0],
+                              fontsize=7, color=color)
+            ann.set_in_layout(False)
+            box = ann.get_window_extent(renderer)
+        placed.append(box)
+
+
 def finish(fig, records, max_tokens, note, path, plt):
     """Figure title with the settings shared by all panels, a reading note, then save."""
     import textwrap
@@ -185,6 +212,7 @@ def plot_acc_vs_energy(records, tasks, max_tokens, path, plt):
     colors["dense"] = "k"
     for col, task in enumerate(tasks):
         ax = axes[0][col]
+        labels = []  # (text, x, y, color), placed after all points are drawn
         for m in methods:
             pts = [r for r in records if r["task"] == task and r["method"] == m and r["energy"]]
             if not pts:
@@ -195,9 +223,9 @@ def plot_acc_vs_energy(records, tasks, max_tokens, path, plt):
                         label=METHOD_LABELS.get(m, m))
             for r in pts:
                 if r["budget"] is not None:
-                    ax.annotate("no evict" if r["is_control"] else str(r["budget"]),
-                                (energy(r, "energy_per_batch_j") / 1e3, r["acc"]),
-                                textcoords="offset points", xytext=(4, 4), fontsize=7, color=colors[m])
+                    labels.append(("no evict" if r["is_control"] else str(r["budget"]),
+                                   energy(r, "energy_per_batch_j") / 1e3, r["acc"], colors[m]))
+        place_labels(fig, ax, labels)
         ax.set_title(task_title(records, task), fontsize=9)
         ax.set_xlabel("energy per question, all rollouts (kJ)")
         ax.grid(alpha=0.3)
