@@ -358,15 +358,17 @@ class H2OAccumulatedScores(SlotScoreSource):
                 query_head_start = group_idx * page_group_size
                 for query_chunk in inputs.pending_queries.get(static_idx, ()):
                     prefix = query_chunk.prefix_lens[static_idx, group_idx]
-                    contributions = self.scorer.score_cached_queries(
-                        query_chunk.query,
-                        keys,
-                        prefix_len=int(prefix),
-                        kv_head_start=query_head_start,
-                        is_decode=query_chunk.is_decode,
-                    )
-                    target.flat[rows, :num_positions] = (
-                        target.flat[rows, :num_positions] + contributions)
+                    with torch.profiler.record_function("h2o/query_scoring"):
+                        contributions = self.scorer.score_cached_queries(
+                            query_chunk.query,
+                            keys,
+                            prefix_len=int(prefix),
+                            kv_head_start=query_head_start,
+                            is_decode=query_chunk.is_decode,
+                        )
+                    with torch.profiler.record_function("h2o/score_accumulation"):
+                        target.flat[rows, :num_positions] = (
+                            target.flat[rows, :num_positions] + contributions)
                 if num_positions < target.flat.shape[-1]:
                     target.flat[rows, num_positions:] = target.neg_inf
         inputs.pending_queries.clear()

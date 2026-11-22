@@ -1,4 +1,5 @@
 import argparse
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -89,6 +90,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--warmup-runs", type=int, default=1)
     parser.add_argument("--warmup-output-tokens", type=int, default=1)
     parser.add_argument("--repetitions", type=int, default=1)
+    parser.add_argument("--ignore-eos", action="store_true")
+    parser.add_argument("--profile-out", help="Export a post-warmup PyTorch CPU/CUDA Chrome trace")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
     if args.all_samples and args.sample_id:
@@ -107,6 +110,8 @@ def parse_args() -> argparse.Namespace:
         parser.error("--h2o-observation-window must be zero (all) or positive")
     if args.h2o_query_batch_size < 1:
         parser.error("--h2o-query-batch-size must be positive")
+    if args.profile_out and args.repetitions != 1:
+        parser.error("--profile-out requires --repetitions 1")
     return args
 
 
@@ -375,27 +380,87 @@ def measure_generation(
     max_new_tokens: int,
     monitor: ZeusMonitor,
     observer: CacheObserver,
+    ignore_eos: bool,
+    profile_out: str | None,
 ) -> tuple[Any, float, float, dict[str, Any]]:
     torch.cuda.synchronize()
     torch.cuda.reset_peak_memory_stats()
     observer.reset()
     before = memory_snapshot()
     window = f"longbench-{time.time_ns()}"
+    profile_context = (
+        torch.profiler.profile(
+            activities=[
+                torch.profiler.ProfilerActivity.CPU,
+                torch.profiler.ProfilerActivity.CUDA,
+            ],
+            record_shapes=False,
+            profile_memory=False,
+            with_stack=False,
+            with_flops=False,
+        ) if profile_out else nullcontext()
+    )
     monitor.begin_window(window)
-    start = time.perf_counter()
-    request_output = llm.generate(
-        [{"prompt_token_ids": token_ids}],
-        sampling_params=SamplingParams(
-            max_tokens=max_new_tokens,
-            temperature=0.0,
-            seed=0,
-            ignore_eos=False,
-        ),
-        use_tqdm=False,
-    )[0]
-    torch.cuda.synchronize()
-    latency = time.perf_counter() - start
+    with profile_context as profiler:
+        original_step = llm.llm_engine.step
+        sampled_h2o = bool(profile_out and llm.llm_engine.vllm_config.cache_config.compression_enabled)
+        activities = [
+            torch.profiler.ProfilerActivity.CPU,
+            torch.profiler.ProfilerActivity.CUDA,
+        ]
+        prefill_steps = 0
+        decode_steps = 0
+
+        if sampled_h2o:
+            profiler.toggle_collection_dynamic(False, activities)
+
+            def profiled_step():
+                nonlocal prefill_steps, decode_steps
+                states = llm.llm_engine.output_processor.request_states.values()
+                is_prefilling = any(state.is_prefilling for state in states)
+                selected = False
+                label = None
+                if is_prefilling:
+                    prefill_steps += 1
+                    if prefill_steps == 6:
+                        selected = True
+                        label = "profile/h2o_prefill_interval"
+                else:
+                    decode_steps += 1
+                    if decode_steps <= 4:
+                        selected = True
+                        label = "profile/h2o_decode_step"
+                if selected:
+                    profiler.toggle_collection_dynamic(True, activities)
+                    try:
+                        with torch.profiler.record_function(label):
+                            return original_step()
+                    finally:
+                        profiler.toggle_collection_dynamic(False, activities)
+                return original_step()
+
+            llm.llm_engine.step = profiled_step
+
+        start = time.perf_counter()
+        try:
+            request_output = llm.generate(
+            [{"prompt_token_ids": token_ids}],
+            sampling_params=SamplingParams(
+                max_tokens=max_new_tokens,
+                temperature=0.0,
+                seed=0,
+                ignore_eos=ignore_eos,
+            ),
+                use_tqdm=False,
+            )[0]
+            torch.cuda.synchronize()
+            latency = time.perf_counter() - start
+        finally:
+            llm.llm_engine.step = original_step
     measurement = monitor.end_window(window)
+    if profile_out:
+        os.makedirs(os.path.dirname(os.path.abspath(profile_out)), exist_ok=True)
+        profiler.export_chrome_trace(profile_out)
     after = memory_snapshot()
     energy = float(sum(measurement.gpu_energy.values()))
     memory = {
@@ -463,6 +528,8 @@ def run_sample(
             args.max_new_tokens,
             monitor,
             observer,
+            args.ignore_eos,
+            args.profile_out,
         )
         completion = request_output.outputs[0]
         output_tokens = len(completion.token_ids)
@@ -519,7 +586,7 @@ def run_sample(
             "attention_backend": os.environ["VLLM_ATTENTION_BACKEND"],
             "seed": 0,
             "temperature": 0.0,
-            "ignore_eos": False,
+            "ignore_eos": args.ignore_eos,
             "max_model_len": args.max_model_len,
             "max_num_batched_tokens": CHUNK_SIZE,
             "max_num_seqs": 1,
@@ -709,7 +776,7 @@ def inference_config(args, llm):
         "attention_backend": os.environ["VLLM_ATTENTION_BACKEND"],
         "seed": 0,
         "temperature": 0.0,
-        "ignore_eos": False,
+        "ignore_eos": args.ignore_eos,
         "max_model_len": args.max_model_len,
         "max_num_batched_tokens": CHUNK_SIZE,
         "max_num_seqs": 1,

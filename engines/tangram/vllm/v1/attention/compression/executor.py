@@ -211,14 +211,15 @@ class CompressionExecutor:
             )
             # The score store follows the very same positions, so a survivor's
             # statistics move with it and an evicted one's are released.
-            self.writeback.run(
-                plan,
-                layer_kv_caches,
-                block_table_gpu,
-                compressor.workspace.sorted_index.view(
-                    num_compressed * num_groups, self.page_group_size, -1),
-                compressor.compaction_target(metadata.req_id),
-            )
+            with torch.profiler.record_function("h2o/kv_compaction"):
+                self.writeback.run(
+                    plan,
+                    layer_kv_caches,
+                    block_table_gpu,
+                    compressor.workspace.sorted_index.view(
+                        num_compressed * num_groups, self.page_group_size, -1),
+                    compressor.compaction_target(metadata.req_id),
+                )
 
         # The compressor owns this state -- it lives in the preallocated
         # workspace -- so the executor reports rather than writes it.
