@@ -3011,7 +3011,7 @@ class GPUModelRunner(
                     self.last_compression_new_eff_seq_lens = new_eff
                     self.last_compression_freed_block_ids = freed
             if do_compression:
-                self._accumulate_h2o_decode_queries(
+                self._accumulate_h2o_pending_queries(
                     compression_metadata, scheduler_output)
             # Advance ``effective_seq_lens_cpu`` by the raw scheduled tokens for
             # every row written this step but NOT folded by the eviction above:

@@ -394,14 +394,18 @@ class KVCompressor:
         prefix = prefix_lens.to(device="cpu", dtype=torch.long).clone()
         query = query.detach()
         max_queries = int(getattr(scorer, "observation_window", query.shape[0]))
-        if not is_decode and query.shape[0] > max_queries:
+        if (
+            not is_decode
+            and max_queries > 0
+            and query.shape[0] > max_queries
+        ):
             skipped = query.shape[0] - max_queries
             query = query[-max_queries:]
             prefix += skipped
         query = query.clone()
         pending = state.pending_queries.setdefault(layer_idx, [])
         pending.append(QueryChunk(query, prefix, is_decode))
-        if not is_decode:
+        if not is_decode and max_queries > 0:
             total = sum(piece.query.shape[0] for piece in pending)
             while total > max_queries:
                 excess = total - max_queries

@@ -610,22 +610,26 @@ class CompressionModelRunnerMixin:
         self.pending_sliding_freed_blocks.clear()
         return new_eff_seq_lens, freed_block_ids
 
-    def _accumulate_h2o_decode_queries(
+    def _accumulate_h2o_pending_queries(
         self,
         compression_metadata: dict[str, "CompressionRequestMetadata"],
         scheduler_output: "SchedulerOutput",
     ) -> None:
-        """Apply every non-boundary decode query to all currently live KV."""
+        """Apply non-boundary H2O queries to all currently live KV."""
         assert self.compressor is not None
         assert self.compression_executor is not None
         block_table = self.input_batch.block_table.block_tables[0]
         effective = self.input_batch.effective_seq_lens_cpu
         if effective is None:
             raise RuntimeError(
-                "H2O decode accumulation requires effective_seq_lens_cpu.")
+                "H2O query accumulation requires effective_seq_lens_cpu.")
         num_groups = self.compression_executor.num_head_groups_per_layer
+        scorer = self.compressor.scorers[0]
+        full_prefill = getattr(scorer, "observation_window", 32) == 0
         for req_id, req_md in compression_metadata.items():
-            if not req_md.is_decode or req_md.run_compression:
+            if req_md.run_compression:
+                continue
+            if not req_md.is_decode and not full_prefill:
                 continue
             row_idx = self.input_batch.req_id_to_index[req_id]
             eff_phys = effective[row_idx].reshape(

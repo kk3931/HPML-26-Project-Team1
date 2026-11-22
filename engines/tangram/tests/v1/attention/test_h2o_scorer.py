@@ -155,3 +155,130 @@ def test_h2o_accumulates_normalized_gqa_attention_and_tracks_compaction():
         buffer[0, 0, :3],
         torch.stack([accumulated[0], accumulated[2], decode_expected[0, 3]]))
     assert torch.isneginf(buffer[0, 0, 3])
+
+
+def _full_prefill_reference(scorer, query, keys, prefix_len):
+    qlen = query.shape[0]
+    scores = torch.zeros(keys.shape[0], keys.shape[1], dtype=torch.float32)
+    q = query.reshape(
+        qlen, scorer.num_kv_heads, scorer.num_q_per_kv,
+        scorer.head_size).float()
+    key_positions = torch.arange(keys.shape[1])
+    for query_index in range(qlen):
+        causal = key_positions <= prefix_len + query_index
+        for kv_index in range(keys.shape[0]):
+            probabilities = []
+            for query_group in range(scorer.num_q_per_kv):
+                logits = torch.einsum(
+                    "d,nd->n", q[query_index, kv_index, query_group],
+                    keys[kv_index].float()) / math.sqrt(scorer.head_size)
+                logits.masked_fill_(
+                    ~causal, torch.finfo(logits.dtype).min)
+                probabilities.append(torch.softmax(logits, dim=-1))
+            scores[kv_index] += torch.stack(probabilities).mean(dim=0)
+    return scores
+
+
+def test_h2o_full_prefill_batched_scoring_matches_full_matrix_reference():
+    generator = torch.Generator().manual_seed(1234)
+    scorer = H2OScorer(
+        num_kv_heads=2, head_size=4, num_q_per_kv=3,
+        observation_window=0, query_batch_size=4)
+    query = torch.randn(19, 6, 4, generator=generator)
+    keys = torch.randn(2, 24, 4, generator=generator)
+
+    expected = _full_prefill_reference(scorer, query, keys, 5)
+    actual = scorer.score_cached_queries(
+        query, keys, prefix_len=5, kv_head_start=0, is_decode=False)
+
+    torch.testing.assert_close(actual, expected, atol=2e-6, rtol=2e-6)
+    assert int(actual.sum()) == 19 * 2
+
+
+def test_h2o_receive_query_retains_all_or_trailing_split_prefill_queries():
+    from types import SimpleNamespace
+
+    from vllm.v1.attention.compression.compressor import (
+        KVCompressor,
+        _RequestCompressState,
+    )
+
+    split_lengths = (513, 777, 758)
+    for window, expected_total, expected_prefix in (
+        (0, 2048, 0),
+        (32, 32, 2016),
+    ):
+        scorer = H2OScorer(
+            num_kv_heads=1, head_size=1, observation_window=window)
+        state = _RequestCompressState(
+            row=0, score_store=SimpleNamespace())
+        compressor = SimpleNamespace(scorers=[scorer], req_state={"req": state})
+        start = 0
+        for length in split_lengths:
+            KVCompressor.receive_query(
+                compressor, "req", 0, torch.ones(length, 1, 1),
+                torch.full((1, 1), start, dtype=torch.long), False)
+            start += length
+        pending = state.pending_queries[0]
+        assert sum(piece.query.shape[0] for piece in pending) == expected_total
+        assert int(pending[0].prefix_lens[0, 0]) == expected_prefix
+
+
+def test_h2o_split_full_prefill_scores_match_one_chunk_and_compact():
+    generator = torch.Generator().manual_seed(4321)
+    query = torch.randn(11, 1, 3, generator=generator)
+    keys = torch.randn(1, 11, 3, generator=generator)
+    scorer = H2OScorer(
+        num_kv_heads=1, head_size=3, num_q_per_kv=1,
+        observation_window=0, query_batch_size=2)
+    cache = torch.zeros(2, 1, 1, 12, 3)
+    cache[0, 0, 0, :11] = keys[0]
+    view = KVCacheView(
+        layer_kv_caches=[cache],
+        block_table_gpu=torch.zeros(1, 1, 1, dtype=torch.int32),
+        row_idx=0,
+        compressed_layer_ids=np.array([0]),
+        num_groups=1,
+        block_size=12,
+    )
+    buffer = torch.full((1, 1, 12), float("-inf"))
+    target = SlotFillTarget(
+        buffer=buffer,
+        flat=buffer.view(1, 12),
+        member_to_cluster=torch.tensor([0]),
+        cluster_members_cpu=np.array([[0]], dtype=np.int64),
+        num_layers=1,
+        num_kv_heads=1,
+        num_groups=1,
+        neg_inf=float("-inf"),
+    )
+    split = {0: [
+        QueryChunk(query[:4], torch.zeros(1, 1, dtype=torch.long), False),
+        QueryChunk(query[4:9], torch.full((1, 1), 4, dtype=torch.long), False),
+        QueryChunk(query[9:], torch.full((1, 1), 9, dtype=torch.long), False),
+    ]}
+    H2OAccumulatedScores(scorer).fill(target, ChunkScoreInputs(
+        pending=torch.empty(1, 1, 0),
+        prev_lens_cpu=np.zeros((1, 1), dtype=np.int64),
+        prev_lens_device=torch.zeros(1, 1, dtype=torch.long),
+        chunk_len=11,
+        cache_view=view,
+        pending_queries=split,
+    ))
+    expected = scorer.score_cached_queries(
+        query, keys, prefix_len=0, kv_head_start=0, is_decode=False)[0]
+    torch.testing.assert_close(buffer[0, 0, :11], expected, atol=2e-6, rtol=2e-6)
+
+    compact_slot_scores(
+        SlotCompactionTarget(
+            flat=buffer.view(1, 12),
+            cluster_members_cpu=np.array([[0]], dtype=np.int64),
+            neg_inf=float("-inf"),
+        ),
+        cluster_id=0,
+        keep_positions=torch.tensor([[0, 4, 7, 10]]),
+        kept_length=4,
+    )
+    torch.testing.assert_close(
+        buffer[0, 0, :4], expected[[0, 4, 7, 10]], atol=2e-6, rtol=2e-6)
+    assert torch.isneginf(buffer[0, 0, 4:]).all()

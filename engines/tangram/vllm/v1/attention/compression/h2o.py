@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """H2O attention-contribution scoring over the live KV cache.
 
-Prompt scoring uses only a bounded trailing query window at each compression
-boundary. This is an approximation to full-prefill cumulative H2O: the prompt's
+Prompt scoring supports either every query in a compression interval or a
+bounded trailing observation window. Queries are processed in batches, so the
 complete attention matrix is never materialized. Decode queries contribute at
 every step and are not truncated by the prompt observation window.
 """
@@ -28,8 +28,12 @@ class H2OScorer(QKScorer):
     OPTIONS = (
         ScorerOption(
             "observation_window", int, 32,
-            "Maximum trailing prompt queries observed at each prefill "
-            "compression boundary.",
+            "Trailing prompt queries observed per compression interval; "
+            "0 scores every prefill query.",
+            requirement=("a non-negative integer", lambda value: value >= 0)),
+        ScorerOption(
+            "query_batch_size", int, 128,
+            "Maximum prefill query rows scored in one attention batch.",
             requirement=("a positive integer", lambda value: value > 0)),
     )
 
@@ -40,12 +44,14 @@ class H2OScorer(QKScorer):
         num_q_per_kv: int = 1,
         *,
         observation_window: int = 32,
+        query_batch_size: int = 128,
     ) -> None:
         super().__init__()
         self.num_kv_heads = num_kv_heads
         self.head_size = head_size
         self.num_q_per_kv = num_q_per_kv
         self.observation_window = observation_window
+        self.query_batch_size = query_batch_size
 
     @torch.no_grad()
     def forward(
@@ -94,25 +100,38 @@ class H2OScorer(QKScorer):
         k = keys.float()
 
         query_offset = 0
-        if not is_decode and qlen > self.observation_window:
+        if (
+            not is_decode
+            and self.observation_window > 0
+            and qlen > self.observation_window
+        ):
             query_offset = qlen - self.observation_window
             q = q[:, :, query_offset:]
         observed_len = q.shape[2]
-
-        logits = torch.einsum("hgtd,hnd->hgtn", q, k)
-        logits.mul_(1.0 / math.sqrt(self.head_size))
         if isinstance(prefix_len, torch.Tensor):
             prefix = prefix_len.to(device=query.device, dtype=torch.long)
         else:
             prefix = torch.full(
                 (num_heads,), prefix_len, device=query.device,
                 dtype=torch.long)
-        query_positions = prefix[:, None] + torch.arange(
-            query_offset, query_offset + observed_len,
-            device=query.device, dtype=torch.long)[None, :]
         key_positions = torch.arange(keys.shape[1], device=query.device)
-        causal = key_positions[None, :] <= query_positions[:, :, None]
-        logits.masked_fill_(
-            ~causal[:, None, :, :], torch.finfo(logits.dtype).min)
-        probabilities = torch.softmax(logits, dim=-1)
-        return probabilities.mean(dim=1).sum(dim=1).contiguous()
+        contributions = torch.zeros(
+            (num_heads, keys.shape[1]), device=query.device,
+            dtype=torch.float32)
+        for query_start in range(0, observed_len, self.query_batch_size):
+            query_end = min(query_start + self.query_batch_size, observed_len)
+            logits = torch.einsum(
+                "hgtd,hnd->hgtn", q[:, :, query_start:query_end], k)
+            logits.mul_(1.0 / math.sqrt(self.head_size))
+            query_positions = prefix[:, None] + torch.arange(
+                query_offset + query_start,
+                query_offset + query_end,
+                device=query.device,
+                dtype=torch.long,
+            )[None, :]
+            causal = key_positions[None, :] <= query_positions[:, :, None]
+            logits.masked_fill_(
+                ~causal[:, None, :, :], torch.finfo(logits.dtype).min)
+            probabilities = torch.softmax(logits, dim=-1)
+            contributions += probabilities.mean(dim=1).sum(dim=1)
+        return contributions.contiguous()

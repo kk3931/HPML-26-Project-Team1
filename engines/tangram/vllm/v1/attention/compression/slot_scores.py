@@ -311,10 +311,15 @@ class H2OAccumulatedScores(SlotScoreSource):
         self.scorer = scorer
 
     def describe(self) -> str:
+        window = getattr(self.scorer, "observation_window", 0)
+        prompt = (
+            "all prefill queries"
+            if window == 0 else
+            f"the trailing {window} prefill queries per compression interval"
+        )
         return (
             "accumulating normalized attention contributions in FP32 for each "
-            "retained KV slot; prompt contributions use a bounded trailing "
-            "query window")
+            f"retained KV slot; prompt contributions use {prompt}")
 
     def fill(self, target: SlotFillTarget, inputs: ChunkScoreInputs) -> None:
         self.accumulate_pending(target, inputs)
