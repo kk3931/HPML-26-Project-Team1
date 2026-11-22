@@ -86,6 +86,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--h2o-budget-tokens", type=int, default=2048)
     parser.add_argument("--h2o-observation-window", type=int, default=32)
     parser.add_argument("--h2o-query-batch-size", type=int, default=128)
+    parser.add_argument(
+        "--h2o-immediate-decode-scoring",
+        action="store_true",
+        help="Ablation: accumulate each decode query immediately instead of at the 32-token boundary.",
+    )
     parser.add_argument("--max-new-tokens", type=int, default=256)
     parser.add_argument("--warmup-runs", type=int, default=1)
     parser.add_argument("--warmup-output-tokens", type=int, default=1)
@@ -562,6 +567,7 @@ def run_sample(
             "decode_eviction_interval": cache_config.compression_h2o_eviction_interval,
             "observation_window": args.h2o_observation_window,
             "query_batch_size": args.h2o_query_batch_size,
+            "batch_decode_queries": not args.h2o_immediate_decode_scoring,
         }
     return {
         "record_type": "sample",
@@ -770,6 +776,7 @@ def inference_config(args, llm):
             "decode_eviction_interval": cache_config.compression_h2o_eviction_interval,
             "observation_window": args.h2o_observation_window,
             "query_batch_size": args.h2o_query_batch_size,
+            "batch_decode_queries": not args.h2o_immediate_decode_scoring,
         }
     return {
         "dtype": "bfloat16",
@@ -835,6 +842,7 @@ def main() -> None:
             disable_log_stats=False,
             h2o_observation_window=args.h2o_observation_window,
             h2o_query_batch_size=args.h2o_query_batch_size,
+            h2o_batch_decode_queries=not args.h2o_immediate_decode_scoring,
         )
         engine_cache_config = llm.llm_engine.vllm_config.cache_config
         if engine_cache_config.enable_prefix_caching:

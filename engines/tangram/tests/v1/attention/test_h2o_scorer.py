@@ -282,3 +282,113 @@ def test_h2o_split_full_prefill_scores_match_one_chunk_and_compact():
     torch.testing.assert_close(
         buffer[0, 0, :4], expected[[0, 4, 7, 10]], atol=2e-6, rtol=2e-6)
     assert torch.isneginf(buffer[0, 0, 4:]).all()
+
+
+def test_h2o_buffered_decode_matches_immediate_scores_and_retained_indices():
+    generator = torch.Generator().manual_seed(5678)
+    initial_len = 7
+    decode_len = 32
+    total_len = initial_len + decode_len
+    scorer = H2OScorer(
+        num_kv_heads=1,
+        head_size=5,
+        num_q_per_kv=1,
+        observation_window=32,
+        query_batch_size=8,
+    )
+    query = torch.randn(decode_len, 1, 5, generator=generator)
+    keys = torch.randn(1, total_len, 5, generator=generator)
+    cache = torch.zeros(2, 1, 1, total_len, 5)
+    cache[0, 0, 0] = keys[0]
+    view = KVCacheView(
+        layer_kv_caches=[cache],
+        block_table_gpu=torch.zeros(1, 1, 1, dtype=torch.int32),
+        row_idx=0,
+        compressed_layer_ids=np.array([0]),
+        num_groups=1,
+        block_size=total_len,
+    )
+    cluster_members = np.array([[0]], dtype=np.int64)
+    target_members = torch.tensor([0])
+
+    def make_target(buffer):
+        return SlotFillTarget(
+            buffer=buffer,
+            flat=buffer.view(1, total_len),
+            member_to_cluster=target_members,
+            cluster_members_cpu=cluster_members,
+            num_layers=1,
+            num_kv_heads=1,
+            num_groups=1,
+            neg_inf=float("-inf"),
+        )
+
+    initial_scores = torch.arange(
+        initial_len, dtype=torch.float32) / 10.0 + 0.25
+    immediate = torch.full((1, 1, total_len), float("-inf"))
+    immediate[0, 0, :initial_len] = initial_scores
+    immediate_source = H2OAccumulatedScores(scorer)
+    for step in range(decode_len):
+        pending = {0: [QueryChunk(
+            query=query[step:step + 1],
+            prefix_lens=torch.full(
+                (1, 1), initial_len + step, dtype=torch.long),
+            is_decode=True,
+        )]}
+        immediate_source.accumulate_pending(make_target(immediate), ChunkScoreInputs(
+            pending=torch.empty(1, 1, 0),
+            prev_lens_cpu=np.array([[initial_len + step]], dtype=np.int64),
+            prev_lens_device=torch.full((1, 1), initial_len + step, dtype=torch.long),
+            chunk_len=1,
+            cache_view=view,
+            pending_queries=pending,
+        ))
+
+    buffered = torch.full((1, 1, total_len), float("-inf"))
+    buffered[0, 0, :initial_len] = initial_scores
+    pending = {0: [
+        QueryChunk(
+            query=query[step:step + 1],
+            prefix_lens=torch.full(
+                (1, 1), initial_len + step, dtype=torch.long),
+            is_decode=True,
+        )
+        for step in range(decode_len)
+    ]}
+    H2OAccumulatedScores(scorer).accumulate_pending(
+        make_target(buffered),
+        ChunkScoreInputs(
+            pending=torch.empty(1, 1, 0),
+            prev_lens_cpu=np.array([[total_len - 1]], dtype=np.int64),
+            prev_lens_device=torch.tensor([[total_len - 1]], dtype=torch.long),
+            chunk_len=1,
+            cache_view=view,
+            pending_queries=pending,
+        ),
+    )
+
+    torch.testing.assert_close(
+        buffered[0, 0], immediate[0, 0], atol=2e-6, rtol=2e-6)
+    keep = 16
+    immediate_indices = torch.topk(
+        immediate[0, 0], keep, largest=True).indices.sort().values
+    buffered_indices = torch.topk(
+        buffered[0, 0], keep, largest=True).indices.sort().values
+    assert torch.equal(buffered_indices, immediate_indices)
+
+    compact_slot_scores(
+        SlotCompactionTarget(
+            flat=buffered.view(1, total_len),
+            cluster_members_cpu=cluster_members,
+            neg_inf=float("-inf"),
+        ),
+        cluster_id=0,
+        keep_positions=buffered_indices.unsqueeze(0),
+        kept_length=keep,
+    )
+    torch.testing.assert_close(
+        buffered[0, 0, :keep],
+        immediate[0, 0, buffered_indices],
+        atol=2e-6,
+        rtol=2e-6,
+    )

@@ -21,6 +21,7 @@ def build_llm(
     disable_log_stats: bool | None = None,
     h2o_observation_window: int = 32,
     h2o_query_batch_size: int = 128,
+    h2o_batch_decode_queries: bool = True,
 ) -> LLM:
     kwargs = {
         "model": MODEL,
@@ -48,6 +49,7 @@ def build_llm(
             compression_scorer_options={
                 "observation_window": str(h2o_observation_window),
                 "query_batch_size": str(h2o_query_batch_size),
+                "batch_decode_queries": str(h2o_batch_decode_queries).lower(),
             },
         )
     return LLM(**kwargs)

@@ -33,8 +33,11 @@ class H2OScorer(QKScorer):
             requirement=("a non-negative integer", lambda value: value >= 0)),
         ScorerOption(
             "query_batch_size", int, 128,
-            "Maximum prefill query rows scored in one attention batch.",
+            "Maximum query rows scored in one attention batch.",
             requirement=("a positive integer", lambda value: value > 0)),
+        ScorerOption(
+            "batch_decode_queries", bool, True,
+            "Buffer contiguous decode queries until the eviction boundary."),
     )
 
     def __init__(
@@ -45,6 +48,7 @@ class H2OScorer(QKScorer):
         *,
         observation_window: int = 32,
         query_batch_size: int = 128,
+        batch_decode_queries: bool = True,
     ) -> None:
         super().__init__()
         self.num_kv_heads = num_kv_heads
@@ -52,6 +56,7 @@ class H2OScorer(QKScorer):
         self.num_q_per_kv = num_q_per_kv
         self.observation_window = observation_window
         self.query_batch_size = query_batch_size
+        self.batch_decode_queries = batch_decode_queries
 
     @torch.no_grad()
     def forward(

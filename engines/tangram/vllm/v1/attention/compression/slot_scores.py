@@ -324,6 +324,30 @@ class H2OAccumulatedScores(SlotScoreSource):
     def fill(self, target: SlotFillTarget, inputs: ChunkScoreInputs) -> None:
         self.accumulate_pending(target, inputs)
 
+    @staticmethod
+    def _coalesce_query_chunks(
+        chunks: list[QueryChunk],
+        layer_idx: int,
+        group_idx: int,
+    ) -> list[QueryChunk]:
+        """Merge contiguous decode queries into one causal scoring batch."""
+        if len(chunks) < 2 or not all(chunk.is_decode for chunk in chunks):
+            return chunks
+        query_len = 0
+        first_prefix = None
+        for chunk in chunks:
+            prefix = int(chunk.prefix_lens[layer_idx, group_idx])
+            if first_prefix is None:
+                first_prefix = prefix
+            elif prefix != first_prefix + query_len:
+                return chunks
+            query_len += int(chunk.query.shape[0])
+        return [QueryChunk(
+            query=torch.cat([chunk.query for chunk in chunks], dim=0),
+            prefix_lens=chunks[0].prefix_lens.clone(),
+            is_decode=True,
+        )]
+
     def accumulate_pending(
         self, target: SlotFillTarget, inputs: ChunkScoreInputs,
     ) -> None:
@@ -349,14 +373,22 @@ class H2OAccumulatedScores(SlotScoreSource):
                     raise RuntimeError(
                         f"H2O live length {num_positions} exceeds slot "
                         f"capacity {target.flat.shape[-1]}.")
+                pending = inputs.pending_queries.get(static_idx, ())
                 if num_positions > prev_len:
-                    target.flat[rows, prev_len:num_positions] = 0.0
+                    first_new = min(
+                        (int(chunk.prefix_lens[static_idx, group_idx])
+                         for chunk in pending),
+                        default=prev_len,
+                    )
+                    target.flat[rows, first_new:num_positions] = 0.0
                 cached = view.materialize(
                     static_idx, group_idx, num_positions, (RESCORE_KEYS,))
                 keys = cached.require(RESCORE_KEYS)
                 page_group_size = target.num_kv_heads // target.num_groups
                 query_head_start = group_idx * page_group_size
-                for query_chunk in inputs.pending_queries.get(static_idx, ()):
+                chunks = self._coalesce_query_chunks(
+                    list(pending), static_idx, group_idx)
+                for query_chunk in chunks:
                     prefix = query_chunk.prefix_lens[static_idx, group_idx]
                     with torch.profiler.record_function("h2o/query_scoring"):
                         contributions = self.scorer.score_cached_queries(

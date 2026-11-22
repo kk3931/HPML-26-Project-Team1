@@ -629,6 +629,8 @@ class CompressionModelRunnerMixin:
         for req_id, req_md in compression_metadata.items():
             if req_md.run_compression:
                 continue
+            if req_md.is_decode and getattr(scorer, "batch_decode_queries", False):
+                continue
             if not req_md.is_decode and not full_prefill:
                 continue
             row_idx = self.input_batch.req_id_to_index[req_id]
