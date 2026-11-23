@@ -87,6 +87,64 @@ Limited runs write their own `_limN` files so a smoke run can never be mistaken
 for part of a real sweep. Reruns resume: finished questions are skipped, so a
 reclaimed Spot VM costs only the question in flight.
 
+## Planted facts: the benchmark that can actually see eviction
+
+LongBench v2 cannot judge eviction at this model size. Our closed-book control
+scored 7/20, identical to full context, and Daniel confirmed it on all 503
+questions for both Qwen2.5-3B at 32k and Qwen2.5-7B-1M at 64k: both score 30.8%,
+and removing the document costs 1.4 and 3.4 points, neither significant. A policy
+can only lose a few points if the whole document is worth a few points.
+
+So the real experiment runs on planted facts: a made-up fact hidden at a known
+depth in a long document, asked with four options. 120 prompts, 4 haystack sizes
+x 6 depths x 5 needles. The full cache answers 120/120 and closed book about 24%,
+so any loss from eviction is visible.
+
+```bash
+uv run python make_planted.py --out data/planted_v1.jsonl
+```
+
+`make_planted.py` is copied unchanged from `scissorhands-kv` so both arms score
+identical prompts, which is what makes paired tests across policies valid. The
+same seed and tokenizer always give the same file; check the printed sha256
+matches Daniel's.
+
+**Run it:**
+
+```bash
+DATA_FILE=data/planted_v1.jsonl KEEP_FIRST=4 CLOSED_BOOK=1 \
+POLICIES="lru recent random" RATIOS="2 3 5 20" \
+tmux new -s sweep './deploy/run_sweep.sh'
+```
+
+Three things must match Daniel's setup or the comparison is void:
+
+- **`KEEP_FIRST=4`.** Without it, recent and random evict the attention sinks at
+  the start of the prompt and collapse to answering "A" 64 to 91 times out of 120.
+  Daniel measured random gaining 16 to 18 points from this flag alone. Our earlier
+  LongBench runs used 0, so they are not comparable to anything of his.
+- **`MAX_LEN=32000`**, the default. The planted prompts are built for it.
+- **The same `planted_v1.jsonl`.**
+
+**Gate before interpreting anything:** full cache near 120/120 and closed book
+near 24%. If not, something is wrong with the setup.
+
+**Reading the output.** `summarize.py` prints a second table for planted runs
+splitting accuracy into early needles (0-80% depth) and end needles (100%). Only
+the early ones test the policy: a needle at 100% depth sits in the last prefill
+chunk, which is attended to whole before anything in it is evicted, so it
+survives any budget. Daniel sees 19-20 of 20 end needles even at a 1800x setting.
+
+**What to expect.** On planted facts, Scissorhands uses *more* energy per correct
+answer than the full cache at every ratio, 39% more at 2x and 82% at 5x: energy
+saved per question is real, but the share of answers lost is larger. The open
+question for this arm is whether LRU behaves the same way, and whether recency of
+use holds needles better than recency of arrival.
+
+**Throttling.** The T4 throttles, and its clock varied 868 to 1,280 MHz across
+Daniel's runs at the same 66 W. Energy differences up to about 20% between
+separately-run configs can be clock noise alone. Record it or say so.
+
 ## Single runs
 
 ```bash

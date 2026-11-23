@@ -13,6 +13,7 @@ import argparse
 import json
 import math
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -60,7 +61,7 @@ def middle_truncate(tok, text: str, max_tokens: int):
     return kept, True
 
 
-def build_prompt(tok, row, max_len: int, closed_book: bool):
+def build_prompt(tok, row, max_len: int, closed_book: bool, force: bool = True):
     context = "" if closed_book else row["context"]
     budget = max_len - 400                      # leave room for question and choices
     context, truncated = middle_truncate(tok, context, budget)
@@ -69,7 +70,33 @@ def build_prompt(tok, row, max_len: int, closed_book: bool):
                            C=row["choice_C"], D=row["choice_D"])
     messages = [{"role": "user", "content": body}]
     prompt = tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-    return prompt + FORCED, truncated
+    return (prompt + FORCED if force else prompt), truncated
+
+
+ANSWER_RE = re.compile(r"correct answer is\s*\(?\s*([ABCD])\b", re.I)
+
+
+def parse_answer(text: str, forced: bool):
+    """Letter the model chose, or '' if none can be found (scored wrong)."""
+    if forced:
+        return text.strip()[:1].upper()
+    m = ANSWER_RE.findall(text)
+    if m:
+        return m[-1].upper()
+    m = re.findall(r"\(([ABCD])\)", text)
+    return m[-1].upper() if m else ""
+
+
+def stop_token_ids(tok):
+    """EOS plus the chat end-of-turn token, so generation ends when the answer does."""
+    ids = set()
+    if tok.eos_token_id is not None:
+        ids.add(tok.eos_token_id)
+    for t in ("<|im_end|>", "<|eot_id|>", "<|endoftext|>"):
+        i = tok.convert_tokens_to_ids(t)
+        if isinstance(i, int) and i != tok.unk_token_id and i >= 0:
+            ids.add(i)
+    return sorted(ids)
 
 
 def choice_ids(tok):
@@ -133,6 +160,9 @@ def main():
 
     p.add_argument("--mode", default="choice", choices=["choice", "generate"])
     p.add_argument("--max_new_tokens", type=int, default=128)
+    p.add_argument("--no_force", action="store_true",
+                   help="generate mode: don't prefill 'The correct answer is (', let the model "
+                        "reason freely; the answer is parsed from the text")
     p.add_argument("--closed_book", action="store_true", help="drop the document, sanity check")
     p.add_argument("--length", default=None, choices=["short", "medium", "long"])
     p.add_argument("--difficulty", default=None, choices=["easy", "hard"])
@@ -159,6 +189,10 @@ def main():
     ).eval()
     lm = LRULM(model, tok, score_chunk=args.score_chunk)
     cids = choice_ids(tok) if args.mode == "choice" else None
+    if args.no_force and args.mode == "choice":
+        p.error("--no_force needs --mode generate")
+    force = not args.no_force
+    stops = stop_token_ids(tok)
 
     meter = EnergyMeter(enabled=not args.no_energy, idle_seconds=args.energy_idle_s)
     if meter.enabled:
@@ -170,6 +204,8 @@ def main():
         "budget": args.budget, "ratio": args.ratio, "policy": args.policy,
         "keep_first": args.keep_first, "prefill_chunk": args.prefill_chunk,
         "mode": args.mode, "closed_book": args.closed_book,
+        "max_new_tokens": args.max_new_tokens if args.mode == "generate" else None,
+        "forced": force,
         "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
         "git_sha": git_sha(),
     }
@@ -180,7 +216,7 @@ def main():
         for row in rows:
             if row["_id"] in skip:
                 continue
-            prompt, truncated = build_prompt(tok, row, args.max_len, args.closed_book)
+            prompt, truncated = build_prompt(tok, row, args.max_len, args.closed_book, force)
             ids = tok(prompt, return_tensors="pt", add_special_tokens=False).input_ids
             n_prompt = ids.shape[1]
 
@@ -196,7 +232,7 @@ def main():
             try:
                 text, stats, logits = lm.generate(
                     ids, cfg, max_new_tokens=args.max_new_tokens,
-                    prefill_chunk=args.prefill_chunk,
+                    prefill_chunk=args.prefill_chunk, stop_ids=stops,
                     forced_prefix=None, choice_token_ids=cids, meter=meter)
             except torch.cuda.OutOfMemoryError as e:
                 torch.cuda.empty_cache()
@@ -205,7 +241,7 @@ def main():
                 print(f"  {row['_id']}: OOM, skipped")
                 continue
 
-            pred = text.strip()[:1].upper()
+            pred = parse_answer(text, force)
             correct = int(pred == row["answer"].strip().upper())
             n_done += 1
             n_right += correct
@@ -214,9 +250,14 @@ def main():
                 "_id": row["_id"],
                 "domain": row.get("domain"), "difficulty": row.get("difficulty"),
                 "length": row.get("length"),
+                # planted facts only: needle depth and haystack size
+                "depth": row.get("depth"), "target_len": row.get("target_len"),
                 "pred": pred, "gold": row["answer"], "correct": correct,
                 "choice_logits": logits,
+                "output": text if args.mode == "generate" else None,
                 "prompt_tokens": stats.prompt_tokens, "new_tokens": stats.new_tokens,
+                "hit_cap": stats.hit_cap,
+                "decode_tok_s": (stats.new_tokens / stats.decode_s) if stats.decode_s else None,
                 "truncated": truncated, "budget": budget,
                 "prefill_s": stats.prefill_s, "decode_s": stats.decode_s,
                 "evict_s": stats.evict_s, "evicted": stats.evicted,

@@ -16,7 +16,8 @@ set -euo pipefail
 PROJECT="${PROJECT:-$(gcloud config get-value project 2>/dev/null)}"
 ZONE="${ZONE:-us-central1-a}"      # T4 zones: us-central1-a/b/f, us-east1-c/d, us-west1-a/b
 VM="${VM:-lru-t4}"
-MACHINE="${MACHINE:-n1-standard-8}"  # T4 only attaches to N1
+MACHINE="${MACHINE:-n1-standard-8}"
+ACCEL="${ACCEL:-nvidia-tesla-t4}"    # nvidia-l4 goes with MACHINE=g2-standard-8  # T4 only attaches to N1
 DISK_GB="${DISK_GB:-100}"            # the disk bills even while the VM is stopped
 IMAGE_FAMILY="${IMAGE_FAMILY:-common-cu129-ubuntu-2204-nvidia-580}"
 SPOT="${SPOT:-1}"
@@ -33,6 +34,10 @@ fi
 if [[ "$NO_EXTERNAL_IP" == "1" ]]; then
   extra+=(--no-address)
 fi
+# Run inside a reservation made by queue_run.sh, so a restart is guaranteed capacity.
+if [[ -n "${RESERVATION:-}" ]]; then
+  extra+=(--reservation-affinity=specific --reservation="$RESERVATION")
+fi
 
 # Second safety net, in case the deadline above is ever dropped from the API call:
 # arm a shutdown timer at boot.
@@ -42,7 +47,7 @@ shutdown -h +$((MAX_HOURS * 60)) 'automatic stop after ${MAX_HOURS}h' || true"
 gcloud compute instances create "$VM" \
   --project="$PROJECT" --zone="$ZONE" \
   --machine-type="$MACHINE" \
-  --accelerator="type=nvidia-tesla-t4,count=1" \
+  --accelerator="type=$ACCEL,count=1" \
   --maintenance-policy=TERMINATE \
   --image-family="$IMAGE_FAMILY" --image-project=deeplearning-platform-release \
   --boot-disk-size="${DISK_GB}GB" --boot-disk-type=pd-balanced \
@@ -53,6 +58,7 @@ gcloud compute instances create "$VM" \
 cat <<EOF
 
 VM: $VM in $ZONE
+  gpu:          $ACCEL on $MACHINE
   spot:         $SPOT
   hard stop:    ${MAX_HOURS}h from boot
   disk:         ${DISK_GB} GB

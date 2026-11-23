@@ -1,0 +1,52 @@
+
+=== results/full_gen128_planted_v1_sink4_lim5.jsonl ===
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Fetching 2 files:   0%|          | 0/2 [00:00<?, ?it/s]Fetching 2 files:  50%|█████     | 1/2 [00:26<00:26, 26.18s/it]Fetching 2 files: 100%|██████████| 2/2 [00:39<00:00, 18.46s/it]Fetching 2 files: 100%|██████████| 2/2 [00:39<00:00, 19.62s/it]
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<03:25,  2.10it/s]Loading weights:  15%|█▍        | 63/434 [00:00<00:02, 127.39it/s]Loading weights:  20%|██        | 87/434 [00:00<00:02, 150.92it/s]Loading weights:  26%|██▌       | 111/434 [00:00<00:01, 171.44it/s]Loading weights:  31%|███       | 135/434 [00:00<00:01, 183.57it/s]Loading weights:  36%|███▋      | 158/434 [00:01<00:01, 195.18it/s]Loading weights:  42%|████▏     | 181/434 [00:01<00:01, 195.63it/s]Loading weights:  47%|████▋     | 203/434 [00:01<00:01, 199.69it/s]Loading weights:  52%|█████▏    | 225/434 [00:01<00:01, 184.35it/s]Loading weights:  56%|█████▋    | 245/434 [00:01<00:01, 183.46it/s]Loading weights:  62%|██████▏   | 269/434 [00:01<00:00, 194.42it/s]Loading weights:  67%|██████▋   | 292/434 [00:01<00:00, 202.10it/s]Loading weights:  73%|███████▎  | 315/434 [00:01<00:00, 205.52it/s]Loading weights:  77%|███████▋  | 336/434 [00:01<00:00, 206.10it/s]Loading weights:  82%|████████▏ | 357/434 [00:02<00:00, 200.34it/s]Loading weights:  87%|████████▋ | 378/434 [00:02<00:00, 177.12it/s]Loading weights:  92%|█████████▏| 400/434 [00:02<00:00, 186.92it/s]Loading weights:  97%|█████████▋| 423/434 [00:02<00:00, 189.85it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 178.39it/s]
+idle GPU power: 31.2 W
+5 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': None, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': False, 'max_new_tokens': 128, 'forced': True, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+  1/5 acc=1.000 tok=4125 B=None J=317
+  2/5 acc=1.000 tok=4137 B=None J=309
+  3/5 acc=1.000 tok=4121 B=None J=310
+  4/5 acc=1.000 tok=4140 B=None J=308
+  5/5 acc=1.000 tok=4107 B=None J=314
+
+done: 5/5 correct -> results/full_gen128_planted_v1_sink4_lim5.jsonl
+
+=== results/lru_r5_gen128_planted_v1_sink4_lim5.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<03:21,  2.15it/s]Loading weights:  15%|█▍        | 63/434 [00:00<00:02, 134.86it/s]Loading weights:  21%|██        | 90/434 [00:00<00:02, 154.42it/s]Loading weights:  26%|██▋       | 114/434 [00:00<00:01, 170.87it/s]Loading weights:  32%|███▏      | 137/434 [00:00<00:01, 178.19it/s]Loading weights:  37%|███▋      | 159/434 [00:01<00:01, 183.94it/s]Loading weights:  42%|████▏     | 183/434 [00:01<00:01, 173.37it/s]Loading weights:  48%|████▊     | 207/434 [00:01<00:01, 189.39it/s]Loading weights:  53%|█████▎    | 231/434 [00:01<00:01, 193.00it/s]Loading weights:  59%|█████▉    | 255/434 [00:01<00:00, 203.03it/s]Loading weights:  64%|██████▍   | 279/434 [00:01<00:00, 210.90it/s]Loading weights:  69%|██████▉   | 301/434 [00:01<00:00, 212.13it/s]Loading weights:  74%|███████▍  | 323/434 [00:01<00:00, 203.59it/s]Loading weights:  79%|███████▉  | 344/434 [00:01<00:00, 203.39it/s]Loading weights:  84%|████████▍ | 365/434 [00:02<00:00, 197.66it/s]Loading weights:  89%|████████▉ | 388/434 [00:02<00:00, 204.78it/s]Loading weights:  95%|█████████▍| 411/434 [00:02<00:00, 207.91it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 180.89it/s]
+idle GPU power: 33.6 W
+5 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': 5.0, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': False, 'max_new_tokens': 128, 'forced': True, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+  1/5 acc=0.000 tok=4125 B=825 J=271
+  2/5 acc=0.500 tok=4137 B=828 J=252
+  3/5 acc=0.333 tok=4121 B=825 J=264
+  4/5 acc=0.250 tok=4140 B=828 J=264
+  5/5 acc=0.200 tok=4107 B=822 J=271
+
+done: 1/5 correct -> results/lru_r5_gen128_planted_v1_sink4_lim5.jsonl
+
+=== summary ===
+file                         policy   budget        n  err    acc    J/ans     dynJ   J/corr  peakKV   KV MB    evict   stale  unused
+-------------------------------------------------------------------------------------------------------------------------------------
+full_gen128_planted_v1_sink4 lru      none          5    0  1.000    311.5    163.3    311.5    4134   145.3        0       -       -
+lru_r5_gen128_planted_v1_sin lru      ratio 5.0     5    0  0.200    264.5    126.9   1322.7    1338    29.0   238176     141   0.001
+
+file                         policy   budget       early     end     4k
+------------------------------------------------------------------------
+full_gen128_planted_v1_sink4 lru      none         1.000     nan      5
+lru_r5_gen128_planted_v1_sin lru      ratio 5.0    0.200     nan      1
+
+early = needles at 0-80% depth, the real test. end = 100% depth, which
+sits in the last prefill chunk and survives any budget. Length columns
+are correct answers out of the prompts of that haystack size.
+
+file                         mode        J/tok   tok/s  out_len   cap% unparsed
+--------------------------------------------------------------------------------
+full_gen128_planted_v1_sink4 generate    0.075    14.1      8.0    0.0        0
+lru_r5_gen128_planted_v1_sin generate    0.064    10.3      7.6    0.0        0
+
+J/corr is energy per correct answer: total joules / number correct.
+stale is mean steps since last use at eviction; unused is the share of
+evicted tokens never attended to after they arrived.
+J/tok is total joules / (prompt + output tokens). tok/s is output tokens
+per decode second. cap% is the share of answers cut off at --max_new_tokens.

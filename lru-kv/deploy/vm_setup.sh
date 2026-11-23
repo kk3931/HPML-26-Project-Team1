@@ -3,9 +3,18 @@
 set -euo pipefail
 
 echo "=== unpack ==="
+# Keep finished results across a re-push, so an interrupted sweep resumes
+# instead of starting over.
+if [ -d ~/hpml/lru-kv/results ]; then
+  rm -rf ~/results_keep && mv ~/hpml/lru-kv/results ~/results_keep
+fi
 rm -rf ~/hpml
 tar -xzf ~/hpml.tgz -C ~
 cd ~/hpml/lru-kv
+if [ -d ~/results_keep ]; then
+  mv ~/results_keep results
+  echo "kept $(ls results/*.jsonl 2>/dev/null | wc -l) result files from before"
+fi
 
 echo
 echo "=== GPU ==="
@@ -34,6 +43,8 @@ uv sync --frozen
 
 echo
 echo "=== tests ==="
+# pyproject.toml lives in ~/hpml, and the paths below are relative to it
+cd ~/hpml
 uv run pytest lru-kv/tests -q
 
 echo

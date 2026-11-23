@@ -29,6 +29,7 @@ def _apply_rope(q, k, cos, sin):
 class GenStats:
     prompt_tokens: int = 0
     new_tokens: int = 0
+    hit_cap: bool = False         # decode stopped at max_new_tokens, not a stop token
     prefill_s: float = 0.0
     decode_s: float = 0.0
     peak_kv_tokens: int = 0       # most tokens one head held at once
@@ -189,9 +190,11 @@ class LRULM:
             meter.start("decode")
         out_ids: List[int] = []
         pos = total
+        stopped = False
         for _ in range(max_new_tokens):
             nxt = int(torch.argmax(logits[0]).item())
             if stop_ids and nxt in stop_ids:
+                stopped = True
                 break
             out_ids.append(nxt)
             step = torch.tensor([[nxt]], device=self.device)
@@ -204,6 +207,7 @@ class LRULM:
             stats.energy_decode_j = meter.stop("decode")
 
         stats.new_tokens = len(out_ids)
+        stats.hit_cap = not stopped and len(out_ids) >= max_new_tokens
         self._finish(stats, cache, pos, meter)
         return self.tok.decode(out_ids, skip_special_tokens=True), stats, None
 

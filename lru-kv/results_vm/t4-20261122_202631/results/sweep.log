@@ -1,0 +1,997 @@
+
+=== results/full_gen128_planted_v1_sink4.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:12<1:30:04, 12.48s/it]Loading weights:  28%|██▊       | 123/434 [00:12<00:23, 13.32it/s]Loading weights:  34%|███▍      | 149/434 [00:14<00:21, 13.34it/s]Loading weights:  37%|███▋      | 161/434 [00:15<00:20, 13.25it/s]Loading weights:  39%|███▉      | 171/434 [00:16<00:19, 13.64it/s]Loading weights:  41%|████      | 176/434 [00:16<00:17, 14.39it/s]Loading weights:  42%|████▏     | 183/434 [00:17<00:18, 13.24it/s]Loading weights:  43%|████▎     | 187/434 [00:17<00:17, 13.80it/s]Loading weights:  45%|████▍     | 195/434 [00:18<00:17, 13.64it/s]Loading weights:  46%|████▌     | 198/434 [00:18<00:17, 13.66it/s]Loading weights:  48%|████▊     | 207/434 [00:19<00:17, 13.05it/s]Loading weights:  48%|████▊     | 209/434 [00:19<00:17, 13.10it/s]Loading weights:  50%|█████     | 219/434 [00:19<00:15, 13.74it/s]Loading weights:  51%|█████     | 221/434 [00:20<00:15, 13.32it/s]Loading weights:  53%|█████▎    | 231/434 [00:20<00:15, 13.51it/s]Loading weights:  54%|█████▎    | 233/434 [00:21<00:15, 13.30it/s]Loading weights:  56%|█████▌    | 243/434 [00:21<00:13, 14.36it/s]Loading weights:  56%|█████▋    | 245/434 [00:21<00:14, 13.42it/s]Loading weights:  59%|█████▉    | 255/434 [00:22<00:13, 13.42it/s]Loading weights:  59%|█████▉    | 257/434 [00:22<00:12, 13.92it/s]Loading weights:  62%|██████▏   | 267/434 [00:23<00:12, 13.89it/s]Loading weights:  62%|██████▏   | 269/434 [00:23<00:12, 13.38it/s]Loading weights:  64%|██████▍   | 279/434 [00:24<00:11, 14.03it/s]Loading weights:  65%|██████▍   | 281/434 [00:24<00:11, 13.04it/s]Loading weights:  67%|██████▋   | 291/434 [00:25<00:10, 13.82it/s]Loading weights:  68%|██████▊   | 293/434 [00:25<00:10, 13.83it/s]Loading weights:  70%|██████▉   | 303/434 [00:26<00:09, 13.48it/s]Loading weights:  70%|███████   | 305/434 [00:26<00:09, 13.97it/s]Loading weights:  73%|███████▎  | 315/434 [00:26<00:08, 14.05it/s]Loading weights:  73%|███████▎  | 317/434 [00:27<00:08, 13.41it/s]Loading weights:  75%|███████▌  | 327/434 [00:27<00:07, 14.13it/s]Loading weights:  76%|███████▌  | 329/434 [00:28<00:08, 13.01it/s]Loading weights:  78%|███████▊  | 339/434 [00:28<00:06, 13.86it/s]Loading weights:  79%|███████▊  | 341/434 [00:28<00:06, 13.77it/s]Loading weights:  81%|████████  | 351/434 [00:29<00:06, 13.52it/s]Loading weights:  81%|████████▏ | 353/434 [00:29<00:05, 13.97it/s]Loading weights:  84%|████████▎ | 363/434 [00:30<00:05, 14.03it/s]Loading weights:  84%|████████▍ | 365/434 [00:30<00:05, 13.37it/s]Loading weights:  86%|████████▋ | 375/434 [00:31<00:04, 14.10it/s]Loading weights:  87%|████████▋ | 377/434 [00:31<00:04, 12.99it/s]Loading weights:  89%|████████▉ | 387/434 [00:32<00:03, 13.86it/s]Loading weights:  90%|████████▉ | 389/434 [00:32<00:03, 13.77it/s]Loading weights:  92%|█████████▏| 399/434 [00:33<00:02, 13.51it/s]Loading weights:  92%|█████████▏| 401/434 [00:33<00:02, 13.97it/s]Loading weights:  95%|█████████▍| 411/434 [00:33<00:01, 14.04it/s]Loading weights:  95%|█████████▌| 413/434 [00:34<00:01, 13.38it/s]Loading weights:  97%|█████████▋| 423/434 [00:34<00:00, 14.41it/s]Loading weights:  98%|█████████▊| 425/434 [00:34<00:00, 14.74it/s]Loading weights: 100%|██████████| 434/434 [00:34<00:00, 12.44it/s]
+[W1122 17:51:57.969558027 CUDACachingAllocator.cpp:3933] memory allocation failed with OOM on device 0 while trying to allocate 125829120 bytes (free: 15532032, total: 15636037632).
+[W1122 18:13:34.359736919 CUDACachingAllocator.cpp:3933] memory allocation failed with OOM on device 0 while trying to allocate 171966464 bytes (free: 32309248, total: 15636037632).
+[W1122 18:14:02.827588884 CUDACachingAllocator.cpp:3933] memory allocation failed with OOM on device 0 while trying to allocate 205520896 bytes (free: 197984256, total: 15636037632).
+[W1122 18:14:30.948214553 CUDACachingAllocator.cpp:3933] memory allocation failed with OOM on device 0 while trying to allocate 234881024 bytes (free: 57475072, total: 15636037632).
+[W1122 18:14:57.205152483 CUDACachingAllocator.cpp:3933] memory allocation failed with OOM on device 0 while trying to allocate 260046848 bytes (free: 206372864, total: 15636037632).
+
+=== results/full_gen128_planted_v1_sink4.jsonl ===
+resuming, 96 questions already done
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:12<1:27:55, 12.18s/it]Loading weights:  28%|██▊       | 123/434 [00:13<00:23, 13.11it/s]Loading weights:  32%|███▏      | 138/434 [00:14<00:22, 13.36it/s]Loading weights:  34%|███▍      | 147/434 [00:14<00:21, 13.43it/s]Loading weights:  35%|███▌      | 152/434 [00:14<00:20, 13.70it/s]Loading weights:  37%|███▋      | 159/434 [00:15<00:20, 13.33it/s]Loading weights:  37%|███▋      | 162/434 [00:15<00:19, 13.61it/s]Loading weights:  39%|███▉      | 171/434 [00:16<00:20, 13.04it/s]Loading weights:  41%|████      | 176/434 [00:16<00:17, 14.89it/s]Loading weights:  42%|████▏     | 183/434 [00:17<00:19, 13.20it/s]Loading weights:  43%|████▎     | 186/434 [00:17<00:18, 13.42it/s]Loading weights:  45%|████▍     | 195/434 [00:18<00:17, 13.49it/s]Loading weights:  45%|████▌     | 197/434 [00:18<00:18, 12.59it/s]Loading weights:  48%|████▊     | 207/434 [00:19<00:16, 13.56it/s]Loading weights:  48%|████▊     | 209/434 [00:19<00:16, 13.37it/s]Loading weights:  50%|█████     | 219/434 [00:19<00:15, 13.49it/s]Loading weights:  51%|█████     | 221/434 [00:20<00:15, 13.62it/s]Loading weights:  53%|█████▎    | 231/434 [00:20<00:14, 13.69it/s]Loading weights:  54%|█████▎    | 233/434 [00:20<00:14, 13.60it/s]Loading weights:  56%|█████▌    | 243/434 [00:21<00:13, 14.54it/s]Loading weights:  56%|█████▋    | 245/434 [00:21<00:14, 12.90it/s]Loading weights:  59%|█████▉    | 255/434 [00:22<00:12, 13.85it/s]Loading weights:  59%|█████▉    | 257/434 [00:22<00:13, 13.45it/s]Loading weights:  62%|██████▏   | 267/434 [00:23<00:12, 13.64it/s]Loading weights:  64%|██████▎   | 276/434 [00:23<00:07, 19.75it/s]Loading weights:  65%|██████▍   | 280/434 [00:24<00:12, 12.38it/s]Loading weights:  65%|██████▌   | 283/434 [00:24<00:11, 13.49it/s]Loading weights:  67%|██████▋   | 291/434 [00:25<00:10, 13.42it/s]Loading weights:  68%|██████▊   | 294/434 [00:25<00:10, 13.47it/s]Loading weights:  70%|██████▉   | 303/434 [00:26<00:10, 12.81it/s]Loading weights:  70%|███████   | 305/434 [00:26<00:09, 13.11it/s]Loading weights:  73%|███████▎  | 315/434 [00:26<00:08, 13.67it/s]Loading weights:  73%|███████▎  | 317/434 [00:27<00:08, 13.28it/s]Loading weights:  75%|███████▌  | 327/434 [00:27<00:07, 13.76it/s]Loading weights:  76%|███████▌  | 329/434 [00:28<00:08, 13.00it/s]Loading weights:  78%|███████▊  | 339/434 [00:28<00:06, 13.87it/s]Loading weights:  79%|███████▊  | 341/434 [00:28<00:06, 13.48it/s]Loading weights:  81%|████████  | 351/434 [00:29<00:06, 13.58it/s]Loading weights:  81%|████████▏ | 353/434 [00:29<00:05, 13.71it/s]Loading weights:  84%|████████▎ | 363/434 [00:30<00:05, 13.82it/s]Loading weights:  84%|████████▍ | 365/434 [00:30<00:05, 13.75it/s]Loading weights:  86%|████████▋ | 375/434 [00:31<00:04, 13.87it/s]Loading weights:  87%|████████▋ | 377/434 [00:31<00:04, 13.27it/s]Loading weights:  89%|████████▉ | 387/434 [00:32<00:03, 14.06it/s]Loading weights:  90%|████████▉ | 389/434 [00:32<00:03, 13.42it/s]Loading weights:  92%|█████████▏| 399/434 [00:33<00:02, 13.72it/s]Loading weights:  92%|█████████▏| 401/434 [00:33<00:02, 13.62it/s]Loading weights:  95%|█████████▍| 411/434 [00:33<00:01, 13.85it/s]Loading weights:  95%|█████████▌| 413/434 [00:34<00:01, 13.73it/s]Loading weights:  97%|█████████▋| 423/434 [00:34<00:00, 14.30it/s]Loading weights: 100%|██████████| 434/434 [00:34<00:00, 12.45it/s]
+idle GPU power: 28.3 W
+24 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': None, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': False, 'max_new_tokens': 128, 'forced': True, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+  1/24 acc=1.000 tok=31631 B=None J=10215
+  2/24 acc=1.000 tok=31633 B=None J=10237
+  3/24 acc=1.000 tok=31546 B=None J=10159
+  4/24 acc=1.000 tok=31575 B=None J=10202
+  5/24 acc=1.000 tok=31617 B=None J=10221
+  6/24 acc=1.000 tok=31600 B=None J=10206
+  7/24 acc=1.000 tok=31591 B=None J=10207
+  8/24 acc=1.000 tok=31618 B=None J=10218
+  9/24 acc=1.000 tok=30495 B=None J=9530
+  10/24 acc=1.000 tok=31638 B=None J=10242
+  11/24 acc=1.000 tok=31632 B=None J=10241
+  12/24 acc=1.000 tok=31615 B=None J=10216
+  13/24 acc=1.000 tok=31636 B=None J=10247
+  14/24 acc=1.000 tok=31627 B=None J=10236
+  15/24 acc=1.000 tok=31565 B=None J=10182
+  16/24 acc=1.000 tok=31568 B=None J=10180
+  17/24 acc=1.000 tok=31637 B=None J=10228
+  18/24 acc=1.000 tok=31637 B=None J=10220
+  19/24 acc=1.000 tok=31279 B=None J=9995
+  20/24 acc=1.000 tok=31627 B=None J=10210
+  21/24 acc=1.000 tok=31618 B=None J=10205
+  22/24 acc=1.000 tok=31633 B=None J=10227
+  23/24 acc=1.000 tok=31579 B=None J=10172
+  24/24 acc=1.000 tok=31639 B=None J=10220
+
+done: 24/24 correct -> results/full_gen128_planted_v1_sink4.jsonl
+
+=== results/closedbook_gen128_planted_v1_sink4.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<02:50,  2.54it/s]Loading weights:  14%|█▎        | 59/434 [00:00<00:02, 150.40it/s]Loading weights:  21%|██        | 89/434 [00:00<00:02, 161.83it/s]Loading weights:  26%|██▋       | 114/434 [00:00<00:01, 177.73it/s]Loading weights:  32%|███▏      | 138/434 [00:00<00:01, 185.86it/s]Loading weights:  37%|███▋      | 161/434 [00:01<00:01, 182.85it/s]Loading weights:  42%|████▏     | 184/434 [00:01<00:01, 192.62it/s]Loading weights:  48%|████▊     | 207/434 [00:01<00:01, 189.24it/s]Loading weights:  53%|█████▎    | 228/434 [00:01<00:01, 192.72it/s]Loading weights:  57%|█████▋    | 249/434 [00:01<00:01, 182.55it/s]Loading weights:  64%|██████▍   | 279/434 [00:01<00:00, 179.86it/s]Loading weights:  70%|██████▉   | 303/434 [00:01<00:00, 190.12it/s]Loading weights:  75%|███████▌  | 327/434 [00:01<00:00, 200.89it/s]Loading weights:  80%|████████  | 348/434 [00:01<00:00, 198.89it/s]Loading weights:  85%|████████▌ | 369/434 [00:02<00:00, 195.95it/s]Loading weights:  90%|████████▉ | 389/434 [00:02<00:00, 184.62it/s]Loading weights:  95%|█████████▍| 412/434 [00:02<00:00, 194.22it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 179.63it/s]
+idle GPU power: 30.2 W
+120 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': None, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': True, 'max_new_tokens': 128, 'forced': True, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+  1/120 acc=1.000 tok=121 B=None J=48
+  2/120 acc=0.500 tok=121 B=None J=44
+/home/veron/hpml/.venv/lib/python3.13/site-packages/zeus/monitor/energy.py:422: UserWarning: The energy consumption of one or more GPUs was measured as zero. This means that the time duration of the measurement window was shorter than the GPU's energy counter update period. Consider turning on the `approx_instant_energy` option in `ZeusMonitor`, which approximates the energy consumption of a short time window as instant power draw x window duration.
+  warnings.warn(
+  3/120 acc=0.333 tok=122 B=None J=40
+  4/120 acc=0.250 tok=123 B=None J=34
+  5/120 acc=0.200 tok=122 B=None J=39
+  6/120 acc=0.167 tok=125 B=None J=322
+  7/120 acc=0.143 tok=122 B=None J=243
+  8/120 acc=0.125 tok=122 B=None J=40
+  9/120 acc=0.111 tok=122 B=None J=40
+  10/120 acc=0.100 tok=122 B=None J=197
+  11/120 acc=0.091 tok=124 B=None J=40
+  12/120 acc=0.083 tok=125 B=None J=47
+  13/120 acc=0.077 tok=123 B=None J=41
+  14/120 acc=0.071 tok=122 B=None J=198
+  15/120 acc=0.067 tok=124 B=None J=41
+  16/120 acc=0.125 tok=122 B=None J=191
+  17/120 acc=0.118 tok=123 B=None J=41
+  18/120 acc=0.111 tok=125 B=None J=41
+  19/120 acc=0.158 tok=123 B=None J=40
+  20/120 acc=0.150 tok=122 B=None J=41
+  21/120 acc=0.143 tok=123 B=None J=279
+  22/120 acc=0.182 tok=125 B=None J=40
+  23/120 acc=0.174 tok=123 B=None J=41
+  24/120 acc=0.167 tok=124 B=None J=40
+  25/120 acc=0.200 tok=121 B=None J=41
+  26/120 acc=0.192 tok=125 B=None J=47
+  27/120 acc=0.185 tok=121 B=None J=41
+  28/120 acc=0.214 tok=122 B=None J=33
+  29/120 acc=0.241 tok=121 B=None J=33
+  30/120 acc=0.233 tok=122 B=None J=41
+  31/120 acc=0.226 tok=124 B=None J=40
+  32/120 acc=0.219 tok=121 B=None J=41
+  33/120 acc=0.212 tok=122 B=None J=40
+  34/120 acc=0.206 tok=122 B=None J=197
+  35/120 acc=0.200 tok=122 B=None J=41
+  36/120 acc=0.194 tok=121 B=None J=176
+  37/120 acc=0.189 tok=123 B=None J=40
+  38/120 acc=0.184 tok=121 B=None J=190
+  39/120 acc=0.179 tok=122 B=None J=343
+  40/120 acc=0.175 tok=123 B=None J=40
+  41/120 acc=0.195 tok=122 B=None J=34
+  42/120 acc=0.190 tok=124 B=None J=40
+  43/120 acc=0.209 tok=122 B=None J=47
+  44/120 acc=0.205 tok=123 B=None J=41
+  45/120 acc=0.200 tok=124 B=None J=404
+  46/120 acc=0.196 tok=123 B=None J=40
+  47/120 acc=0.191 tok=123 B=None J=40
+  48/120 acc=0.188 tok=123 B=None J=41
+  49/120 acc=0.184 tok=121 B=None J=33
+  50/120 acc=0.180 tok=123 B=None J=40
+  51/120 acc=0.176 tok=125 B=None J=202
+  52/120 acc=0.192 tok=123 B=None J=282
+  53/120 acc=0.189 tok=124 B=None J=40
+  54/120 acc=0.185 tok=123 B=None J=40
+  55/120 acc=0.182 tok=124 B=None J=40
+  56/120 acc=0.179 tok=122 B=None J=47
+  57/120 acc=0.193 tok=124 B=None J=33
+  58/120 acc=0.190 tok=124 B=None J=362
+  59/120 acc=0.203 tok=121 B=None J=41
+  60/120 acc=0.200 tok=122 B=None J=195
+  61/120 acc=0.197 tok=124 B=None J=40
+  62/120 acc=0.210 tok=123 B=None J=41
+  63/120 acc=0.206 tok=122 B=None J=291
+  64/120 acc=0.203 tok=123 B=None J=40
+  65/120 acc=0.200 tok=123 B=None J=196
+  66/120 acc=0.197 tok=125 B=None J=40
+  67/120 acc=0.194 tok=123 B=None J=40
+  68/120 acc=0.191 tok=123 B=None J=40
+  69/120 acc=0.203 tok=126 B=None J=40
+  70/120 acc=0.200 tok=122 B=None J=34
+  71/120 acc=0.197 tok=121 B=None J=311
+  72/120 acc=0.208 tok=125 B=None J=41
+  73/120 acc=0.205 tok=121 B=None J=41
+  74/120 acc=0.216 tok=124 B=None J=41
+  75/120 acc=0.213 tok=122 B=None J=41
+  76/120 acc=0.211 tok=123 B=None J=41
+  77/120 acc=0.221 tok=122 B=None J=47
+  78/120 acc=0.218 tok=123 B=None J=33
+  79/120 acc=0.228 tok=123 B=None J=196
+  80/120 acc=0.237 tok=124 B=None J=41
+  81/120 acc=0.235 tok=123 B=None J=34
+  82/120 acc=0.232 tok=125 B=None J=41
+  83/120 acc=0.229 tok=124 B=None J=47
+  84/120 acc=0.226 tok=124 B=None J=41
+  85/120 acc=0.224 tok=125 B=None J=41
+  86/120 acc=0.233 tok=123 B=None J=41
+  87/120 acc=0.241 tok=125 B=None J=299
+  88/120 acc=0.239 tok=124 B=None J=41
+  89/120 acc=0.236 tok=123 B=None J=33
+  90/120 acc=0.233 tok=121 B=None J=41
+  91/120 acc=0.242 tok=122 B=None J=41
+  92/120 acc=0.239 tok=124 B=None J=41
+  93/120 acc=0.247 tok=123 B=None J=34
+  94/120 acc=0.255 tok=122 B=None J=279
+  95/120 acc=0.253 tok=122 B=None J=197
+  96/120 acc=0.250 tok=126 B=None J=41
+  97/120 acc=0.258 tok=121 B=None J=41
+  98/120 acc=0.255 tok=122 B=None J=354
+  99/120 acc=0.253 tok=121 B=None J=33
+  100/120 acc=0.260 tok=123 B=None J=40
+  101/120 acc=0.257 tok=121 B=None J=197
+  102/120 acc=0.255 tok=123 B=None J=41
+  103/120 acc=0.252 tok=124 B=None J=41
+  104/120 acc=0.250 tok=122 B=None J=33
+  105/120 acc=0.257 tok=123 B=None J=40
+  106/120 acc=0.255 tok=124 B=None J=203
+  107/120 acc=0.252 tok=123 B=None J=41
+  108/120 acc=0.259 tok=124 B=None J=40
+  109/120 acc=0.257 tok=123 B=None J=41
+  110/120 acc=0.255 tok=122 B=None J=40
+  111/120 acc=0.252 tok=124 B=None J=425
+  112/120 acc=0.250 tok=124 B=None J=40
+  113/120 acc=0.248 tok=122 B=None J=40
+  114/120 acc=0.246 tok=123 B=None J=33
+  115/120 acc=0.243 tok=122 B=None J=195
+  116/120 acc=0.241 tok=122 B=None J=384
+  117/120 acc=0.248 tok=124 B=None J=40
+  118/120 acc=0.246 tok=121 B=None J=34
+  119/120 acc=0.244 tok=121 B=None J=41
+  120/120 acc=0.242 tok=123 B=None J=40
+
+done: 29/120 correct -> results/closedbook_gen128_planted_v1_sink4.jsonl
+
+=== results/lru_r2_gen128_planted_v1_sink4.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<02:48,  2.57it/s]Loading weights:  12%|█▏        | 51/434 [00:00<00:02, 127.79it/s]Loading weights:  17%|█▋        | 75/434 [00:00<00:02, 142.46it/s]Loading weights:  23%|██▎       | 99/434 [00:00<00:02, 166.45it/s]Loading weights:  28%|██▊       | 123/434 [00:00<00:01, 174.05it/s]Loading weights:  34%|███▍      | 147/434 [00:01<00:01, 164.80it/s]Loading weights:  39%|███▉      | 171/434 [00:01<00:01, 176.17it/s]Loading weights:  45%|████▌     | 196/434 [00:01<00:01, 192.43it/s]Loading weights:  51%|█████     | 220/434 [00:01<00:01, 200.41it/s]Loading weights:  56%|█████▌    | 243/434 [00:01<00:00, 193.21it/s]Loading weights:  62%|██████▏   | 267/434 [00:01<00:00, 200.92it/s]Loading weights:  66%|██████▋   | 288/434 [00:01<00:00, 201.53it/s]Loading weights:  71%|███████   | 309/434 [00:01<00:00, 200.85it/s]Loading weights:  76%|███████▌  | 330/434 [00:01<00:00, 179.30it/s]Loading weights:  81%|████████▏ | 353/434 [00:02<00:00, 187.85it/s]Loading weights:  86%|████████▋ | 375/434 [00:02<00:00, 195.67it/s]Loading weights:  91%|█████████ | 396/434 [00:02<00:00, 198.27it/s]Loading weights:  96%|█████████▌| 417/434 [00:02<00:00, 192.57it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 178.49it/s]
+idle GPU power: 29.6 W
+120 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': 2.0, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': False, 'max_new_tokens': 128, 'forced': True, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+  1/120 acc=1.000 tok=4125 B=2063 J=301
+  2/120 acc=1.000 tok=4137 B=2069 J=286
+  3/120 acc=1.000 tok=4121 B=2061 J=286
+  4/120 acc=1.000 tok=4140 B=2070 J=292
+  5/120 acc=0.800 tok=4107 B=2054 J=286
+  6/120 acc=0.667 tok=4140 B=2070 J=292
+  7/120 acc=0.714 tok=4078 B=2039 J=292
+  8/120 acc=0.750 tok=4120 B=2060 J=299
+  9/120 acc=0.778 tok=4102 B=2051 J=299
+  10/120 acc=0.700 tok=4132 B=2066 J=299
+  11/120 acc=0.727 tok=4141 B=2071 J=292
+  12/120 acc=0.750 tok=4138 B=2069 J=292
+  13/120 acc=0.769 tok=4064 B=2032 J=279
+  14/120 acc=0.714 tok=4123 B=2062 J=286
+  15/120 acc=0.733 tok=4114 B=2057 J=292
+  16/120 acc=0.750 tok=4096 B=2048 J=280
+  17/120 acc=0.765 tok=4123 B=2062 J=286
+  18/120 acc=0.778 tok=4134 B=2067 J=292
+  19/120 acc=0.789 tok=4127 B=2064 J=286
+  20/120 acc=0.800 tok=4091 B=2046 J=279
+  21/120 acc=0.810 tok=4139 B=2070 J=286
+  22/120 acc=0.773 tok=4096 B=2048 J=285
+  23/120 acc=0.783 tok=4107 B=2054 J=292
+  24/120 acc=0.750 tok=4135 B=2068 J=292
+  25/120 acc=0.760 tok=4130 B=2065 J=298
+  26/120 acc=0.769 tok=4141 B=2071 J=292
+  27/120 acc=0.778 tok=4123 B=2062 J=292
+  28/120 acc=0.786 tok=4122 B=2061 J=292
+  29/120 acc=0.793 tok=4132 B=2066 J=292
+  30/120 acc=0.800 tok=4135 B=2068 J=293
+  31/120 acc=0.774 tok=8133 B=4067 J=737
+  32/120 acc=0.781 tok=8111 B=4056 J=731
+  33/120 acc=0.788 tok=8111 B=4056 J=730
+  34/120 acc=0.794 tok=8093 B=4047 J=730
+  35/120 acc=0.800 tok=8135 B=4068 J=731
+  36/120 acc=0.806 tok=8122 B=4061 J=737
+  37/120 acc=0.811 tok=8131 B=4066 J=730
+  38/120 acc=0.816 tok=8118 B=4059 J=737
+  39/120 acc=0.821 tok=8127 B=4064 J=730
+  40/120 acc=0.800 tok=8140 B=4070 J=737
+  41/120 acc=0.805 tok=8084 B=4042 J=736
+  42/120 acc=0.810 tok=8100 B=4050 J=730
+  43/120 acc=0.814 tok=8112 B=4056 J=730
+  44/120 acc=0.818 tok=8123 B=4062 J=731
+  45/120 acc=0.800 tok=8087 B=4044 J=722
+  46/120 acc=0.783 tok=8127 B=4064 J=729
+  47/120 acc=0.787 tok=8110 B=4055 J=730
+  48/120 acc=0.771 tok=8139 B=4070 J=736
+  49/120 acc=0.776 tok=8106 B=4053 J=731
+  50/120 acc=0.780 tok=8138 B=4069 J=737
+  51/120 acc=0.784 tok=8125 B=4063 J=736
+  52/120 acc=0.788 tok=8073 B=4037 J=730
+  53/120 acc=0.792 tok=8142 B=4071 J=737
+  54/120 acc=0.796 tok=8138 B=4069 J=730
+  55/120 acc=0.800 tok=8106 B=4053 J=736
+  56/120 acc=0.804 tok=8117 B=4059 J=737
+  57/120 acc=0.807 tok=8123 B=4062 J=741
+  58/120 acc=0.810 tok=8141 B=4071 J=736
+  59/120 acc=0.814 tok=8134 B=4067 J=737
+  60/120 acc=0.817 tok=8123 B=4062 J=737
+  61/120 acc=0.820 tok=16133 B=8067 J=2350
+  62/120 acc=0.823 tok=16064 B=8032 J=2281
+  63/120 acc=0.810 tok=16124 B=8062 J=2319
+  64/120 acc=0.812 tok=16130 B=8065 J=2340
+  65/120 acc=0.815 tok=16092 B=8046 J=2322
+  66/120 acc=0.818 tok=16140 B=8070 J=2327
+  67/120 acc=0.821 tok=16113 B=8057 J=2341
+  68/120 acc=0.824 tok=16123 B=8062 J=2320
+  69/120 acc=0.812 tok=16139 B=8070 J=2334
+  70/120 acc=0.800 tok=16134 B=8067 J=2347
+  71/120 acc=0.789 tok=16117 B=8059 J=2333
+  72/120 acc=0.792 tok=16126 B=8063 J=2332
+  73/120 acc=0.781 tok=16131 B=8066 J=2320
+  74/120 acc=0.770 tok=16029 B=8015 J=2307
+  75/120 acc=0.760 tok=16136 B=8068 J=2326
+  76/120 acc=0.750 tok=16124 B=8062 J=2317
+  77/120 acc=0.753 tok=16127 B=8064 J=2300
+  78/120 acc=0.756 tok=16139 B=8070 J=2329
+  79/120 acc=0.747 tok=16119 B=8060 J=2313
+  80/120 acc=0.750 tok=16126 B=8063 J=2339
+  81/120 acc=0.753 tok=16127 B=8064 J=2306
+  82/120 acc=0.744 tok=16031 B=8016 J=2277
+  83/120 acc=0.747 tok=16125 B=8063 J=2334
+  84/120 acc=0.750 tok=16142 B=8071 J=2344
+  85/120 acc=0.753 tok=16078 B=8039 J=2319
+  86/120 acc=0.756 tok=15935 B=7968 J=2266
+  87/120 acc=0.759 tok=16141 B=8071 J=2352
+  88/120 acc=0.761 tok=16114 B=8057 J=2333
+  89/120 acc=0.764 tok=16128 B=8064 J=2301
+  90/120 acc=0.767 tok=16113 B=8057 J=2346
+  91/120 acc=0.758 tok=31633 B=15817 J=8032
+  92/120 acc=0.761 tok=31628 B=15814 J=7994
+  93/120 acc=0.763 tok=31636 B=15818 J=7982
+  94/120 acc=0.766 tok=31633 B=15817 J=8028
+  95/120 acc=0.758 tok=31627 B=15814 J=8010
+  96/120 acc=0.760 tok=31381 B=15691 J=7902
+  97/120 acc=0.763 tok=31631 B=15816 J=7966
+  98/120 acc=0.755 tok=31633 B=15817 J=8010
+  99/120 acc=0.758 tok=31546 B=15773 J=7977
+  100/120 acc=0.760 tok=31575 B=15788 J=7976
+  101/120 acc=0.752 tok=31617 B=15809 J=8003
+  102/120 acc=0.755 tok=31600 B=15800 J=7954
+  103/120 acc=0.748 tok=31591 B=15796 J=7975
+
+=== results/full_gen128_planted_v1_sink4.jsonl ===
+resuming, 120 questions already done
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:12<1:27:57, 12.19s/it]Loading weights:  28%|██▊       | 123/434 [00:12<00:23, 13.16it/s]Loading weights:  32%|███▏      | 139/434 [00:14<00:21, 13.48it/s]Loading weights:  34%|███▍      | 147/434 [00:14<00:21, 13.47it/s]Loading weights:  35%|███▌      | 152/434 [00:14<00:20, 13.85it/s]Loading weights:  37%|███▋      | 159/434 [00:15<00:21, 12.98it/s]Loading weights:  39%|███▉      | 171/434 [00:16<00:19, 13.44it/s]Loading weights:  40%|████      | 174/434 [00:16<00:19, 13.49it/s]Loading weights:  42%|████▏     | 183/434 [00:17<00:17, 13.97it/s]Loading weights:  43%|████▎     | 185/434 [00:17<00:19, 12.51it/s]Loading weights:  45%|████▍     | 195/434 [00:18<00:17, 13.69it/s]Loading weights:  45%|████▌     | 197/434 [00:18<00:16, 14.03it/s]Loading weights:  48%|████▊     | 207/434 [00:19<00:17, 13.00it/s]Loading weights:  50%|█████     | 219/434 [00:19<00:14, 14.67it/s]Loading weights:  51%|█████     | 221/434 [00:20<00:16, 12.91it/s]Loading weights:  53%|█████▎    | 231/434 [00:20<00:14, 13.59it/s]Loading weights:  54%|█████▎    | 233/434 [00:21<00:15, 13.20it/s]Loading weights:  56%|█████▌    | 243/434 [00:21<00:13, 14.30it/s]Loading weights:  56%|█████▋    | 245/434 [00:21<00:13, 13.84it/s]Loading weights:  59%|█████▉    | 255/434 [00:22<00:13, 13.48it/s]Loading weights:  59%|█████▉    | 257/434 [00:22<00:12, 13.62it/s]Loading weights:  62%|██████▏   | 267/434 [00:23<00:11, 14.14it/s]Loading weights:  62%|██████▏   | 269/434 [00:23<00:12, 13.54it/s]Loading weights:  64%|██████▍   | 279/434 [00:24<00:11, 13.77it/s]Loading weights:  65%|██████▍   | 281/434 [00:24<00:11, 12.82it/s]Loading weights:  67%|██████▋   | 291/434 [00:25<00:10, 14.24it/s]Loading weights:  68%|██████▊   | 293/434 [00:25<00:09, 14.11it/s]Loading weights:  70%|██████▉   | 303/434 [00:26<00:10, 13.02it/s]Loading weights:  73%|███████▎  | 315/434 [00:26<00:08, 14.32it/s]Loading weights:  73%|███████▎  | 317/434 [00:27<00:08, 13.30it/s]Loading weights:  75%|███████▌  | 327/434 [00:27<00:07, 14.18it/s]Loading weights:  76%|███████▌  | 329/434 [00:28<00:08, 12.56it/s]Loading weights:  78%|███████▊  | 339/434 [00:28<00:06, 14.01it/s]Loading weights:  81%|████████  | 351/434 [00:29<00:06, 13.29it/s]Loading weights:  84%|████████▎ | 363/434 [00:30<00:04, 14.83it/s]Loading weights:  84%|████████▍ | 365/434 [00:30<00:05, 13.05it/s]Loading weights:  86%|████████▋ | 375/434 [00:31<00:04, 14.19it/s]Loading weights:  87%|████████▋ | 377/434 [00:31<00:04, 13.21it/s]Loading weights:  89%|████████▉ | 387/434 [00:32<00:03, 13.26it/s]Loading weights:  92%|█████████▏| 399/434 [00:33<00:02, 14.10it/s]Loading weights:  92%|█████████▏| 401/434 [00:33<00:02, 13.42it/s]Loading weights:  95%|█████████▍| 411/434 [00:33<00:01, 14.68it/s]Loading weights:  95%|█████████▌| 413/434 [00:34<00:01, 12.44it/s]Loading weights:  97%|█████████▋| 423/434 [00:34<00:00, 13.93it/s]Loading weights: 100%|██████████| 434/434 [00:34<00:00, 12.46it/s]
+idle GPU power: 29.8 W
+0 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': None, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': False, 'max_new_tokens': 128, 'forced': True, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+
+done: 0/0 correct -> results/full_gen128_planted_v1_sink4.jsonl
+
+=== results/closedbook_gen128_planted_v1_sink4.jsonl ===
+resuming, 120 questions already done
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<03:10,  2.28it/s]Loading weights:  15%|█▍        | 63/434 [00:00<00:02, 148.69it/s]Loading weights:  22%|██▏       | 96/434 [00:00<00:02, 164.17it/s]Loading weights:  28%|██▊       | 123/434 [00:00<00:01, 170.90it/s]Loading weights:  34%|███▍      | 147/434 [00:00<00:01, 180.74it/s]Loading weights:  39%|███▉      | 170/434 [00:01<00:01, 188.81it/s]Loading weights:  44%|████▍     | 192/434 [00:01<00:01, 191.29it/s]Loading weights:  49%|████▉     | 214/434 [00:01<00:01, 184.74it/s]Loading weights:  54%|█████▍    | 234/434 [00:01<00:01, 184.87it/s]Loading weights:  59%|█████▉    | 256/434 [00:01<00:00, 185.45it/s]Loading weights:  65%|██████▍   | 280/434 [00:01<00:00, 192.87it/s]Loading weights:  70%|███████   | 304/434 [00:01<00:00, 204.48it/s]Loading weights:  75%|███████▌  | 327/434 [00:01<00:00, 199.20it/s]Loading weights:  81%|████████  | 351/434 [00:02<00:00, 177.69it/s]Loading weights:  87%|████████▋ | 376/434 [00:02<00:00, 188.77it/s]Loading weights:  92%|█████████▏| 399/434 [00:02<00:00, 188.35it/s]Loading weights:  97%|█████████▋| 423/434 [00:02<00:00, 194.89it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 179.48it/s]
+idle GPU power: 29.8 W
+0 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': None, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': True, 'max_new_tokens': 128, 'forced': True, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+
+done: 0/0 correct -> results/closedbook_gen128_planted_v1_sink4.jsonl
+
+=== results/lru_r2_gen128_planted_v1_sink4.jsonl ===
+resuming, 103 questions already done
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<03:10,  2.27it/s]Loading weights:  15%|█▍        | 63/434 [00:00<00:02, 134.39it/s]Loading weights:  20%|██        | 88/434 [00:00<00:02, 159.90it/s]Loading weights:  26%|██▌       | 112/434 [00:00<00:01, 176.17it/s]Loading weights:  31%|███       | 135/434 [00:00<00:01, 185.89it/s]Loading weights:  36%|███▋      | 158/434 [00:01<00:01, 197.58it/s]Loading weights:  42%|████▏     | 181/434 [00:01<00:01, 186.05it/s]Loading weights:  47%|████▋     | 202/434 [00:01<00:01, 186.02it/s]Loading weights:  51%|█████     | 222/434 [00:01<00:01, 186.41it/s]Loading weights:  56%|█████▋    | 245/434 [00:01<00:00, 193.94it/s]Loading weights:  62%|██████▏   | 267/434 [00:01<00:00, 188.70it/s]Loading weights:  67%|██████▋   | 291/434 [00:01<00:00, 196.28it/s]Loading weights:  73%|███████▎  | 315/434 [00:01<00:00, 185.79it/s]Loading weights:  78%|███████▊  | 339/434 [00:01<00:00, 197.50it/s]Loading weights:  84%|████████▎ | 363/434 [00:02<00:00, 189.99it/s]Loading weights:  90%|████████▉ | 389/434 [00:02<00:00, 204.95it/s]Loading weights:  95%|█████████▍| 411/434 [00:02<00:00, 208.69it/s]Loading weights: 100%|█████████▉| 433/434 [00:02<00:00, 208.03it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 179.14it/s]
+idle GPU power: 29.9 W
+17 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': 2.0, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': False, 'max_new_tokens': 128, 'forced': True, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+  1/17 acc=1.000 tok=31618 B=15809 J=8341
+  2/17 acc=1.000 tok=30495 B=15248 J=7730
+  3/17 acc=0.667 tok=31638 B=15819 J=8403
+  4/17 acc=0.750 tok=31632 B=15816 J=8283
+  5/17 acc=0.800 tok=31615 B=15808 J=8278
+  6/17 acc=0.833 tok=31636 B=15818 J=8367
+  7/17 acc=0.857 tok=31627 B=15814 J=8359
+  8/17 acc=0.875 tok=31565 B=15783 J=8357
+  9/17 acc=0.778 tok=31568 B=15784 J=8259
+  10/17 acc=0.700 tok=31637 B=15819 J=8399
+  11/17 acc=0.727 tok=31637 B=15819 J=8416
+  12/17 acc=0.750 tok=31279 B=15640 J=8091
+  13/17 acc=0.769 tok=31627 B=15814 J=8353
+  14/17 acc=0.786 tok=31618 B=15809 J=8354
+  15/17 acc=0.800 tok=31633 B=15817 J=8417
+  16/17 acc=0.812 tok=31579 B=15790 J=8336
+  17/17 acc=0.824 tok=31639 B=15820 J=8353
+
+done: 14/17 correct -> results/lru_r2_gen128_planted_v1_sink4.jsonl
+
+=== results/lru_r5_gen128_planted_v1_sink4.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<03:05,  2.33it/s]Loading weights:  12%|█▏        | 51/434 [00:00<00:03, 122.99it/s]Loading weights:  18%|█▊        | 78/434 [00:00<00:02, 145.77it/s]Loading weights:  24%|██▎       | 102/434 [00:00<00:02, 160.89it/s]Loading weights:  29%|██▊       | 124/434 [00:00<00:02, 154.31it/s]Loading weights:  34%|███▍      | 148/434 [00:01<00:01, 165.78it/s]Loading weights:  39%|███▉      | 171/434 [00:01<00:01, 174.27it/s]Loading weights:  45%|████▌     | 196/434 [00:01<00:01, 188.81it/s]Loading weights:  51%|█████     | 221/434 [00:01<00:01, 198.07it/s]Loading weights:  56%|█████▌    | 243/434 [00:01<00:00, 192.44it/s]Loading weights:  62%|██████▏   | 267/434 [00:01<00:00, 190.05it/s]Loading weights:  67%|██████▋   | 291/434 [00:01<00:00, 194.96it/s]Loading weights:  73%|███████▎  | 315/434 [00:01<00:00, 203.53it/s]Loading weights:  78%|███████▊  | 339/434 [00:02<00:00, 201.57it/s]Loading weights:  84%|████████▎ | 363/434 [00:02<00:00, 186.22it/s]Loading weights:  89%|████████▉ | 387/434 [00:02<00:00, 180.41it/s]Loading weights:  95%|█████████▍| 412/434 [00:02<00:00, 194.38it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 175.99it/s]
+idle GPU power: 31.9 W
+120 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': 5.0, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': False, 'max_new_tokens': 128, 'forced': True, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+  1/120 acc=0.000 tok=4125 B=825 J=260
+  2/120 acc=0.500 tok=4137 B=828 J=239
+  3/120 acc=0.333 tok=4121 B=825 J=252
+  4/120 acc=0.250 tok=4140 B=828 J=253
+  5/120 acc=0.200 tok=4107 B=822 J=259
+  6/120 acc=0.167 tok=4140 B=828 J=260
+  7/120 acc=0.143 tok=4078 B=816 J=250
+  8/120 acc=0.125 tok=4120 B=824 J=266
+  9/120 acc=0.111 tok=4102 B=821 J=265
+  10/120 acc=0.100 tok=4132 B=827 J=259
+  11/120 acc=0.091 tok=4141 B=829 J=253
+  12/120 acc=0.167 tok=4138 B=828 J=250
+  13/120 acc=0.154 tok=4064 B=813 J=245
+  14/120 acc=0.143 tok=4123 B=825 J=252
+  15/120 acc=0.133 tok=4114 B=823 J=251
+  16/120 acc=0.188 tok=4096 B=820 J=236
+  17/120 acc=0.235 tok=4123 B=825 J=245
+  18/120 acc=0.222 tok=4134 B=827 J=246
+  19/120 acc=0.263 tok=4127 B=826 J=245
+  20/120 acc=0.300 tok=4091 B=819 J=239
+  21/120 acc=0.333 tok=4139 B=828 J=251
+  22/120 acc=0.318 tok=4096 B=820 J=238
+  23/120 acc=0.348 tok=4107 B=822 J=251
+  24/120 acc=0.333 tok=4135 B=827 J=252
+  25/120 acc=0.360 tok=4130 B=826 J=246
+  26/120 acc=0.385 tok=4141 B=829 J=252
+  27/120 acc=0.407 tok=4123 B=825 J=253
+  28/120 acc=0.429 tok=4122 B=825 J=246
+  29/120 acc=0.448 tok=4132 B=827 J=253
+  30/120 acc=0.467 tok=4135 B=827 J=253
+  31/120 acc=0.452 tok=8133 B=1627 J=554
+  32/120 acc=0.438 tok=8111 B=1623 J=546
+  33/120 acc=0.424 tok=8111 B=1623 J=546
+  34/120 acc=0.412 tok=8093 B=1619 J=539
+  35/120 acc=0.400 tok=8135 B=1627 J=897
+  36/120 acc=0.389 tok=8122 B=1625 J=547
+  37/120 acc=0.378 tok=8131 B=1627 J=547
+  38/120 acc=0.368 tok=8118 B=1624 J=818
+  39/120 acc=0.359 tok=8127 B=1626 J=540
+  40/120 acc=0.350 tok=8140 B=1628 J=1004
+  41/120 acc=0.366 tok=8084 B=1617 J=541
+  42/120 acc=0.357 tok=8100 B=1620 J=541
+  43/120 acc=0.372 tok=8112 B=1623 J=548
+  44/120 acc=0.364 tok=8123 B=1625 J=541
+  45/120 acc=0.356 tok=8087 B=1618 J=541
+  46/120 acc=0.348 tok=8127 B=1626 J=546
+  47/120 acc=0.362 tok=8110 B=1622 J=546
+  48/120 acc=0.354 tok=8139 B=1628 J=548
+  49/120 acc=0.347 tok=8106 B=1622 J=541
+  50/120 acc=0.360 tok=8138 B=1628 J=547
+  51/120 acc=0.353 tok=8125 B=1625 J=547
+  52/120 acc=0.365 tok=8073 B=1615 J=542
+  53/120 acc=0.377 tok=8142 B=1629 J=548
+  54/120 acc=0.389 tok=8138 B=1628 J=546
+  55/120 acc=0.400 tok=8106 B=1622 J=547
+  56/120 acc=0.411 tok=8117 B=1624 J=540
+  57/120 acc=0.421 tok=8123 B=1625 J=547
+  58/120 acc=0.431 tok=8141 B=1629 J=548
+  59/120 acc=0.441 tok=8134 B=1627 J=542
+  60/120 acc=0.450 tok=8123 B=1625 J=547
+  61/120 acc=0.459 tok=16133 B=3227 J=1452
+  62/120 acc=0.468 tok=16064 B=3213 J=1452
+  63/120 acc=0.460 tok=16124 B=3225 J=1446
+  64/120 acc=0.469 tok=16130 B=3226 J=1455
+  65/120 acc=0.462 tok=16092 B=3219 J=1450
+  66/120 acc=0.470 tok=16140 B=3228 J=1454
+  67/120 acc=0.478 tok=16113 B=3223 J=1450
+  68/120 acc=0.485 tok=16123 B=3225 J=1453
+  69/120 acc=0.478 tok=16139 B=3228 J=1447
+  70/120 acc=0.471 tok=16134 B=3227 J=1449
+  71/120 acc=0.465 tok=16117 B=3224 J=1452
+  72/120 acc=0.472 tok=16126 B=3226 J=1448
+  73/120 acc=0.479 tok=16131 B=3227 J=1454
+  74/120 acc=0.486 tok=16029 B=3206 J=1443
+  75/120 acc=0.493 tok=16136 B=3228 J=1454
+  76/120 acc=0.487 tok=16124 B=3225 J=1443
+  77/120 acc=0.494 tok=16127 B=3226 J=1452
+  78/120 acc=0.487 tok=16139 B=3228 J=1454
+  79/120 acc=0.494 tok=16119 B=3224 J=1441
+  80/120 acc=0.500 tok=16126 B=3226 J=1450
+  81/120 acc=0.494 tok=16127 B=3226 J=1454
+  82/120 acc=0.488 tok=16031 B=3207 J=1441
+  83/120 acc=0.494 tok=16125 B=3225 J=1453
+  84/120 acc=0.500 tok=16142 B=3229 J=1460
+  85/120 acc=0.494 tok=16078 B=3216 J=1436
+  86/120 acc=0.500 tok=15935 B=3187 J=1438
+  87/120 acc=0.506 tok=16141 B=3229 J=1460
+  88/120 acc=0.511 tok=16114 B=3223 J=1449
+  89/120 acc=0.517 tok=16128 B=3226 J=1457
+  90/120 acc=0.522 tok=16113 B=3223 J=1454
+  91/120 acc=0.516 tok=31633 B=6327 J=4527
+  92/120 acc=0.511 tok=31628 B=6326 J=4492
+  93/120 acc=0.516 tok=31636 B=6328 J=4457
+  94/120 acc=0.511 tok=31633 B=6327 J=4539
+  95/120 acc=0.516 tok=31627 B=6326 J=4499
+  96/120 acc=0.510 tok=31381 B=6277 J=4456
+  97/120 acc=0.505 tok=31631 B=6327 J=4533
+  98/120 acc=0.500 tok=31633 B=6327 J=4527
+  99/120 acc=0.505 tok=31546 B=6310 J=4928
+  100/120 acc=0.510 tok=31575 B=6315 J=4507
+  101/120 acc=0.505 tok=31617 B=6324 J=4478
+  102/120 acc=0.510 tok=31600 B=6320 J=4434
+  103/120 acc=0.505 tok=31591 B=6319 J=4510
+  104/120 acc=0.510 tok=31618 B=6324 J=4498
+  105/120 acc=0.514 tok=30495 B=6099 J=4258
+  106/120 acc=0.509 tok=31638 B=6328 J=4461
+  107/120 acc=0.514 tok=31632 B=6327 J=4518
+  108/120 acc=0.519 tok=31615 B=6323 J=4508
+  109/120 acc=0.523 tok=31636 B=6328 J=4464
+  110/120 acc=0.527 tok=31627 B=6326 J=4502
+  111/120 acc=0.523 tok=31565 B=6313 J=4525
+  112/120 acc=0.518 tok=31568 B=6314 J=4491
+  113/120 acc=0.513 tok=31637 B=6328 J=4468
+  114/120 acc=0.518 tok=31637 B=6328 J=4455
+  115/120 acc=0.522 tok=31279 B=6256 J=4348
+  116/120 acc=0.526 tok=31627 B=6326 J=4505
+  117/120 acc=0.530 tok=31618 B=6324 J=4503
+  118/120 acc=0.534 tok=31633 B=6327 J=4538
+  119/120 acc=0.538 tok=31579 B=6316 J=4460
+  120/120 acc=0.542 tok=31639 B=6328 J=4454
+
+done: 65/120 correct -> results/lru_r5_gen128_planted_v1_sink4.jsonl
+
+=== results/lru_r20_gen128_planted_v1_sink4.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<02:58,  2.42it/s]Loading weights:  15%|█▍        | 63/434 [00:00<00:02, 154.30it/s]Loading weights:  22%|██▏       | 95/434 [00:00<00:01, 179.06it/s]Loading weights:  28%|██▊       | 123/434 [00:00<00:01, 174.57it/s]Loading weights:  34%|███▍      | 147/434 [00:00<00:01, 182.56it/s]Loading weights:  39%|███▉      | 171/434 [00:01<00:01, 172.18it/s]Loading weights:  45%|████▌     | 196/434 [00:01<00:01, 187.60it/s]Loading weights:  51%|█████     | 220/434 [00:01<00:01, 195.76it/s]Loading weights:  56%|█████▌    | 243/434 [00:01<00:01, 169.72it/s]Loading weights:  62%|██████▏   | 269/434 [00:01<00:00, 187.35it/s]Loading weights:  67%|██████▋   | 291/434 [00:01<00:00, 194.52it/s]Loading weights:  73%|███████▎  | 315/434 [00:01<00:00, 196.46it/s]Loading weights:  78%|███████▊  | 339/434 [00:01<00:00, 204.30it/s]Loading weights:  83%|████████▎ | 361/434 [00:02<00:00, 202.48it/s]Loading weights:  88%|████████▊ | 382/434 [00:02<00:00, 198.27it/s]Loading weights:  93%|█████████▎| 403/434 [00:02<00:00, 187.63it/s]Loading weights:  98%|█████████▊| 425/434 [00:02<00:00, 192.58it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 180.21it/s]
+idle GPU power: 31.2 W
+120 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': 20.0, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': False, 'max_new_tokens': 128, 'forced': True, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+  1/120 acc=1.000 tok=4125 B=207 J=214
+  2/120 acc=0.500 tok=4137 B=207 J=198
+  3/120 acc=0.333 tok=4121 B=207 J=205
+  4/120 acc=0.250 tok=4140 B=207 J=214
+  5/120 acc=0.200 tok=4107 B=206 J=205
+  6/120 acc=0.167 tok=4140 B=207 J=219
+  7/120 acc=0.286 tok=4078 B=204 J=212
+  8/120 acc=0.375 tok=4120 B=206 J=212
+  9/120 acc=0.333 tok=4102 B=206 J=219
+  10/120 acc=0.300 tok=4132 B=207 J=226
+  11/120 acc=0.273 tok=4141 B=208 J=219
+  12/120 acc=0.333 tok=4138 B=207 J=219
+  13/120 acc=0.385 tok=4064 B=204 J=206
+  14/120 acc=0.357 tok=4123 B=207 J=206
+  15/120 acc=0.400 tok=4114 B=206 J=206
+  16/120 acc=0.438 tok=4096 B=205 J=205
+  17/120 acc=0.471 tok=4123 B=207 J=211
+  18/120 acc=0.444 tok=4134 B=207 J=211
+  19/120 acc=0.474 tok=4127 B=207 J=205
+  20/120 acc=0.450 tok=4091 B=205 J=166
+  21/120 acc=0.429 tok=4139 B=207 J=210
+  22/120 acc=0.409 tok=4096 B=205 J=198
+  23/120 acc=0.435 tok=4107 B=206 J=198
+  24/120 acc=0.417 tok=4135 B=207 J=211
+  25/120 acc=0.440 tok=4130 B=207 J=205
+  26/120 acc=0.462 tok=4141 B=208 J=206
+  27/120 acc=0.481 tok=4123 B=207 J=211
+  28/120 acc=0.500 tok=4122 B=207 J=212
+  29/120 acc=0.517 tok=4132 B=207 J=206
+  30/120 acc=0.533 tok=4135 B=207 J=206
+  31/120 acc=0.516 tok=8133 B=407 J=394
+  32/120 acc=0.500 tok=8111 B=406 J=361
+  33/120 acc=0.485 tok=8111 B=406 J=393
+  34/120 acc=0.471 tok=8093 B=405 J=360
+  35/120 acc=0.457 tok=8135 B=407 J=400
+  36/120 acc=0.444 tok=8122 B=407 J=392
+  37/120 acc=0.432 tok=8131 B=407 J=385
+  38/120 acc=0.447 tok=8118 B=406 J=348
+  39/120 acc=0.462 tok=8127 B=407 J=393
+  40/120 acc=0.450 tok=8140 B=407 J=386
+  41/120 acc=0.463 tok=8084 B=405 J=386
+  42/120 acc=0.452 tok=8100 B=405 J=386
+  43/120 acc=0.465 tok=8112 B=406 J=386
+  44/120 acc=0.477 tok=8123 B=407 J=348
+  45/120 acc=0.467 tok=8087 B=405 J=380
+  46/120 acc=0.457 tok=8127 B=407 J=393
+  47/120 acc=0.468 tok=8110 B=406 J=393
+  48/120 acc=0.458 tok=8139 B=407 J=392
+  49/120 acc=0.449 tok=8106 B=406 J=386
+  50/120 acc=0.440 tok=8138 B=407 J=387
+  51/120 acc=0.431 tok=8125 B=407 J=387
+  52/120 acc=0.423 tok=8073 B=404 J=380
+  53/120 acc=0.434 tok=8142 B=408 J=386
+  54/120 acc=0.426 tok=8138 B=407 J=393
+  55/120 acc=0.418 tok=8106 B=406 J=380
+  56/120 acc=0.429 tok=8117 B=406 J=386
+  57/120 acc=0.439 tok=8123 B=407 J=393
+  58/120 acc=0.448 tok=8141 B=408 J=387
+  59/120 acc=0.458 tok=8134 B=407 J=387
+  60/120 acc=0.467 tok=8123 B=407 J=392
+  61/120 acc=0.475 tok=16133 B=807 J=841
+  62/120 acc=0.468 tok=16064 B=804 J=830
+  63/120 acc=0.460 tok=16124 B=807 J=834
+  64/120 acc=0.453 tok=16130 B=807 J=802
+  65/120 acc=0.446 tok=16092 B=805 J=829
+  66/120 acc=0.439 tok=16140 B=807 J=840
+  67/120 acc=0.433 tok=16113 B=806 J=822
+  68/120 acc=0.441 tok=16123 B=807 J=847
+  69/120 acc=0.435 tok=16139 B=807 J=835
+  70/120 acc=0.429 tok=16134 B=807 J=835
+  71/120 acc=0.423 tok=16117 B=806 J=839
+  72/120 acc=0.431 tok=16126 B=807 J=827
+  73/120 acc=0.438 tok=16131 B=807 J=835
+  74/120 acc=0.432 tok=16029 B=802 J=822
+  75/120 acc=0.427 tok=16136 B=807 J=841
+  76/120 acc=0.421 tok=16124 B=807 J=829
+  77/120 acc=0.416 tok=16127 B=807 J=829
+  78/120 acc=0.410 tok=16139 B=807 J=829
+  79/120 acc=0.418 tok=16119 B=806 J=823
+  80/120 acc=0.425 tok=16126 B=807 J=828
+  81/120 acc=0.420 tok=16127 B=807 J=836
+  82/120 acc=0.415 tok=16031 B=802 J=816
+  83/120 acc=0.410 tok=16125 B=807 J=835
+  84/120 acc=0.417 tok=16142 B=808 J=823
+  85/120 acc=0.412 tok=16078 B=804 J=790
+  86/120 acc=0.419 tok=15935 B=797 J=828
+  87/120 acc=0.425 tok=16141 B=808 J=822
+  88/120 acc=0.432 tok=16114 B=806 J=828
+  89/120 acc=0.438 tok=16128 B=807 J=836
+  90/120 acc=0.444 tok=16113 B=806 J=839
+  91/120 acc=0.440 tok=31633 B=1582 J=2044
+  92/120 acc=0.435 tok=31628 B=1582 J=2056
+  93/120 acc=0.441 tok=31636 B=1582 J=2060
+  94/120 acc=0.436 tok=31633 B=1582 J=2056
+  95/120 acc=0.432 tok=31627 B=1582 J=2051
+  96/120 acc=0.427 tok=31381 B=1570 J=2024
+  97/120 acc=0.423 tok=31631 B=1582 J=2043
+  98/120 acc=0.418 tok=31633 B=1582 J=2050
+  99/120 acc=0.424 tok=31546 B=1578 J=2044
+  100/120 acc=0.430 tok=31575 B=1579 J=2011
+  101/120 acc=0.426 tok=31617 B=1581 J=2019
+  102/120 acc=0.422 tok=31600 B=1580 J=2048
+  103/120 acc=0.417 tok=31591 B=1580 J=2044
+  104/120 acc=0.413 tok=31618 B=1581 J=2025
+  105/120 acc=0.419 tok=30495 B=1525 J=1929
+  106/120 acc=0.415 tok=31638 B=1582 J=2056
+  107/120 acc=0.411 tok=31632 B=1582 J=2055
+  108/120 acc=0.417 tok=31615 B=1581 J=2020
+  109/120 acc=0.413 tok=31636 B=1582 J=2044
+  110/120 acc=0.409 tok=31627 B=1582 J=2050
+  111/120 acc=0.405 tok=31565 B=1579 J=2058
+  112/120 acc=0.402 tok=31568 B=1579 J=2019
+  113/120 acc=0.398 tok=31637 B=1582 J=2049
+  114/120 acc=0.395 tok=31637 B=1582 J=2050
+  115/120 acc=0.391 tok=31279 B=1564 J=2022
+  116/120 acc=0.397 tok=31627 B=1582 J=2048
+  117/120 acc=0.402 tok=31618 B=1581 J=2081
+  118/120 acc=0.407 tok=31633 B=1582 J=2057
+  119/120 acc=0.412 tok=31579 B=1579 J=2057
+  120/120 acc=0.417 tok=31639 B=1582 J=2051
+
+done: 50/120 correct -> results/lru_r20_gen128_planted_v1_sink4.jsonl
+
+=== results/recent_r2_gen128_planted_v1_sink4.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<03:24,  2.11it/s]Loading weights:  15%|█▍        | 63/434 [00:00<00:02, 145.34it/s]Loading weights:  23%|██▎       | 100/434 [00:00<00:02, 155.54it/s]Loading weights:  29%|██▉       | 128/434 [00:00<00:01, 174.96it/s]Loading weights:  35%|███▌      | 154/434 [00:01<00:01, 185.94it/s]Loading weights:  41%|████      | 179/434 [00:01<00:01, 192.87it/s]Loading weights:  47%|████▋     | 203/434 [00:01<00:01, 199.37it/s]Loading weights:  52%|█████▏    | 226/434 [00:01<00:01, 188.74it/s]Loading weights:  57%|█████▋    | 247/434 [00:01<00:01, 185.68it/s]Loading weights:  62%|██████▏   | 267/434 [00:01<00:00, 187.37it/s]Loading weights:  67%|██████▋   | 291/434 [00:01<00:00, 193.84it/s]Loading weights:  73%|███████▎  | 315/434 [00:01<00:00, 193.41it/s]Loading weights:  78%|███████▊  | 339/434 [00:01<00:00, 204.22it/s]Loading weights:  83%|████████▎ | 360/434 [00:02<00:00, 202.67it/s]Loading weights:  88%|████████▊ | 381/434 [00:02<00:00, 196.83it/s]Loading weights:  92%|█████████▏| 401/434 [00:02<00:00, 186.44it/s]Loading weights:  98%|█████████▊| 425/434 [00:02<00:00, 198.00it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 180.10it/s]
+idle GPU power: 31.2 W
+120 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': 2.0, 'policy': 'recent', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': False, 'max_new_tokens': 128, 'forced': True, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+  1/120 acc=1.000 tok=4125 B=2063 J=312
+  2/120 acc=0.500 tok=4137 B=2069 J=294
+  3/120 acc=0.333 tok=4121 B=2061 J=294
+  4/120 acc=0.250 tok=4140 B=2070 J=307
+  5/120 acc=0.200 tok=4107 B=2054 J=314
+  6/120 acc=0.167 tok=4140 B=2070 J=320
+  7/120 acc=0.143 tok=4078 B=2039 J=312
+  8/120 acc=0.250 tok=4120 B=2060 J=313
+  9/120 acc=0.222 tok=4102 B=2051 J=307
+  10/120 acc=0.200 tok=4132 B=2066 J=307
+  11/120 acc=0.182 tok=4141 B=2071 J=295
+  12/120 acc=0.250 tok=4138 B=2069 J=294
+  13/120 acc=0.308 tok=4064 B=2032 J=287
+  14/120 acc=0.357 tok=4123 B=2062 J=288
+  15/120 acc=0.400 tok=4114 B=2057 J=288
+  16/120 acc=0.438 tok=4096 B=2048 J=294
+  17/120 acc=0.471 tok=4123 B=2062 J=299
+  18/120 acc=0.500 tok=4134 B=2067 J=300
+  19/120 acc=0.526 tok=4127 B=2064 J=294
+  20/120 acc=0.550 tok=4091 B=2046 J=294
+  21/120 acc=0.571 tok=4139 B=2070 J=300
+  22/120 acc=0.591 tok=4096 B=2048 J=293
+  23/120 acc=0.609 tok=4107 B=2054 J=301
+  24/120 acc=0.625 tok=4135 B=2068 J=300
+  25/120 acc=0.640 tok=4130 B=2065 J=307
+  26/120 acc=0.654 tok=4141 B=2071 J=308
+  27/120 acc=0.667 tok=4123 B=2062 J=301
+  28/120 acc=0.679 tok=4122 B=2061 J=307
+  29/120 acc=0.690 tok=4132 B=2066 J=267
+  30/120 acc=0.700 tok=4135 B=2068 J=301
+  31/120 acc=0.677 tok=8133 B=4067 J=764
+  32/120 acc=0.656 tok=8111 B=4056 J=716
+  33/120 acc=0.636 tok=8111 B=4056 J=749
+  34/120 acc=0.618 tok=8093 B=4047 J=724
+  35/120 acc=0.600 tok=8135 B=4068 J=769
+  36/120 acc=0.583 tok=8122 B=4061 J=764
+  37/120 acc=0.568 tok=8131 B=4066 J=763
+  38/120 acc=0.579 tok=8118 B=4059 J=763
+  39/120 acc=0.564 tok=8127 B=4064 J=756
+  40/120 acc=0.550 tok=8140 B=4070 J=764
+  41/120 acc=0.561 tok=8084 B=4042 J=758
+  42/120 acc=0.548 tok=8100 B=4050 J=764
+  43/120 acc=0.558 tok=8112 B=4056 J=762
+  44/120 acc=0.568 tok=8123 B=4062 J=716
+  45/120 acc=0.556 tok=8087 B=4044 J=749
+  46/120 acc=0.565 tok=8127 B=4064 J=758
+  47/120 acc=0.574 tok=8110 B=4055 J=763
+  48/120 acc=0.583 tok=8139 B=4070 J=763
+  49/120 acc=0.592 tok=8106 B=4053 J=764
+  50/120 acc=0.600 tok=8138 B=4069 J=764
+  51/120 acc=0.608 tok=8125 B=4063 J=770
+  52/120 acc=0.615 tok=8073 B=4037 J=758
+  53/120 acc=0.623 tok=8142 B=4071 J=765
+  54/120 acc=0.630 tok=8138 B=4069 J=770
+  55/120 acc=0.636 tok=8106 B=4053 J=769
+  56/120 acc=0.643 tok=8117 B=4059 J=763
+  57/120 acc=0.649 tok=8123 B=4062 J=763
+  58/120 acc=0.655 tok=8141 B=4071 J=758
+  59/120 acc=0.661 tok=8134 B=4067 J=770
+  60/120 acc=0.667 tok=8123 B=4062 J=757
+  61/120 acc=0.672 tok=16133 B=8067 J=2400
+  62/120 acc=0.661 tok=16064 B=8032 J=2386
+  63/120 acc=0.651 tok=16124 B=8062 J=2403
+  64/120 acc=0.641 tok=16130 B=8065 J=2405
+  65/120 acc=0.631 tok=16092 B=8046 J=2407
+  66/120 acc=0.621 tok=16140 B=8070 J=2414
+  67/120 acc=0.612 tok=16113 B=8057 J=2414
+  68/120 acc=0.618 tok=16123 B=8062 J=2408
+  69/120 acc=0.609 tok=16139 B=8070 J=2407
+  70/120 acc=0.600 tok=16134 B=8067 J=2400
+  71/120 acc=0.592 tok=16117 B=8059 J=2406
+  72/120 acc=0.597 tok=16126 B=8063 J=2401
+  73/120 acc=0.589 tok=16131 B=8066 J=2399
+  74/120 acc=0.581 tok=16029 B=8015 J=2389
+  75/120 acc=0.573 tok=16136 B=8068 J=2398
+  76/120 acc=0.579 tok=16124 B=8062 J=2402
+  77/120 acc=0.584 tok=16127 B=8064 J=2398
+  78/120 acc=0.590 tok=16139 B=8070 J=2414
+  79/120 acc=0.595 tok=16119 B=8060 J=2408
+  80/120 acc=0.600 tok=16126 B=8063 J=2401
+  81/120 acc=0.605 tok=16127 B=8064 J=2405
+  82/120 acc=0.610 tok=16031 B=8016 J=2394
+  83/120 acc=0.614 tok=16125 B=8063 J=2414
+  84/120 acc=0.619 tok=16142 B=8071 J=2412
+  85/120 acc=0.624 tok=16078 B=8039 J=2407
+  86/120 acc=0.628 tok=15935 B=7968 J=2341
+  87/120 acc=0.632 tok=16141 B=8071 J=2409
+  88/120 acc=0.636 tok=16114 B=8057 J=2404
+  89/120 acc=0.640 tok=16128 B=8064 J=2397
+  90/120 acc=0.644 tok=16113 B=8057 J=2393
+  91/120 acc=0.637 tok=31633 B=15817 J=8356
+  92/120 acc=0.630 tok=31628 B=15814 J=8363
+  93/120 acc=0.634 tok=31636 B=15818 J=8386
+  94/120 acc=0.638 tok=31633 B=15817 J=8368
+  95/120 acc=0.632 tok=31627 B=15814 J=8341
+  96/120 acc=0.625 tok=31381 B=15691 J=8265
+  97/120 acc=0.619 tok=31631 B=15816 J=8300
+  98/120 acc=0.612 tok=31633 B=15817 J=8396
+  99/120 acc=0.616 tok=31546 B=15773 J=8349
+  100/120 acc=0.620 tok=31575 B=15788 J=8283
+  101/120 acc=0.614 tok=31617 B=15809 J=8375
+  102/120 acc=0.608 tok=31600 B=15800 J=8278
+  103/120 acc=0.602 tok=31591 B=15796 J=8324
+  104/120 acc=0.596 tok=31618 B=15809 J=8377
+  105/120 acc=0.600 tok=30495 B=15248 J=7701
+  106/120 acc=0.604 tok=31638 B=15819 J=8386
+  107/120 acc=0.607 tok=31632 B=15816 J=8287
+  108/120 acc=0.611 tok=31615 B=15808 J=8271
+  109/120 acc=0.615 tok=31636 B=15818 J=8352
+  110/120 acc=0.618 tok=31627 B=15814 J=8358
+  111/120 acc=0.622 tok=31565 B=15783 J=8352
+  112/120 acc=0.625 tok=31568 B=15784 J=8248
+  113/120 acc=0.628 tok=31637 B=15819 J=8385
+  114/120 acc=0.632 tok=31637 B=15819 J=8385
+  115/120 acc=0.635 tok=31279 B=15640 J=8089
+  116/120 acc=0.638 tok=31627 B=15814 J=8343
+  117/120 acc=0.641 tok=31618 B=15809 J=8371
+  118/120 acc=0.644 tok=31633 B=15817 J=8380
+  119/120 acc=0.647 tok=31579 B=15790 J=8307
+  120/120 acc=0.650 tok=31639 B=15820 J=8330
+
+done: 78/120 correct -> results/recent_r2_gen128_planted_v1_sink4.jsonl
+
+=== results/recent_r5_gen128_planted_v1_sink4.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<03:22,  2.14it/s]Loading weights:  15%|█▍        | 64/434 [00:00<00:02, 146.73it/s]Loading weights:  23%|██▎       | 99/434 [00:00<00:02, 158.67it/s]Loading weights:  29%|██▉       | 126/434 [00:00<00:01, 172.53it/s]Loading weights:  35%|███▍      | 151/434 [00:01<00:01, 186.01it/s]Loading weights:  40%|████      | 175/434 [00:01<00:01, 183.11it/s]Loading weights:  45%|████▌     | 197/434 [00:01<00:01, 190.33it/s]Loading weights:  51%|█████     | 220/434 [00:01<00:01, 199.26it/s]Loading weights:  56%|█████▌    | 242/434 [00:01<00:00, 204.13it/s]Loading weights:  61%|██████    | 264/434 [00:01<00:00, 203.96it/s]Loading weights:  66%|██████▌   | 286/434 [00:01<00:00, 197.25it/s]Loading weights:  71%|███████   | 307/434 [00:01<00:00, 190.51it/s]Loading weights:  76%|███████▌  | 328/434 [00:01<00:00, 187.99it/s]Loading weights:  80%|████████  | 349/434 [00:02<00:00, 193.93it/s]Loading weights:  85%|████████▌ | 369/434 [00:02<00:00, 193.80it/s]Loading weights:  90%|████████▉ | 389/434 [00:02<00:00, 187.28it/s]Loading weights:  95%|█████████▍| 412/434 [00:02<00:00, 198.70it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 178.87it/s]
+idle GPU power: 31.9 W
+120 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': 5.0, 'policy': 'recent', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': False, 'max_new_tokens': 128, 'forced': True, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+  1/120 acc=0.000 tok=4125 B=825 J=263
+  2/120 acc=0.000 tok=4137 B=828 J=233
+  3/120 acc=0.000 tok=4121 B=825 J=241
+  4/120 acc=0.000 tok=4140 B=828 J=246
+  5/120 acc=0.000 tok=4107 B=822 J=247
+  6/120 acc=0.000 tok=4140 B=828 J=254
+  7/120 acc=0.000 tok=4078 B=816 J=247
+  8/120 acc=0.125 tok=4120 B=824 J=253
+  9/120 acc=0.111 tok=4102 B=821 J=259
+  10/120 acc=0.100 tok=4132 B=827 J=259
+  11/120 acc=0.091 tok=4141 B=829 J=259
+  12/120 acc=0.167 tok=4138 B=828 J=240
+  13/120 acc=0.231 tok=4064 B=813 J=234
+  14/120 acc=0.214 tok=4123 B=825 J=245
+  15/120 acc=0.267 tok=4114 B=823 J=239
+  16/120 acc=0.312 tok=4096 B=820 J=239
+  17/120 acc=0.294 tok=4123 B=825 J=233
+  18/120 acc=0.278 tok=4134 B=827 J=207
+  19/120 acc=0.316 tok=4127 B=826 J=239
+  20/120 acc=0.300 tok=4091 B=819 J=200
+  21/120 acc=0.333 tok=4139 B=828 J=240
+  22/120 acc=0.364 tok=4096 B=820 J=227
+  23/120 acc=0.391 tok=4107 B=822 J=240
+  24/120 acc=0.417 tok=4135 B=827 J=246
+  25/120 acc=0.440 tok=4130 B=826 J=246
+  26/120 acc=0.462 tok=4141 B=829 J=253
+  27/120 acc=0.481 tok=4123 B=825 J=240
+  28/120 acc=0.500 tok=4122 B=825 J=213
+  29/120 acc=0.517 tok=4132 B=827 J=253
+  30/120 acc=0.533 tok=4135 B=827 J=253
+  31/120 acc=0.516 tok=8133 B=1627 J=553
+  32/120 acc=0.500 tok=8111 B=1623 J=513
+  33/120 acc=0.485 tok=8111 B=1623 J=548
+  34/120 acc=0.471 tok=8093 B=1619 J=507
+  35/120 acc=0.457 tok=8135 B=1627 J=542
+  36/120 acc=0.444 tok=8122 B=1625 J=508
+  37/120 acc=0.432 tok=8131 B=1627 J=535
+  38/120 acc=0.447 tok=8118 B=1624 J=540
+  39/120 acc=0.436 tok=8127 B=1626 J=540
+  40/120 acc=0.425 tok=8140 B=1628 J=540
+  41/120 acc=0.439 tok=8084 B=1617 J=540
+  42/120 acc=0.429 tok=8100 B=1620 J=540
+  43/120 acc=0.442 tok=8112 B=1623 J=548
+  44/120 acc=0.455 tok=8123 B=1625 J=509
+  45/120 acc=0.444 tok=8087 B=1618 J=533
+  46/120 acc=0.435 tok=8127 B=1626 J=541
+  47/120 acc=0.447 tok=8110 B=1622 J=540
+  48/120 acc=0.438 tok=8139 B=1628 J=547
+  49/120 acc=0.429 tok=8106 B=1622 J=540
+  50/120 acc=0.420 tok=8138 B=1628 J=541
+  51/120 acc=0.431 tok=8125 B=1625 J=542
+  52/120 acc=0.442 tok=8073 B=1615 J=541
+  53/120 acc=0.453 tok=8142 B=1629 J=548
+  54/120 acc=0.463 tok=8138 B=1628 J=541
+  55/120 acc=0.473 tok=8106 B=1622 J=534
+  56/120 acc=0.482 tok=8117 B=1624 J=540
+  57/120 acc=0.491 tok=8123 B=1625 J=541
+  58/120 acc=0.500 tok=8141 B=1629 J=540
+  59/120 acc=0.508 tok=8134 B=1627 J=547
+  60/120 acc=0.517 tok=8123 B=1625 J=541
+  61/120 acc=0.525 tok=16133 B=3227 J=1443
+  62/120 acc=0.516 tok=16064 B=3213 J=1444
+  63/120 acc=0.508 tok=16124 B=3225 J=1451
+  64/120 acc=0.500 tok=16130 B=3226 J=1415
+  65/120 acc=0.492 tok=16092 B=3219 J=1445
+  66/120 acc=0.485 tok=16140 B=3228 J=1460
+  67/120 acc=0.478 tok=16113 B=3223 J=1449
+  68/120 acc=0.485 tok=16123 B=3225 J=1457
+  69/120 acc=0.478 tok=16139 B=3228 J=1447
+  70/120 acc=0.471 tok=16134 B=3227 J=1450
+  71/120 acc=0.465 tok=16117 B=3224 J=1443
+  72/120 acc=0.472 tok=16126 B=3226 J=1445
+  73/120 acc=0.466 tok=16131 B=3227 J=1456
+  74/120 acc=0.473 tok=16029 B=3206 J=1445
+  75/120 acc=0.467 tok=16136 B=3228 J=1452
+  76/120 acc=0.461 tok=16124 B=3225 J=1451
+  77/120 acc=0.455 tok=16127 B=3226 J=1452
+  78/120 acc=0.449 tok=16139 B=3228 J=1419
+  79/120 acc=0.443 tok=16119 B=3224 J=1442
+  80/120 acc=0.450 tok=16126 B=3226 J=1443
+  81/120 acc=0.457 tok=16127 B=3226 J=1452
+  82/120 acc=0.463 tok=16031 B=3207 J=1445
+  83/120 acc=0.470 tok=16125 B=3225 J=1456
+  84/120 acc=0.476 tok=16142 B=3229 J=1453
+  85/120 acc=0.482 tok=16078 B=3216 J=1455
+  86/120 acc=0.488 tok=15935 B=3187 J=1428
+  87/120 acc=0.494 tok=16141 B=3229 J=1418
+  88/120 acc=0.500 tok=16114 B=3223 J=1455
+  89/120 acc=0.506 tok=16128 B=3226 J=1442
+  90/120 acc=0.511 tok=16113 B=3223 J=1452
+  91/120 acc=0.505 tok=31633 B=6327 J=4520
+  92/120 acc=0.500 tok=31628 B=6326 J=4493
+  93/120 acc=0.505 tok=31636 B=6328 J=4464
+  94/120 acc=0.500 tok=31633 B=6327 J=4540
+  95/120 acc=0.495 tok=31627 B=6326 J=4507
+  96/120 acc=0.490 tok=31381 B=6277 J=4458
+  97/120 acc=0.485 tok=31631 B=6327 J=4502
+  98/120 acc=0.480 tok=31633 B=6327 J=4532
+  99/120 acc=0.485 tok=31546 B=6310 J=4481
+  100/120 acc=0.490 tok=31575 B=6315 J=4483
+  101/120 acc=0.485 tok=31617 B=6324 J=4451
+  102/120 acc=0.480 tok=31600 B=6320 J=4446
+  103/120 acc=0.476 tok=31591 B=6319 J=4525
+  104/120 acc=0.471 tok=31618 B=6324 J=4451
+  105/120 acc=0.476 tok=30495 B=6099 J=4234
+  106/120 acc=0.472 tok=31638 B=6328 J=4457
+  107/120 acc=0.467 tok=31632 B=6327 J=4540
+  108/120 acc=0.472 tok=31615 B=6323 J=4539
+  109/120 acc=0.468 tok=31636 B=6328 J=4471
+  110/120 acc=0.464 tok=31627 B=6326 J=4513
+  111/120 acc=0.468 tok=31565 B=6313 J=4527
+  112/120 acc=0.473 tok=31568 B=6314 J=4499
+  113/120 acc=0.478 tok=31637 B=6328 J=4465
+  114/120 acc=0.482 tok=31637 B=6328 J=4461
+  115/120 acc=0.487 tok=31279 B=6256 J=4341
+  116/120 acc=0.491 tok=31627 B=6326 J=4486
+  117/120 acc=0.496 tok=31618 B=6324 J=4460
+  118/120 acc=0.500 tok=31633 B=6327 J=4520
+  119/120 acc=0.504 tok=31579 B=6316 J=4479
+  120/120 acc=0.508 tok=31639 B=6328 J=4469
+
+done: 61/120 correct -> results/recent_r5_gen128_planted_v1_sink4.jsonl
+
+=== results/recent_r20_gen128_planted_v1_sink4.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<03:11,  2.26it/s]Loading weights:  15%|█▍        | 63/434 [00:00<00:02, 130.30it/s]Loading weights:  20%|██        | 88/434 [00:00<00:02, 153.86it/s]Loading weights:  26%|██▌       | 111/434 [00:00<00:01, 171.29it/s]Loading weights:  31%|███▏      | 136/434 [00:00<00:01, 185.05it/s]Loading weights:  37%|███▋      | 160/434 [00:01<00:01, 194.71it/s]Loading weights:  42%|████▏     | 183/434 [00:01<00:01, 183.45it/s]Loading weights:  48%|████▊     | 208/434 [00:01<00:01, 193.91it/s]Loading weights:  53%|█████▎    | 232/434 [00:01<00:01, 194.75it/s]Loading weights:  59%|█████▉    | 255/434 [00:01<00:00, 190.99it/s]Loading weights:  64%|██████▍   | 279/434 [00:01<00:00, 194.16it/s]Loading weights:  69%|██████▉   | 299/434 [00:01<00:00, 191.55it/s]Loading weights:  74%|███████▎  | 319/434 [00:01<00:00, 192.11it/s]Loading weights:  78%|███████▊  | 340/434 [00:01<00:00, 193.19it/s]Loading weights:  84%|████████▎ | 363/434 [00:02<00:00, 186.48it/s]Loading weights:  88%|████████▊ | 382/434 [00:02<00:00, 184.53it/s]Loading weights:  92%|█████████▏| 401/434 [00:02<00:00, 176.65it/s]Loading weights:  97%|█████████▋| 423/434 [00:02<00:00, 184.13it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 176.52it/s]
+idle GPU power: 31.8 W
+120 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': 20.0, 'policy': 'recent', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': False, 'max_new_tokens': 128, 'forced': True, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+  1/120 acc=1.000 tok=4125 B=207 J=224
+  2/120 acc=0.500 tok=4137 B=207 J=193
+  3/120 acc=0.333 tok=4121 B=207 J=198
+  4/120 acc=0.250 tok=4140 B=207 J=206
+  5/120 acc=0.200 tok=4107 B=206 J=212
+  6/120 acc=0.167 tok=4140 B=207 J=212
+  7/120 acc=0.286 tok=4078 B=204 J=205
+  8/120 acc=0.375 tok=4120 B=206 J=219
+  9/120 acc=0.333 tok=4102 B=206 J=213
+  10/120 acc=0.300 tok=4132 B=207 J=225
+  11/120 acc=0.273 tok=4141 B=208 J=219
+  12/120 acc=0.333 tok=4138 B=207 J=211
+  13/120 acc=0.385 tok=4064 B=204 J=205
+  14/120 acc=0.357 tok=4123 B=207 J=212
+  15/120 acc=0.400 tok=4114 B=206 J=199
+  16/120 acc=0.438 tok=4096 B=205 J=204
+  17/120 acc=0.471 tok=4123 B=207 J=205
+  18/120 acc=0.444 tok=4134 B=207 J=205
+  19/120 acc=0.474 tok=4127 B=207 J=206
+  20/120 acc=0.450 tok=4091 B=205 J=167
+  21/120 acc=0.429 tok=4139 B=207 J=199
+  22/120 acc=0.455 tok=4096 B=205 J=198
+  23/120 acc=0.435 tok=4107 B=206 J=205
+  24/120 acc=0.417 tok=4135 B=207 J=211
+  25/120 acc=0.400 tok=4130 B=207 J=211
+  26/120 acc=0.423 tok=4141 B=208 J=205
+  27/120 acc=0.444 tok=4123 B=207 J=204
+  28/120 acc=0.464 tok=4122 B=207 J=173
+  29/120 acc=0.483 tok=4132 B=207 J=212
+  30/120 acc=0.500 tok=4135 B=207 J=213
+  31/120 acc=0.484 tok=8133 B=407 J=398
+  32/120 acc=0.469 tok=8111 B=406 J=353
+  33/120 acc=0.455 tok=8111 B=406 J=392
+  34/120 acc=0.441 tok=8093 B=405 J=392
+  35/120 acc=0.429 tok=8135 B=407 J=399
+  36/120 acc=0.417 tok=8122 B=407 J=384
+  37/120 acc=0.405 tok=8131 B=407 J=386
+  38/120 acc=0.421 tok=8118 B=406 J=386
+  39/120 acc=0.410 tok=8127 B=407 J=379
+  40/120 acc=0.400 tok=8140 B=407 J=386
+  41/120 acc=0.415 tok=8084 B=405 J=379
+  42/120 acc=0.405 tok=8100 B=405 J=389
+  43/120 acc=0.419 tok=8112 B=406 J=379
+  44/120 acc=0.432 tok=8123 B=407 J=348
+  45/120 acc=0.422 tok=8087 B=405 J=380
+  46/120 acc=0.413 tok=8127 B=407 J=387
+  47/120 acc=0.426 tok=8110 B=406 J=393
+  48/120 acc=0.417 tok=8139 B=407 J=392
+  49/120 acc=0.408 tok=8106 B=406 J=392
+  50/120 acc=0.400 tok=8138 B=407 J=392
+  51/120 acc=0.392 tok=8125 B=407 J=386
+  52/120 acc=0.404 tok=8073 B=404 J=386
+  53/120 acc=0.396 tok=8142 B=408 J=386
+  54/120 acc=0.389 tok=8138 B=407 J=386
+  55/120 acc=0.382 tok=8106 B=406 J=386
+  56/120 acc=0.393 tok=8117 B=406 J=384
+  57/120 acc=0.404 tok=8123 B=407 J=393
+  58/120 acc=0.414 tok=8141 B=408 J=379
+  59/120 acc=0.424 tok=8134 B=407 J=388
+  60/120 acc=0.433 tok=8123 B=407 J=381
+  61/120 acc=0.443 tok=16133 B=807 J=839
+  62/120 acc=0.435 tok=16064 B=804 J=823
+  63/120 acc=0.429 tok=16124 B=807 J=834
+  64/120 acc=0.422 tok=16130 B=807 J=808
+  65/120 acc=0.415 tok=16092 B=805 J=828
+  66/120 acc=0.409 tok=16140 B=807 J=842
+  67/120 acc=0.403 tok=16113 B=806 J=834
+  68/120 acc=0.397 tok=16123 B=807 J=839
+  69/120 acc=0.391 tok=16139 B=807 J=840
+  70/120 acc=0.386 tok=16134 B=807 J=835
+  71/120 acc=0.380 tok=16117 B=806 J=828
+  72/120 acc=0.389 tok=16126 B=807 J=835
+  73/120 acc=0.384 tok=16131 B=807 J=835
+  74/120 acc=0.378 tok=16029 B=802 J=821
+  75/120 acc=0.373 tok=16136 B=807 J=835
+  76/120 acc=0.368 tok=16124 B=807 J=829
+  77/120 acc=0.364 tok=16127 B=807 J=835
+  78/120 acc=0.359 tok=16139 B=807 J=801
+  79/120 acc=0.354 tok=16119 B=806 J=834
+  80/120 acc=0.362 tok=16126 B=807 J=829
+  81/120 acc=0.358 tok=16127 B=807 J=835
+  82/120 acc=0.354 tok=16031 B=802 J=834
+  83/120 acc=0.349 tok=16125 B=807 J=828
+  84/120 acc=0.345 tok=16142 B=808 J=826
+  85/120 acc=0.341 tok=16078 B=804 J=828
+  86/120 acc=0.349 tok=15935 B=797 J=828
+  87/120 acc=0.356 tok=16141 B=808 J=827
+  88/120 acc=0.364 tok=16114 B=806 J=828
+  89/120 acc=0.371 tok=16128 B=807 J=835
+  90/120 acc=0.378 tok=16113 B=806 J=827
+  91/120 acc=0.374 tok=31633 B=1582 J=2030
+  92/120 acc=0.370 tok=31628 B=1582 J=2043
+  93/120 acc=0.376 tok=31636 B=1582 J=2050
+  94/120 acc=0.372 tok=31633 B=1582 J=2042
+  95/120 acc=0.368 tok=31627 B=1582 J=2056
+  96/120 acc=0.365 tok=31381 B=1570 J=2030
+  97/120 acc=0.361 tok=31631 B=1582 J=2031
+  98/120 acc=0.357 tok=31633 B=1582 J=2048
+  99/120 acc=0.364 tok=31546 B=1578 J=2050
+  100/120 acc=0.370 tok=31575 B=1579 J=2025
+  101/120 acc=0.366 tok=31617 B=1581 J=2031
+  102/120 acc=0.363 tok=31600 B=1580 J=2049
+  103/120 acc=0.359 tok=31591 B=1580 J=2043
+  104/120 acc=0.356 tok=31618 B=1581 J=2020
+  105/120 acc=0.362 tok=30495 B=1525 J=1936
+  106/120 acc=0.358 tok=31638 B=1582 J=2037
+  107/120 acc=0.355 tok=31632 B=1582 J=2039
+  108/120 acc=0.361 tok=31615 B=1581 J=2052
+  109/120 acc=0.358 tok=31636 B=1582 J=2054
+  110/120 acc=0.355 tok=31627 B=1582 J=2039
+  111/120 acc=0.351 tok=31565 B=1579 J=2052
+  112/120 acc=0.348 tok=31568 B=1579 J=2012
+  113/120 acc=0.345 tok=31637 B=1582 J=2042
+  114/120 acc=0.342 tok=31637 B=1582 J=2010
+  115/120 acc=0.339 tok=31279 B=1564 J=2016
+  116/120 acc=0.345 tok=31627 B=1582 J=2051
+  117/120 acc=0.350 tok=31618 B=1581 J=2060
+  118/120 acc=0.356 tok=31633 B=1582 J=2055
+  119/120 acc=0.361 tok=31579 B=1579 J=2059
+  120/120 acc=0.367 tok=31639 B=1582 J=2049
+
+done: 44/120 correct -> results/recent_r20_gen128_planted_v1_sink4.jsonl
+
+=== summary ===
+file                         policy   budget        n  err    acc    J/ans     dynJ   J/corr  peakKV   KV MB    evict   stale  unused
+-------------------------------------------------------------------------------------------------------------------------------------
+closedbook_gen128_planted_v1 lru      none        120    0  0.242     91.5     50.0    378.4     142     5.0        0       -       -
+full_gen128_planted_v1_sink4 lru      none        120    0  1.000   3532.6   2062.2   3532.6   14985   526.8        0       -       -
+lru_r20_gen128_planted_v1_si lru      ratio 20.0  120    0  0.417    865.4    456.1   2077.0    1261    26.3  1024922     122   0.001
+lru_r2_gen128_planted_v1_sin lru      ratio 2.0   120    0  0.758   2877.4   1587.1   3794.4    8001   263.3   539712     640   0.000
+lru_r5_gen128_planted_v1_sin lru      ratio 5.0   120    0  0.542   1694.1    878.0   3127.6    3508   105.3   863347     286   0.000
+recent_r20_gen128_planted_v1 recent   ratio 20.0  120    0  0.367    864.4    446.8   2357.4    1261    26.3  1024920     130   0.000
+recent_r2_gen128_planted_v1_ recent   ratio 2.0   120    0  0.650   2942.3   1556.9   4526.6    8001   263.3   539696     403   0.000
+recent_r5_gen128_planted_v1_ recent   ratio 5.0   120    0  0.508   1675.3    868.9   3295.8    3508   105.3   863162     252   0.000
+
+file                         policy   budget       early     end     4k     8k    16k    31k
+---------------------------------------------------------------------------------------------
+closedbook_gen128_planted_v1 lru      none         0.220   0.350      7      5      9      8
+full_gen128_planted_v1_sink4 lru      none         1.000   1.000     30     30     30     30
+lru_r20_gen128_planted_v1_si lru      ratio 20.0   0.300   1.000     16     12     12     10
+lru_r2_gen128_planted_v1_sin lru      ratio 2.0    0.710   1.000     24     25     20     22
+lru_r5_gen128_planted_v1_sin lru      ratio 5.0    0.450   1.000     14     13     20     18
+recent_r20_gen128_planted_v1 recent   ratio 20.0   0.240   1.000     15     11      8     10
+recent_r2_gen128_planted_v1_ recent   ratio 2.0    0.580   1.000     21     19     18     20
+recent_r5_gen128_planted_v1_ recent   ratio 5.0    0.410   1.000     16     15     15     15
+
+early = needles at 0-80% depth, the real test. end = 100% depth, which
+sits in the last prefill chunk and survives any budget. Length columns
+are correct answers out of the prompts of that haystack size.
+
+file                         mode        J/tok   tok/s  out_len   cap% unparsed
+--------------------------------------------------------------------------------
+closedbook_gen128_planted_v1 generate    0.643    14.9     19.3    0.0        0
+full_gen128_planted_v1_sink4 generate    0.236    12.9      7.9    0.0        0
+lru_r20_gen128_planted_v1_si generate    0.058    10.5      7.2    0.0        0
+lru_r2_gen128_planted_v1_sin generate    0.192     9.6      7.7    0.0        0
+lru_r5_gen128_planted_v1_sin generate    0.113     9.9      9.6    0.0        0
+recent_r20_gen128_planted_v1 generate    0.058    10.4      7.2    0.0        0
+recent_r2_gen128_planted_v1_ generate    0.196     9.8      7.5    0.0        0
+recent_r5_gen128_planted_v1_ generate    0.112    10.3      7.1    0.0        0
+
+J/corr is energy per correct answer: total joules / number correct.
+stale is mean steps since last use at eviction; unused is the share of
+evicted tokens never attended to after they arrived.
+J/tok is total joules / (prompt + output tokens). tok/s is output tokens
+per decode second. cap% is the share of answers cut off at --max_new_tokens.
