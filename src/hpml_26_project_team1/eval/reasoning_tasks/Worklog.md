@@ -505,7 +505,7 @@ Other open items before a large sweep:
 
 ```bash
 python plot.py                     # all finished configs under results/ -> results/figures/
-python plot.py --results results/math/Qwen3-0.6B/max_tokens_8192 --out /tmp/fig
+python plot.py --results results/math/Qwen3-0.6B/max_tokens_8192/n_10 --out /tmp/fig
 ```
 
 Reads `config.json`, `metrics.json`, `per_question.jsonl` (no text parsing). Per
@@ -558,7 +558,7 @@ python vase.py --model Qwen/Qwen3-0.6B --tasks math --budgets 512,1024,2048,8192
   --max_tokens 8192 --n_examples 10 --zeus 2>&1 | tee sweep.log
 
 # 2. Aggregate (one max_tokens at a time)
-python aggregate_results.py results/math/Qwen3-0.6B/max_tokens_8192
+python aggregate_results.py results/math/Qwen3-0.6B/max_tokens_8192/n_10
 
 # 3. Plot (all of results/ -> results/figures/)
 python plot.py
@@ -568,8 +568,8 @@ uvx wandb login
 
 # 5. Upload (any machine with the repo's results/). --no-project: a plain env, not the repo's
 #    pyproject (vLLM). Current wandb has no wheel for old-glibc Linux (e.g. Amazon Linux 2).
-uv run --no-project --with wandb --with matplotlib python log_wandb.py --entity HPML-26-Project-Team-1 --project VaSE --dry_run
-uv run --no-project --with wandb --with matplotlib python log_wandb.py --entity HPML-26-Project-Team-1 --project VaSE
+uv run --no-project --with wandb --with matplotlib python log_wandb.py --entity HPML-26-Project-Team1 --project VaSE --dry_run
+uv run --no-project --with wandb --with matplotlib python log_wandb.py --entity HPML-26-Project-Team1 --project VaSE
 # then set the project's visibility on its W&B page
 ```
 
@@ -754,3 +754,22 @@ Qwen3-0.6B, GPQA-Diamond, 10 questions x 8 rollouts, dense + VASE-ATTNV / VASE-D
 - For accuracy on GPQA, a larger model is needed (VaSE reports Qwen3-4B at 56%). Qwen3-4B at
   8 rollouts x 8192 tokens needs ~9.7 GB of KV cache (36 layers x 8 KV heads x 128 dims, bf16,
   ~144 KB per token) plus ~8 GB of weights; run the memory check first.
+
+### Results layout: question count in the path
+
+`vase.py` now writes to
+`{output_root}/{task}/{model}/max_tokens_{N}/n_{Q}/{method}/{task}_bs{bs}_{config}/`, where Q is
+the number of questions actually used (`--n_examples`, capped at the task size; the full task
+size without it, e.g. `n_500` for math, `n_198` for GPQA). Runs with different question counts
+never share or resume into the same directories.
+
+- Existing results (all 10 questions) moved to `.../max_tokens_{N}/n_10/`; a 10-question
+  `vase.py` run maps to the same dirs, so resume is unchanged.
+- `plot.py` figures and `log_wandb.py` groups are per (model, max_tokens, questions):
+  `results/figures/{model}__max_tokens_{N}__n_{Q}__*.png`, W&B group
+  `{model}/max_tokens_{N}/n_{Q}`, plus an `n_{Q}` tag. Pilot and full runs never share a figure
+  or a W&B group, and the W&B duplicate check (by results path) keeps them apart.
+- Summarize one setting at a time:
+  `python aggregate_results.py results/math/Qwen3-0.6B/max_tokens_8192/n_10`.
+- Tests: path includes the question count, full runs use the task size, `--n_examples` above
+  the task size is capped, different counts never share dirs, separate figures per count. 66.

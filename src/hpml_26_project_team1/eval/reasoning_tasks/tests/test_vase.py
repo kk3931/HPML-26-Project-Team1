@@ -27,11 +27,26 @@ def test_defaults_run_dense_and_both_vase_variants_at_vase_budget():
     assert all(flag(c, "--max_tokens") == "32768" for c in cmds)
 
 
-def test_output_dir_is_task_model_max_tokens_method():
-    dense, attnv, _ = commands("--output_root", "/tmp/r", "--max_tokens", "8192")
+def test_output_dir_is_task_model_max_tokens_questions_method():
+    dense, attnv, _ = commands("--output_root", "/tmp/r", "--max_tokens", "8192", "--n_examples", "10")
 
-    assert flag(dense, "--output_dir") == "/tmp/r/math/Qwen3-0.6B/max_tokens_8192/dense"
-    assert flag(attnv, "--output_dir") == "/tmp/r/math/Qwen3-0.6B/max_tokens_8192/range_sink_sample_attn"
+    assert flag(dense, "--output_dir") == "/tmp/r/math/Qwen3-0.6B/max_tokens_8192/n_10/dense"
+    assert flag(attnv, "--output_dir") == "/tmp/r/math/Qwen3-0.6B/max_tokens_8192/n_10/range_sink_sample_attn"
+
+
+def test_full_dataset_dir_uses_task_size_and_caps_n_examples():
+    full = {flag(c, "--output_dir") for c in commands("--tasks", "math,gpqa")}
+    capped = {flag(c, "--output_dir") for c in commands("--tasks", "gpqa", "--n_examples", "5000")}
+
+    assert {d.split("/")[-3] + "/" + d.split("/")[-2] for d in full} == {"max_tokens_32768/n_500", "max_tokens_32768/n_198"}
+    assert {d.split("/")[-2] for d in capped} == {"n_198"}  # parallel_run_hf caps at the task size
+
+
+def test_different_question_counts_never_share_directories():
+    a = {flag(c, "--output_dir") for c in commands("--n_examples", "10")}
+    b = {flag(c, "--output_dir") for c in commands("--n_examples", "100")}
+
+    assert a.isdisjoint(b)
 
 
 def test_different_max_tokens_never_share_directories():

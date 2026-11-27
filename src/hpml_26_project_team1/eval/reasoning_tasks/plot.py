@@ -4,16 +4,18 @@
 Reads every finished config under --results (dirs with config.json + metrics.json, as
 written by vase.py) and writes, per (model, max_tokens):
 
-    {model}__max_tokens_{N}__budget_sweep.png    accuracy, J/correct, J/token vs. budget (per task)
-    {model}__max_tokens_{N}__acc_vs_energy.png   accuracy vs. energy per question (per task)
-    {model}__max_tokens_{N}__decode_cost.png     decode J/token vs. sequence length per question
+    {model}__max_tokens_{N}__n_{Q}__budget_sweep.png    accuracy, J/correct, J/token vs. budget (per task)
+    {model}__max_tokens_{N}__n_{Q}__acc_vs_energy.png   accuracy vs. energy per question (per task)
+    {model}__max_tokens_{N}__n_{Q}__decode_cost.png     decode J/token vs. sequence length per question
+
+Q is the number of questions per config, so pilot and full runs never share a figure.
 
 The eviction point at budget = max_tokens is the no-eviction control; dense (HF DynamicCache)
 is a dashed line. Accuracy error bars are standard errors over questions. Energy panels need
 runs made with --zeus. Configs still running (no metrics.json) are skipped.
 
     python plot.py                        # all of results/, figures to results/figures/
-    python plot.py --results results/math/Qwen3-0.6B/max_tokens_8192
+    python plot.py --results results/math/Qwen3-0.6B/max_tokens_8192/n_10
 """
 import argparse
 import json
@@ -100,6 +102,16 @@ def load_results(root):
 
 def energy(record, key):
     return record["energy"][key] if record["energy"] else None
+
+
+def group_key(record):
+    """Configs that share figures (and a W&B group): same model, max_tokens, question count."""
+    return record["model"], record["max_tokens"], record["n_examples"]
+
+
+def group_name(key, sep):
+    model, max_tokens, n_examples = key
+    return sep.join((model, f"max_tokens_{max_tokens}", f"n_{n_examples}"))
 
 
 def method_order(methods):
@@ -283,15 +295,16 @@ def main(argv=None):
 
     groups = defaultdict(list)
     for r in records:
-        groups[(r["model"], r["max_tokens"])].append(r)
-    for (model, max_tokens), rs in sorted(groups.items()):
+        groups[group_key(r)].append(r)
+    for key, rs in sorted(groups.items()):
+        max_tokens = key[1]
         tasks = sorted({r["task"] for r in rs})
-        prefix = os.path.join(out, f"{model}__max_tokens_{max_tokens}")
+        prefix = os.path.join(out, group_name(key, "__"))
         plot_budget_sweep(rs, tasks, max_tokens, prefix + "__budget_sweep.png", plt)
         if any(r["energy"] for r in rs):
             plot_acc_vs_energy(rs, tasks, max_tokens, prefix + "__acc_vs_energy.png", plt)
             plot_decode_cost(rs, tasks, max_tokens, prefix + "__decode_cost.png", plt)
-        print(f"{model} max_tokens={max_tokens}: {len(rs)} configs, tasks {tasks} -> {prefix}__*.png")
+        print(f"{group_name(key, ' ')}: {len(rs)} configs, tasks {tasks} -> {prefix}__*.png")
 
 
 if __name__ == "__main__":

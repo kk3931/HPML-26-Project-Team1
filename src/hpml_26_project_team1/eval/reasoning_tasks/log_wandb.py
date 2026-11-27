@@ -8,14 +8,14 @@
 Each finished config dir (config.json + metrics.json) becomes a run:
 
     name     "{task} {method} budget={budget|no evict} max_tokens={N}"
-    group    "{model}/max_tokens_{N}"; tags: task, method, model, max_tokens, budget
+    group    "{model}/max_tokens_{N}/n_{Q}"; tags: task, method, model, max_tokens, n_questions, budget
     config   config.json params and provenance (commit, git_dirty, GPU, time) + method/budget
     summary  metrics.json (energy metrics as energy/<name>) and accuracy standard error
     history  one step per question: energy (total, prefill, decode), decode J/token, time,
              generated tokens, accuracy over its rollouts
     table    per_question rows
 
-The plot.py figures are uploaded as one extra run per (model, max_tokens), job type "figures";
+The plot.py figures are uploaded as one extra run per group, job type "figures";
 each upload replaces your previous figures run for that group (others' are left alone).
 Config runs already in the project (matched by results path) are skipped; --overwrite replaces them.
 Only results are uploaded: no code, git remote, hostname, command line, or system stats.
@@ -96,8 +96,9 @@ def run_spec(record, results_root):
     budget_tag = "dense" if record["budget"] is None else ("no_evict" if record["is_control"] else f"budget_{record['budget']}")
     return {
         "name": run_label(record),
-        "group": f"{record['model']}/max_tokens_{record['max_tokens']}",
-        "tags": [record["task"], record["method"], record["model"], f"max_tokens_{record['max_tokens']}", budget_tag],
+        "group": plot.group_name(plot.group_key(record), "/"),
+        "tags": [record["task"], record["method"], record["model"], f"max_tokens_{record['max_tokens']}",
+                 f"n_{record['n_examples']}", budget_tag],
         "config": {
             **config["params"],
             **{f"provenance/{k}": v for k, v in config.get("provenance", {}).items()},
@@ -168,13 +169,13 @@ def main(argv=None):
 
     groups = defaultdict(list)
     for r in records:
-        groups[(r["model"], r["max_tokens"])].append(r)
+        groups[plot.group_key(r)].append(r)
 
     if args.dry_run:
         for s in specs:
             print(f"run      {s['name']}  [{s['group']}]  {len(s['history'])} questions")
-        for model, max_tokens in sorted(groups):
-            print(f"figures  {model}/max_tokens_{max_tokens}")
+        for key in sorted(groups):
+            print(f"figures  {plot.group_name(key, '/')}")
         return
 
     with tempfile.TemporaryDirectory() as scratch:
@@ -211,8 +212,8 @@ def upload_all(args, specs, groups, scratch):
     fig_dir = os.path.join(scratch, "figures")
     plot.main(["--results", args.results, "--out", fig_dir])
     me = api.viewer.username if api is not None else None
-    for (model, max_tokens), rs in sorted(groups.items()):
-        group = f"{model}/max_tokens_{max_tokens}"
+    for key, rs in sorted(groups.items()):
+        group = plot.group_name(key, "/")
         # Figures are regenerated from all results, so they always replace this user's
         # previous figures run for the group (other users' figures runs are left alone).
         if api is not None:
@@ -220,10 +221,11 @@ def upload_all(args, specs, groups, scratch):
                 if old.user is not None and old.user.username == me:
                     old.delete()
                     print(f"replace  figures {group} (previous upload by {me})")
-        prefix = f"{model}__max_tokens_{max_tokens}__"
+        prefix = plot.group_name(key, "__") + "__"
         images = {f[len(prefix):-4]: os.path.join(fig_dir, f) for f in sorted(os.listdir(fig_dir))
                   if f.startswith(prefix) and f.endswith(".png")}
-        spec = {"name": f"figures {group}", "group": group, "tags": ["figures", model, f"max_tokens_{max_tokens}"],
+        spec = {"name": f"figures {group}", "group": group,
+                "tags": ["figures", key[0], f"max_tokens_{key[1]}", f"n_{key[2]}"],
                 "config": {"figures_group": group, "tasks": sorted({r["task"] for r in rs})}}
         upload_run(wandb, args, spec, job_type="figures", images=images)
         print(f"{'wrote' if args.offline else 'uploaded'} figures {group}")

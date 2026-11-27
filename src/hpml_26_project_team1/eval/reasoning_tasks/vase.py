@@ -4,7 +4,7 @@
 Each (task, method, budget) runs VaSE's pipeline once: parallel_run_hf.py -> eval_hf.py per
 GPU -> summary_results.py. Results land in
 
-    {output_root}/{task}/{model_name}/max_tokens_{N}/{method}/{task}_bs{bs}_{config}/
+    {output_root}/{task}/{model_name}/max_tokens_{N}/n_{questions}/{method}/{task}_bs{bs}_{config}/
         config.json            parameters + provenance (git commit, GPU, time)
         run_{k}/               per-rollout completions and other_info (lens, times, energy)
         overall_summary.txt    human-readable summary (parsed by aggregate_results.py)
@@ -12,10 +12,10 @@ GPU -> summary_results.py. Results land in
         per_question.jsonl     per question: energy, and correctness/length per rollout
         total_is_correct_arr.npy
 
-Summarize with: python aggregate_results.py {output_root}/{task}/{model_name}/max_tokens_{N}
+Summarize with: python aggregate_results.py {output_root}/{task}/{model_name}/max_tokens_{N}/n_{questions}
 
-max_tokens is part of the path because the config dir name does not encode it: sweeps with
-different max_tokens must not share (and resume into) the same directories.
+max_tokens and the number of questions are part of the path because the config dir name does not
+encode them: sweeps that differ in either never share (or resume into) the same directories.
 
 Example (small test):
     python vase.py --model Qwen/Qwen3-0.6B --tasks math --budgets 512,1024 --n_examples 4 --zeus
@@ -29,6 +29,8 @@ import subprocess
 import sys
 
 HARNESS_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HARNESS_DIR)
+from parallel_run_hf import choose_task_config  # noqa: E402
 
 # VaSE's per-task budgets (myscripts/{task}/eval_*.sh), used when --budgets is not given.
 VASE_BUDGETS = {"math": 1024, "gpqa": 2048, "livecodebench": 2048, "aime25": 4096, "aime26": 4096, "hmmt": 4096}
@@ -97,13 +99,17 @@ def build_commands(args):
         if task not in VASE_BUDGETS:
             raise ValueError(f"unknown task {task!r}; choose from {sorted(VASE_BUDGETS)}")
         budgets = [int(b) for b in split(args.budgets)] if args.budgets else [VASE_BUDGETS[task]]
+        # Questions actually used (parallel_run_hf.py caps n_examples at the task size); part
+        # of the path so runs with different question counts never share or resume dirs.
+        task_size = choose_task_config(model_size=None)[task]["n_examples"]
+        n_questions = task_size if args.n_examples is None else min(args.n_examples, task_size)
         for method in split(args.methods):
             if method != "dense" and method not in EVICTION_MODES:
                 raise ValueError(f"unknown method {method!r}")
             base = [sys.executable, "parallel_run_hf.py",
                     "--model_dir", args.model, "--tasks", task,
                     "--output_dir", os.path.join(output_root, task, model_name,
-                                                 f"max_tokens_{args.max_tokens}", method),
+                                                 f"max_tokens_{args.max_tokens}", f"n_{n_questions}", method),
                     "--attention_implementation", "flash_attention_2",
                     "--num_gpus", str(args.num_gpus), "--max_tokens", str(args.max_tokens)]
             if args.n_examples is not None:
