@@ -41,6 +41,7 @@ class EvictLayer(DynamicLayer):
         verbose: bool,
         n_large: int = 200,
         temperature: float = 1.0,
+        host_cache_len: bool = False,
     ):
         super().__init__()
         self.layer_idx = layer_idx
@@ -55,6 +56,10 @@ class EvictLayer(DynamicLayer):
         self.n_sink = 4
         self.cumulative_length = 0
         self._q_write_pos = 0  # circular buffer head for self.queries (attn modes only)
+        # impl nosync: mirror cache_seqlens (same for every row) on the host, so deciding when to
+        # evict needs no GPU->CPU copy in every layer at every step
+        self.host_cache_len = host_cache_len
+        self._cur_len = 0
 
         if verbose and layer_idx == 0:
             print(
@@ -130,7 +135,11 @@ class EvictLayer(DynamicLayer):
         self.cumulative_length += n_new
 
         is_decode = (n_new == 1)
-        cur_len = int(self.cache_seqlens[0].item())  # same length across the batch
+        if self.host_cache_len:
+            self._cur_len += n_new
+            cur_len = self._cur_len
+        else:
+            cur_len = int(self.cache_seqlens[0].item())  # same length across the batch
         if is_decode and cur_len > self.token_budget and cur_len % self.residual_length == 0:
             with torch.profiler.record_function("evict"):
                 self._run_eviction(cur_len)
@@ -270,6 +279,7 @@ class EvictLayer(DynamicLayer):
         self.v_cache[:, K:self.token_budget].copy_(self.v_cache[:, cur_len - residual:cur_len])
 
         self.cache_seqlens.fill_(self.token_budget)
+        self._cur_len = self.token_budget
 
         if self.verbose and self.layer_idx == 0:
             print(f'Buffer: {cur_len - residual}:{cur_len} -> {K}:{self.token_budget}', end=' | ')

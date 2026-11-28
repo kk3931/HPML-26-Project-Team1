@@ -5,13 +5,24 @@ results, profiles, and figures sit side by side. Each level keeps the outputs of
 one up to numerical / sampling noise (checked with profiling/check_equivalence.py).
 
     baseline  VaSE's generation loop and eviction cache as imported (no changes)
+    nosync    removes per-step GPU->CPU synchronizations:
+              - EvictLayer tracks the cache length as a Python int instead of reading
+                cache_seqlens back from the GPU in every layer at every step
+              - batch_exist_generate checks for finished rollouts every CHECK_EVERY steps
+                instead of every step; rollouts that finished in between are fed EOS
+                tokens until the check removes them
 """
 
-IMPLS = ("baseline",)
+IMPLS = ("baseline", "nosync")
+CHECK_EVERY = 16  # decode steps between finished-rollout checks under nosync
 
 
 def impl_options(name):
     """Feature switches for one impl level (later levels include earlier ones)."""
     if name not in IMPLS:
         raise ValueError(f"unknown impl {name!r}; choose from {IMPLS}")
-    return {}
+    level = IMPLS.index(name)
+    return {
+        "host_cache_len": level >= IMPLS.index("nosync"),
+        "check_every": CHECK_EVERY if level >= IMPLS.index("nosync") else 1,
+    }

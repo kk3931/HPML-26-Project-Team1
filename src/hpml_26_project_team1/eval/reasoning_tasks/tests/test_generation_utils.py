@@ -47,7 +47,7 @@ class RecordingMonitor:
         return {"time_s": float(self.n_ended), "gpu_energy_j": 100.0 * self.n_ended}
 
 
-def run(prompt_last_tokens, prompt_len=4, zeus=True, max_length=64):
+def run(prompt_last_tokens, prompt_len=4, zeus=True, max_length=64, check_every=1):
     events = []
     model = CountingModel(events)
     rows = [[1] * (prompt_len - 1) + [t] for t in prompt_last_tokens]
@@ -57,6 +57,7 @@ def run(prompt_last_tokens, prompt_len=4, zeus=True, max_length=64):
         model, input_ids=input_ids, max_length=max_length, do_sample=False,
         monitor=RecordingMonitor(events) if zeus else None,
         energy_out=energy if zeus else None,
+        check_every=check_every,
     )
     return out, energy, events
 
@@ -109,6 +110,28 @@ def test_no_monitor_leaves_generation_unchanged():
 
     assert torch.equal(measured, unmeasured)
     assert all(e[0] == "forward" for e in events)
+
+
+@pytest.mark.parametrize("check_every", [2, 3, 16])
+def test_nosync_check_every_gives_same_output(check_every):
+    # Rows finish at different steps (17 after 3 steps, 15 after 5, 12 after 8); finished rows
+    # stay in the batch until the next check and must keep producing EOS only.
+    base, _, _ = run([17, 15, 12], zeus=False)
+    opt, _, events = run([17, 15, 12], zeus=False, check_every=check_every)
+
+    # Same tokens; after the last rollout finishes the loop may run until the next check,
+    # which only appends EOS columns (not counted in generate_lens, stripped when decoding).
+    assert torch.equal(opt[:, :base.shape[1]], base)
+    assert (opt[:, base.shape[1]:] == EOS).all() and opt.shape[1] - base.shape[1] < check_every
+    forwards = [shape for kind, shape in events if kind == "forward"]
+    assert forwards[1][0] == 3  # no shrinking before the first check
+
+
+def test_nosync_still_shrinks_the_batch():
+    _, _, events = run([17, 15, 12], zeus=False, check_every=2)
+
+    rows = [shape[0] for kind, shape in events if kind == "forward"]
+    assert rows[-1] < rows[1]
 
 
 def test_ignore_eos_keeps_all_rows_to_max_length():

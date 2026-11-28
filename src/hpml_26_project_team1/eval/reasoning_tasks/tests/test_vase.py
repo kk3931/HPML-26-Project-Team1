@@ -112,10 +112,12 @@ def test_zeus_passed_through_only_when_set():
 
 
 def test_impl_is_a_path_level_and_passed_through():
-    cmds = commands("--n_examples", "10")
+    base = commands("--n_examples", "10")
+    opt = commands("--n_examples", "10", "--impl", "nosync")
 
-    assert all(flag(c, "--impl") == "baseline" for c in cmds)
-    assert {flag(c, "--output_dir").split("/")[-2] for c in cmds} == {"baseline"}
+    assert all(flag(c, "--impl") == "baseline" for c in base) and all(flag(c, "--impl") == "nosync" for c in opt)
+    assert {flag(c, "--output_dir").split("/")[-2] for c in opt} == {"nosync"}
+    assert {flag(c, "--output_dir") for c in base}.isdisjoint(flag(c, "--output_dir") for c in opt)
 
 
 def test_unknown_impl_rejected():

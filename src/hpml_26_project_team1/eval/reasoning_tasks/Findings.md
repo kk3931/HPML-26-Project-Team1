@@ -4,6 +4,36 @@ Report- and demo-ready findings, each with its evidence. Setup unless stated: Qw
 one A100-SXM4-40GB, 10 questions x 8 rollouts, `max_tokens` 8192; details and raw tables in
 `Worklog.md`, results in `results/`, profiles in `profiling/`.
 
+## Research question
+
+KV-cache eviction methods such as VaSE are proposed to make long reasoning cheaper by keeping
+the cache at a fixed budget. We ask what actually determines the energy of generating with them:
+the eviction algorithm, or the implementation around it.
+
+Hypothesis: on a GPU, decode for these models is dominated by implementation overhead (cache
+management, CPU-GPU synchronization, kernel launches), so energy is roughly baseline power x
+time, and implementation choices change energy per correct answer as much as the eviction
+algorithm does. Removing the overhead should both lower energy directly and make eviction's own
+saving (less attention work) a larger, more visible share of each step.
+
+We decompose the energy saving relative to HF's default dense generation into levels, each
+measured as energy per correct answer at equal accuracy (math and GPQA):
+
+| Level | What changes | Status |
+|---|---|---|
+| Cache implementation | dense `DynamicCache` -> pre-allocated cache + fused attention (no-eviction control) | measured: -37% J per correct answer on math (finding 1) |
+| `nosync` | remove per-step CPU-GPU synchronizations (finding 9) | running |
+| `cudagraph` | remove per-step kernel-launch overhead (CUDA graphs) | planned, if the `nosync` profiles show launch overhead still dominates |
+| Eviction algorithm | control -> VASE-ATTNV / VASE-DKV at a budget | measured on baseline code: -10 to -23% (DKV, finding 2); to re-measure on each optimized level |
+
+Every level must keep VaSE's outputs: teacher-forced logits identical to the previous level, and
+accuracy unchanged within noise in the macro sweeps; otherwise a saving could come from computing
+something different. Faster levels also make larger sweeps affordable, which accuracy claims
+need (standard error ~12 points at 10 questions, finding 6).
+
+Findings 1, 2 and 9 measure the levels; 3-5 and 8 describe the overheads and measurement;
+6 and 7 bound what the current sweeps can claim.
+
 ## 1. Most of the energy saving against dense comes from the KV-cache implementation, not eviction
 
 | Math, max_tokens 8192 | Accuracy | J per correct answer |

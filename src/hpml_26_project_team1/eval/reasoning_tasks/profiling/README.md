@@ -40,14 +40,17 @@ https://ui.perfetto.dev ("Open trace file"; processed locally in the browser).
 - `sync_sources.txt`: an extra 8-step trace with Python stacks, grouping synchronizing ops by
   call site (stack capture slows the CPU, so it is not used for timing).
 
-## Run (one GPU per process)
+## Run
+
+`run_impl.sh` runs all evidence for one optimization against baseline (profiles, equivalence,
+RESULTS.md, macro sweeps with energy, aggregate tables); baseline profiles are skipped if they
+exist. Inside tmux on the GPU machine, with the eval environment active:
 
 ```bash
 cd eval/reasoning_tasks
-for cfg in "range_sink_sample_attn 1024" "range_sink_sample_attn control" "cur_resample_gauss 1024" "cur_resample_gauss control"; do
-  set -- $cfg
-  python profiling/profile_decode.py --impl baseline --task math --mode $1 --budget $2
-done
-python profiling/check_equivalence.py --impl nosync --task math --mode range_sink_sample_attn --budget 1024
-python profiling/compare.py
+bash profiling/run_impl.sh nosync            # all steps (~25 min profiling, then ~3 h sweeps)
+bash profiling/run_impl.sh nosync profile    # one step: profile | equiv | compare | sweep | aggregate
 ```
+
+Settings (environment): `BUDGET` (1024), `MAX_TOKENS` (8192), `N_EXAMPLES` (10), `TASKS`
+(`math gpqa`), `MODES` (VASE-ATTNV and VASE-DKV), `LOG_DIR` (`~/logs/IMPL`), `PYTHON`.

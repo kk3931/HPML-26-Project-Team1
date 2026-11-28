@@ -14,6 +14,8 @@ def batch_exist_generate(
     verbose: bool = False,
     monitor=None,
     energy_out: Optional[dict] = None,
+    check_every: int = 1,
+    host_cache_len: bool = False,
     ignore_eos: bool = False,
     **model_kwargs,
 ):
@@ -21,6 +23,7 @@ def batch_exist_generate(
     Modified generation loop that dynamically adjusts batch size by filtering finished sequences
     and reorganizing the KV cache.
 
+    check_every / host_cache_len: impl switches (impls.py); the defaults are VaSE's loop.
     ignore_eos: never mark rollouts finished (profiling only: every impl then does identical
     work, all rows for all steps; the finished-rollout check still runs and costs the same).
 
@@ -35,7 +38,7 @@ def batch_exist_generate(
     # Initialize variables
     if model_kwargs.get('cache_implementation', None) == 'evict':
         cache_config = model_kwargs['cache_config'].copy()
-        current_cache = EvictCache(config=model.config, **cache_config)
+        current_cache = EvictCache(config=model.config, host_cache_len=host_cache_len, **cache_config)
     else:
         current_cache = DynamicCache()
     if verbose: print("KV Cache:", current_cache)
@@ -92,6 +95,10 @@ def batch_exist_generate(
                 else:
                     next_tokens = torch.argmax(logits, dim=-1, keepdim=True)
 
+                if check_every > 1:
+                    # Rollouts that finished since the last check stay in the batch until the
+                    # next one; keep feeding them EOS so their output is unchanged.
+                    next_tokens = torch.where(finished[cur_to_orig].unsqueeze(1), eos_token_id, next_tokens)
 
             # Prefill ends once the first token is sampled; everything after is decode.
             if monitor and step == 0:
@@ -120,25 +127,27 @@ def batch_exist_generate(
             else:
                 finished[cur_to_orig] |= (next_tokens.squeeze(1) == eos_token_id)
 
-            # Checking for finished rollouts reads GPU state on the host (a synchronization).
-            with torch.profiler.record_function("batch_shrink"):
-                # If all sequences are finished, break.
-                if finished.all():
-                    break
+            # Checking for finished rollouts reads GPU state on the host (a synchronization);
+            # baseline does it every step (check_every=1).
+            if (step + 1) % check_every == 0:
+                with torch.profiler.record_function("batch_shrink"):
+                    # If all sequences are finished, break.
+                    if finished.all():
+                        break
 
-                # Determine which sequences in the current batch (cache) are still active.
-                current_finished = finished[cur_to_orig]
-                active_local = ~current_finished
-                if active_local.sum().item() < cur_to_orig.shape[0]:
-                    active_indices_local = torch.nonzero(active_local, as_tuple=False).squeeze(-1)
-                    # Update the kv cache using indices relative to the current cache.
-                    print("active batch index", active_indices_local, "len:", generated.size(-1), flush=True)
-                    current_cache.batch_select_indices(active_indices_local)
+                    # Determine which sequences in the current batch (cache) are still active.
+                    current_finished = finished[cur_to_orig]
+                    active_local = ~current_finished
+                    if active_local.sum().item() < cur_to_orig.shape[0]:
+                        active_indices_local = torch.nonzero(active_local, as_tuple=False).squeeze(-1)
+                        # Update the kv cache using indices relative to the current cache.
+                        print("active batch index", active_indices_local, "len:", generated.size(-1), flush=True)
+                        current_cache.batch_select_indices(active_indices_local)
 
-                    if attention_mask is not None:
-                        attention_mask = attention_mask[active_indices_local]
+                        if attention_mask is not None:
+                            attention_mask = attention_mask[active_indices_local]
 
-                    cur_to_orig = cur_to_orig[active_indices_local]
+                        cur_to_orig = cur_to_orig[active_indices_local]
 
             # Prepare the next input tokens using the updated mapping.
             cur_input = generated[cur_to_orig, -1:].clone()
