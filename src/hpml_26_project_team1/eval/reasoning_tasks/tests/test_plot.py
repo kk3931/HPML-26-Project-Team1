@@ -71,7 +71,7 @@ def test_main_writes_one_figure_set_per_model_and_max_tokens(tmp_path):
     main(["--results", str(tmp_path), "--out", str(tmp_path / "fig")])
 
     assert sorted(os.listdir(tmp_path / "fig")) == sorted(
-        f"Qwen3-0.6B__max_tokens_{mt}__n_2__{kind}.png"
+        f"Qwen3-0.6B__max_tokens_{mt}__n_2__baseline__{kind}.png"
         for mt in (4096, 8192) for kind in ("budget_sweep", "acc_vs_energy", "decode_cost"))
 
 
@@ -81,7 +81,7 @@ def test_main_without_energy_writes_only_budget_sweep(tmp_path):
 
     main(["--results", str(tmp_path), "--out", str(tmp_path / "fig")])
 
-    assert os.listdir(tmp_path / "fig") == ["Qwen3-0.6B__max_tokens_4096__n_2__budget_sweep.png"]
+    assert os.listdir(tmp_path / "fig") == ["Qwen3-0.6B__max_tokens_4096__n_2__baseline__budget_sweep.png"]
 
 
 def test_task_title_shows_questions_and_rollouts():

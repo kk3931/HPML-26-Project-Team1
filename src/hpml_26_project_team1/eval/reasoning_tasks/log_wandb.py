@@ -8,7 +8,7 @@
 Each finished config dir (config.json + metrics.json) becomes a run:
 
     name     "{task} {method} budget={budget|no evict} max_tokens={N}"
-    group    "{model}/max_tokens_{N}/n_{Q}"; tags: task, method, model, max_tokens, n_questions, budget
+    group    "{model}/max_tokens_{N}/n_{Q}/{impl}"; tags: task, method, model, max_tokens, n_questions, impl, budget
     config   config.json params and provenance (commit, git_dirty, GPU, time) + method/budget
     summary  metrics.json (energy metrics as energy/<name>) and accuracy standard error
     history  one step per question: energy (total, prefill, decode), decode J/token, time,
@@ -98,7 +98,7 @@ def run_spec(record, results_root):
         "name": run_label(record),
         "group": plot.group_name(plot.group_key(record), "/"),
         "tags": [record["task"], record["method"], record["model"], f"max_tokens_{record['max_tokens']}",
-                 f"n_{record['n_examples']}", budget_tag],
+                 f"n_{record['n_examples']}", record["impl"], budget_tag],
         "config": {
             **config["params"],
             **{f"provenance/{k}": v for k, v in config.get("provenance", {}).items()},
@@ -106,6 +106,7 @@ def run_spec(record, results_root):
             "method_label": plot.METHOD_LABELS.get(record["method"], record["method"]),
             "budget": record["budget"],
             "no_eviction_control": record["is_control"],
+            "impl": record["impl"],
             "results_path": rel,
         },
         "summary": summary,
@@ -225,7 +226,7 @@ def upload_all(args, specs, groups, scratch):
         images = {f[len(prefix):-4]: os.path.join(fig_dir, f) for f in sorted(os.listdir(fig_dir))
                   if f.startswith(prefix) and f.endswith(".png")}
         spec = {"name": f"figures {group}", "group": group,
-                "tags": ["figures", key[0], f"max_tokens_{key[1]}", f"n_{key[2]}"],
+                "tags": ["figures", key[0], f"max_tokens_{key[1]}", f"n_{key[2]}", key[3]],
                 "config": {"figures_group": group, "tasks": sorted({r["task"] for r in rs})}}
         upload_run(wandb, args, spec, job_type="figures", images=images)
         print(f"{'wrote' if args.offline else 'uploaded'} figures {group}")

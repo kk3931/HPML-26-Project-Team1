@@ -188,6 +188,9 @@ def write_run_config(config_dir, params, code_dir=None):
     if os.path.exists(path):
         with open(path) as f:
             existing = json.load(f)["params"]
+        # configs written before impls existed are baseline
+        existing.setdefault("impl", "baseline")
+        params = {**params, "impl": params.get("impl", "baseline")}
         if existing != params:
             raise ValueError(f"{path} was written with different parameters:\n"
                              f"  existing: {existing}\n  new:      {params}")

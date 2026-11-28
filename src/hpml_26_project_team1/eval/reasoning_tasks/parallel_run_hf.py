@@ -55,6 +55,7 @@ if __name__ == "__main__":
     parser.add_argument("--n_examples", type=int, default=None,
                         help="Use only the first n questions of each task (generation and scoring); default: all")
     parser.add_argument("--zeus", action="store_true", help="measure GPU energy per batch with Zeus")
+    parser.add_argument("--impl", default="baseline", help="decode-loop optimization level (impls.py)")
     parser.add_argument("--verbose", action="store_true", help="whether to print verbose information or not")
     args, _ = parser.parse_known_args()
     parser = expand_parser_for_methods(parser, args.sparsity_method)
@@ -143,7 +144,7 @@ if __name__ == "__main__":
                 "model": model_dir, "task": task, "sparsity_method": sparsity_method,
                 "bs": bs, "total_run": total_run, "n_examples": n_examples,
                 "max_tokens": int(max_tokens), "attention_implementation": attention_implementation,
-                "cli_params": cli_params, "zeus": args.zeus,
+                "cli_params": cli_params, "zeus": args.zeus, "impl": args.impl,
             })
 
             job_queue = deque()
@@ -196,6 +197,7 @@ if __name__ == "__main__":
                         cmd += ["--ex_start_i", str(ex_start_i), "--ex_end_i", str(ex_end_i)]
                     if args.zeus:
                         cmd.append("--zeus")
+                    cmd += ["--impl", args.impl]
 
                     proc = subprocess.Popen(cmd, env=env)
                     active_procs[proc] = {"gpu_id": gpu_id, "run_id": current_run_id, "ex_start_i": ex_start_i}

@@ -132,7 +132,8 @@ class EvictLayer(DynamicLayer):
         is_decode = (n_new == 1)
         cur_len = int(self.cache_seqlens[0].item())  # same length across the batch
         if is_decode and cur_len > self.token_budget and cur_len % self.residual_length == 0:
-            self._run_eviction(cur_len)
+            with torch.profiler.record_function("evict"):
+                self._run_eviction(cur_len)
 
     def _run_eviction(self, cur_len: int) -> None:
         def select_remaining_based_on_scores(ids_to_keep, scores, n_remain):

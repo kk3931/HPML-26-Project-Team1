@@ -14,11 +14,15 @@ def batch_exist_generate(
     verbose: bool = False,
     monitor=None,
     energy_out: Optional[dict] = None,
+    ignore_eos: bool = False,
     **model_kwargs,
 ):
     """
     Modified generation loop that dynamically adjusts batch size by filtering finished sequences
     and reorganizing the KV cache.
+
+    ignore_eos: never mark rollouts finished (profiling only: every impl then does identical
+    work, all rows for all steps; the finished-rollout check still runs and costs the same).
 
     If `monitor` (an energy_utils.EnergyMonitor) is given, `energy_out` is filled with:
       prefill:        energy of step 0 (forward over the full prompt + sampling the first token)
@@ -61,75 +65,83 @@ def batch_exist_generate(
         monitor.begin("prefill")
 
     for step in range(max_length - generated.shape[1]):
-        if monitor and step > 0:
-            decode_tokens += cur_input.shape[0]  # one token per active row (shape only, no sync (~finished).sum().item())
+        # Named spans for the profiler (profiling/); negligible cost when it is not running.
+        with torch.profiler.record_function("prefill" if step == 0 else "decode_step"):
+            if monitor and step > 0:
+                decode_tokens += cur_input.shape[0]  # one token per active row (shape only, no sync (~finished).sum().item())
 
-        # Forward pass: get next token logits and updated past_key_values
-        with torch.no_grad():
-            outputs = model(
-                cur_input, 
-                attention_mask=attention_mask,
-                past_key_values=current_cache, 
-                use_cache=True,
-                logits_to_keep=1,
-        )
-            
-        logits = outputs.logits[:, -1, :].clone().float()
-        logits = logits.to(input_ids.device)
+            # Forward pass: get next token logits and updated past_key_values
+            with torch.no_grad(), torch.profiler.record_function("forward"):
+                outputs = model(
+                    cur_input,
+                    attention_mask=attention_mask,
+                    past_key_values=current_cache,
+                    use_cache=True,
+                    logits_to_keep=1,
+            )
 
-        if do_sample:
-            logits /= generation_config.temperature
-            processed_logits = top_p_warper(cur_input, logits)
-            probs = torch.softmax(processed_logits, dim=-1)
-            next_tokens = torch.multinomial(probs, num_samples=1)
-        else:
-            next_tokens = torch.argmax(logits, dim=-1, keepdim=True)
+            with torch.profiler.record_function("sample"):
+                logits = outputs.logits[:, -1, :].clone().float()
+                logits = logits.to(input_ids.device)
 
-        # Prefill ends once the first token is sampled; everything after is decode.
-        if monitor and step == 0:
-            energy_out["prefill"] = monitor.end("prefill")
-            phase = "decode"
-            monitor.begin("decode")
-
-        # Update the kv cache with the new keys and values.
-        current_cache = outputs.past_key_values
-
-        new_tokens_full = torch.full((initial_batch_size, 1), eos_token_id,
-                                     dtype=next_tokens.dtype, device=device)
-        new_tokens_full[cur_to_orig] = next_tokens
-
-        # Append the token to each sequence.
-        generated = torch.cat([generated, new_tokens_full], dim=1)
-        if attention_mask is not None:
-            attention_mask = torch.cat([attention_mask, torch.ones((attention_mask.size(0), 1), device=device)], dim=1)
+                if do_sample:
+                    logits /= generation_config.temperature
+                    processed_logits = top_p_warper(cur_input, logits)
+                    probs = torch.softmax(processed_logits, dim=-1)
+                    next_tokens = torch.multinomial(probs, num_samples=1)
+                else:
+                    next_tokens = torch.argmax(logits, dim=-1, keepdim=True)
 
 
-        # Update finished flags for the active sequences.
-        if isinstance(generation_config.eos_token_id, list):
-            finished[cur_to_orig] |= torch.isin(next_tokens.squeeze(1), eos_token_ids)
-        else:
-            finished[cur_to_orig] |= (next_tokens.squeeze(1) == eos_token_id)
+            # Prefill ends once the first token is sampled; everything after is decode.
+            if monitor and step == 0:
+                energy_out["prefill"] = monitor.end("prefill")
+                phase = "decode"
+                monitor.begin("decode")
 
-        # If all sequences are finished, break.
-        if finished.all():
-            break
+            # Update the kv cache with the new keys and values.
+            current_cache = outputs.past_key_values
 
-        # Determine which sequences in the current batch (cache) are still active.
-        current_finished = finished[cur_to_orig]
-        active_local = ~current_finished
-        if active_local.sum().item() < cur_to_orig.shape[0]:
-            active_indices_local = torch.nonzero(active_local, as_tuple=False).squeeze(-1)
-            # Update the kv cache using indices relative to the current cache.
-            print("active batch index", active_indices_local, "len:", generated.size(-1), flush=True)
-            current_cache.batch_select_indices(active_indices_local)
-        
+            new_tokens_full = torch.full((initial_batch_size, 1), eos_token_id,
+                                         dtype=next_tokens.dtype, device=device)
+            new_tokens_full[cur_to_orig] = next_tokens
+
+            # Append the token to each sequence.
+            generated = torch.cat([generated, new_tokens_full], dim=1)
             if attention_mask is not None:
-                attention_mask = attention_mask[active_indices_local]
+                attention_mask = torch.cat([attention_mask, torch.ones((attention_mask.size(0), 1), device=device)], dim=1)
 
-            cur_to_orig = cur_to_orig[active_indices_local]
 
-        # Prepare the next input tokens using the updated mapping.
-        cur_input = generated[cur_to_orig, -1:].clone()
+            # Update finished flags for the active sequences.
+            if ignore_eos:
+                pass
+            elif isinstance(generation_config.eos_token_id, list):
+                finished[cur_to_orig] |= torch.isin(next_tokens.squeeze(1), eos_token_ids)
+            else:
+                finished[cur_to_orig] |= (next_tokens.squeeze(1) == eos_token_id)
+
+            # Checking for finished rollouts reads GPU state on the host (a synchronization).
+            with torch.profiler.record_function("batch_shrink"):
+                # If all sequences are finished, break.
+                if finished.all():
+                    break
+
+                # Determine which sequences in the current batch (cache) are still active.
+                current_finished = finished[cur_to_orig]
+                active_local = ~current_finished
+                if active_local.sum().item() < cur_to_orig.shape[0]:
+                    active_indices_local = torch.nonzero(active_local, as_tuple=False).squeeze(-1)
+                    # Update the kv cache using indices relative to the current cache.
+                    print("active batch index", active_indices_local, "len:", generated.size(-1), flush=True)
+                    current_cache.batch_select_indices(active_indices_local)
+
+                    if attention_mask is not None:
+                        attention_mask = attention_mask[active_indices_local]
+
+                    cur_to_orig = cur_to_orig[active_indices_local]
+
+            # Prepare the next input tokens using the updated mapping.
+            cur_input = generated[cur_to_orig, -1:].clone()
 
     if monitor:
         energy_out[phase] = monitor.end(phase)  # closes decode (or prefill if the loop never ran)

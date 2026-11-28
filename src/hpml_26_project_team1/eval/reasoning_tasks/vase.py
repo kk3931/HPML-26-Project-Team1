@@ -4,7 +4,7 @@
 Each (task, method, budget) runs VaSE's pipeline once: parallel_run_hf.py -> eval_hf.py per
 GPU -> summary_results.py. Results land in
 
-    {output_root}/{task}/{model_name}/max_tokens_{N}/n_{questions}/{method}/{task}_bs{bs}_{config}/
+    {output_root}/{task}/{model_name}/max_tokens_{N}/n_{questions}/{impl}/{method}/{task}_bs{bs}_{config}/
         config.json            parameters + provenance (git commit, GPU, time)
         run_{k}/               per-rollout completions and other_info (lens, times, energy)
         overall_summary.txt    human-readable summary (parsed by aggregate_results.py)
@@ -13,6 +13,7 @@ GPU -> summary_results.py. Results land in
         total_is_correct_arr.npy
 
 Summarize with: python aggregate_results.py {output_root}/{task}/{model_name}/max_tokens_{N}/n_{questions}
+(one table with a row per impl and config; impls are defined in impls.py)
 
 max_tokens and the number of questions are part of the path because the config dir name does not
 encode them: sweeps that differ in either never share (or resume into) the same directories.
@@ -31,6 +32,7 @@ import sys
 HARNESS_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HARNESS_DIR)
 from parallel_run_hf import choose_task_config  # noqa: E402
+from impls import IMPLS  # noqa: E402
 
 # VaSE's per-task budgets (myscripts/{task}/eval_*.sh), used when --budgets is not given.
 VASE_BUDGETS = {"math": 1024, "gpqa": 2048, "livecodebench": 2048, "aime25": 4096, "aime26": 4096, "hmmt": 4096}
@@ -60,6 +62,8 @@ def parse_args(argv=None):
     p.add_argument("--n_examples", type=int, default=None, help="first n questions per task; default: all")
     p.add_argument("--num_gpus", type=int, default=1)
     p.add_argument("--zeus", action="store_true", help="measure GPU energy per batch (needs Zeus + NVML)")
+    p.add_argument("--impl", default="baseline", choices=IMPLS,
+                   help="decode-loop optimization level (impls.py); part of the results path")
     p.add_argument("--output_root", default=os.path.join(HARNESS_DIR, "results"))
     p.add_argument("--dry_run", action="store_true", help="print commands without running them")
     return p.parse_args(argv)
@@ -109,13 +113,14 @@ def build_commands(args):
             base = [sys.executable, "parallel_run_hf.py",
                     "--model_dir", args.model, "--tasks", task,
                     "--output_dir", os.path.join(output_root, task, model_name,
-                                                 f"max_tokens_{args.max_tokens}", f"n_{n_questions}", method),
+                                                 f"max_tokens_{args.max_tokens}", f"n_{n_questions}", args.impl, method),
                     "--attention_implementation", "flash_attention_2",
                     "--num_gpus", str(args.num_gpus), "--max_tokens", str(args.max_tokens)]
             if args.n_examples is not None:
                 base += ["--n_examples", str(args.n_examples)]
             if args.zeus:
                 base.append("--zeus")
+            base += ["--impl", args.impl]
             if method == "dense":
                 commands.append(base + ["--sparsity_method", "dense"])
             else:

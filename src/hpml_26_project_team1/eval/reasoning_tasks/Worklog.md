@@ -773,3 +773,29 @@ never share or resume into the same directories.
   `python aggregate_results.py results/math/Qwen3-0.6B/max_tokens_8192/n_10`.
 - Tests: path includes the question count, full runs use the task size, `--n_examples` above
   the task size is capped, different counts never share dirs, separate figures per count. 66.
+
+### Optimization infrastructure: named impls, profiling tools, `Findings.md`
+
+Decode-loop optimizations are added one at a time as named levels ("impls", `impls.py`), each
+backed by profiles, an output-equivalence check, and macro sweeps on math and GPQA.
+
+- `impls.py`: `IMPLS` (cumulative levels) and `impl_options(name)` (feature switches passed to
+  `batch_exist_generate`). Only `baseline` (VaSE's code as imported) so far.
+- `--impl` on `vase.py` -> `parallel_run_hf.py` -> `eval_hf.py`; recorded in `config.json`
+  (configs written before impls count as `baseline`). Results path gains a level:
+  `.../max_tokens_{N}/n_{Q}/{impl}/{method}/...`; existing results moved to `baseline/`.
+  `plot.py` figures and `log_wandb.py` groups are per impl (`..._n_{Q}__{impl}__*.png`,
+  `{model}/max_tokens_{N}/n_{Q}/{impl}`, plus an impl tag).
+- Named profiler spans, always on (`torch.profiler.record_function`, ~1-2 us each when not
+  profiling): `prefill`, `decode_step`, `forward`, `sample`, `batch_shrink`
+  (`generation_utils.py`), `evict` (`cache_utils.py`).
+- `batch_exist_generate(ignore_eos=True)`: never marks rollouts finished, so profiling runs do
+  identical work under every impl (rollouts of a question finish at different lengths; impls
+  that drop finished rows at different steps would otherwise profile different batches). The
+  finished-rollout check still runs. Used only by the profiling tools; sweeps use real stopping.
+- `profiling/profile_decode.py` (per impl, task, config: CUDA-event timing over 3 unprofiled
+  runs, start and steady Perfetto traces, per-step GPU busy / launches / syncs / `.item()`,
+  `sync_sources.txt`), `profiling/check_equivalence.py` (teacher-forced logits + seeded
+  sampling vs. baseline), `profiling/compare.py` (`profiling/RESULTS.md`). Method in
+  `profiling/README.md`. Replaces the first-pass `prof_check.py` and its traces (removed).
+- `Findings.md`: report- / demo-ready findings with evidence.

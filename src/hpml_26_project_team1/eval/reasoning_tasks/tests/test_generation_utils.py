@@ -2,6 +2,7 @@ import os
 import sys
 from types import SimpleNamespace
 
+import pytest
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -108,3 +109,15 @@ def test_no_monitor_leaves_generation_unchanged():
 
     assert torch.equal(measured, unmeasured)
     assert all(e[0] == "forward" for e in events)
+
+
+def test_ignore_eos_keeps_all_rows_to_max_length():
+    events = []
+    model = CountingModel(events)
+    input_ids = torch.tensor([[1, 1, 1, 15], [1, 1, 1, 12]])  # pass EOS (20), stay inside VOCAB
+
+    out = batch_exist_generate(model, input_ids=input_ids, max_length=20, do_sample=False, ignore_eos=True)
+
+    assert out.shape == (2, 20)
+    assert (out[:, 4:] == EOS).any(1).all()  # both rows produced EOS and kept going
+    assert all(shape[0] == 2 for kind, shape in events if kind == "forward")  # never shrinks

@@ -18,6 +18,7 @@ import pickle
 from math import comb
 from my_utils import *
 from generation_utils import batch_exist_generate
+from impls import IMPLS, impl_options
 from typing import Optional, Tuple
 from energy_utils import EnergyMonitor
 
@@ -43,6 +44,7 @@ def parse_args():
     parser.add_argument("--run_id", default=0, type=int)
     parser.add_argument("--verbose", action="store_true", help="whether to print verbose information or not")
     parser.add_argument("--zeus", action="store_true", help="measure GPU energy per batch with Zeus")
+    parser.add_argument("--impl", default="baseline", choices=IMPLS, help="decode-loop optimization level (impls.py)")
     parser.add_argument("--ex_start_i", default=0, type=int, help="Start example index for data parallelism")
     parser.add_argument("--ex_end_i", default=None, type=int, help="End example index for data parallelism")
     args, _ = parser.parse_known_args()
@@ -195,6 +197,7 @@ def infer(args):
                 verbose=args.verbose,
                 monitor=monitor,
                 energy_out=phase_energy,
+                **impl_options(args.impl),
                 **forward_kwargs,
             )
         else:

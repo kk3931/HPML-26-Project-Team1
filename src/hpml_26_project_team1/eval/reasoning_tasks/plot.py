@@ -4,11 +4,12 @@
 Reads every finished config under --results (dirs with config.json + metrics.json, as
 written by vase.py) and writes, per (model, max_tokens):
 
-    {model}__max_tokens_{N}__n_{Q}__budget_sweep.png    accuracy, J/correct, J/token vs. budget (per task)
-    {model}__max_tokens_{N}__n_{Q}__acc_vs_energy.png   accuracy vs. energy per question (per task)
-    {model}__max_tokens_{N}__n_{Q}__decode_cost.png     decode J/token vs. sequence length per question
+    {model}__max_tokens_{N}__n_{Q}__{impl}__budget_sweep.png    accuracy, J/correct, J/token vs. budget (per task)
+    {model}__max_tokens_{N}__n_{Q}__{impl}__acc_vs_energy.png   accuracy vs. energy per question (per task)
+    {model}__max_tokens_{N}__n_{Q}__{impl}__decode_cost.png     decode J/token vs. sequence length per question
 
-Q is the number of questions per config, so pilot and full runs never share a figure.
+Q is the number of questions per config and impl the decode-loop optimization (impls.py), so
+pilot and full runs, and different impls, never share a figure.
 
 The eviction point at budget = max_tokens is the no-eviction control; dense (HF DynamicCache)
 is a dashed line. Accuracy error bars are standard errors over questions. Energy panels need
@@ -91,6 +92,7 @@ def load_results(root):
             "acc": metrics["acc_mean"],
             "acc_se": accuracy_se(pq) if os.path.exists(pq) else None,
             "n_examples": metrics["n_examples"],
+            "impl": params.get("impl", "baseline"),
             "total_run": metrics["total_run"],
             "gpu": provenance.get("gpu"),
             "energy": metrics["energy"],
@@ -105,13 +107,13 @@ def energy(record, key):
 
 
 def group_key(record):
-    """Configs that share figures (and a W&B group): same model, max_tokens, question count."""
-    return record["model"], record["max_tokens"], record["n_examples"]
+    """Configs that share figures (and a W&B group): same model, max_tokens, question count, impl."""
+    return record["model"], record["max_tokens"], record["n_examples"], record["impl"]
 
 
 def group_name(key, sep):
-    model, max_tokens, n_examples = key
-    return sep.join((model, f"max_tokens_{max_tokens}", f"n_{n_examples}"))
+    model, max_tokens, n_examples, impl = key
+    return sep.join((model, f"max_tokens_{max_tokens}", f"n_{n_examples}", impl))
 
 
 def method_order(methods):
