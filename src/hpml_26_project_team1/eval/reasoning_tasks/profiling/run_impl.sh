@@ -12,7 +12,7 @@
 #
 # Run inside tmux on the GPU machine, with the eval environment active (or PYTHON=/path/to/python).
 # Logs: $LOG_DIR (default ~/logs/IMPL). Settings below can be overridden from the environment,
-# e.g. PROFILE_ROOT=profiling_postreboot to keep a new session's profiles apart from older ones.
+# e.g. PROFILE_ROOT=profiling/postreboot to keep a new session's profiles apart from older ones.
 set -uo pipefail
 
 IMPL=${1:?usage: run_impl.sh IMPL [profile|equiv|compare|sweep|aggregate]}

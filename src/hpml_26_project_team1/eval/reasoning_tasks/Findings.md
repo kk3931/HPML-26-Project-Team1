@@ -34,7 +34,7 @@ need (standard error ~12 points at 10 questions, finding 6).
 Findings 1, 2, 9 and 10 measure the levels; 3-5 and 8 describe the overheads and measurement;
 6 and 7 bound what the current sweeps can claim.
 
-**Summary of the 10-question sweeps** (`results_postreboot/`; Qwen3-0.6B, `max_tokens` 8192, 10
+**Summary of the 10-question sweeps** (`results/postreboot/`; Qwen3-0.6B, `max_tokens` 8192, 10
 questions x 8 rollouts per config, the 4 configs VASE-ATTNV and VASE-DKV at budget 1024 and as
 no-eviction control, all three impls in one session; one A100-SXM4-40GB per config, 8 running at
 once; GPU energy from Zeus). Each row pools the 4 configs: accuracy is their mean; J per token and
@@ -252,7 +252,7 @@ runs; `profiling/RESULTS.md`):
   questions per config.
 
 **Macro sweeps** (10 questions x 8 rollouts, `max_tokens` 8192, budgets 1024 and control),
-`nosync` against baseline run in the same session (`results_postreboot/`): J per token changes by
+`nosync` against baseline run in the same session (`results/postreboot/`): J per token changes by
 -8% to +7% across the 8 math and GPQA configs (math -8%, +1%, +4%, +7%; GPQA +4%, -3%, -6%, +2%),
 with no consistent direction. Average GPU power is 84-119 W against 78-105 W for baseline.
 
@@ -276,7 +276,7 @@ the query buffer is a GPU tensor, the cache-length counters are advanced by the 
 decode steps pass no attention mask (the patched attention ignores it; building it reads a GPU
 value).
 
-**Profile** (`profiling_postreboot/`: all impls in one session; one question, steps 1100-1163):
+**Profile** (`profiling/postreboot/`: all impls in one session; one question, steps 1100-1163):
 
 | Impl | Step ms | GPU busy | Launches / step | Syncs / step | Decode tokens/s |
 |---|---|---|---|---|---|
@@ -329,7 +329,7 @@ Energy per correct answer falls by 36-74% (it also moves with the accuracy diffe
 
 The profile shows `cudagraph` does the same kernels (GPU busy time ~11.6 -> ~8.5 ms) in 3.5x less
 time, yet energy falls by about half. To attribute it, GPU energy was measured per decode step
-(`profiling/energy_decode.py`, `profiling_postreboot/energy/`):
+(`profiling/energy_decode.py`, `profiling/postreboot/energy/`):
 
 - **Model and hardware:** Qwen3-0.6B, bf16, flash-attention 2.8.3; one NVIDIA A100-SXM4-40GB per
   config, 8 configs running at once; driver 580.196.07, kernel 7.0.0-1018-aws, torch 2.4.1,

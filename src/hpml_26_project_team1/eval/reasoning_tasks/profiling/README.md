@@ -59,4 +59,4 @@ Settings (environment): `BUDGET` (1024), `MAX_TOKENS` (8192), `N_EXAMPLES` (10),
 (`math gpqa`), `MODES` (VASE-ATTNV and VASE-DKV), `PROFILE_ROOT` (`profiling`), `RESULTS_ROOT`
 (`results`), `LOG_DIR` (`~/logs/IMPL`), `PYTHON`. Profiles and sweeps from different sessions
 (driver, kernel) are not comparable: run baseline and the impl in the same session, e.g. with
-`PROFILE_ROOT=profiling_postreboot RESULTS_ROOT=results_postreboot`.
+`PROFILE_ROOT=profiling/postreboot RESULTS_ROOT=results/postreboot`. `plot.py` and `log_wandb.py` search a folder recursively: pass the session (`--results results/postreboot`), since plain `results/` holds both sessions.
