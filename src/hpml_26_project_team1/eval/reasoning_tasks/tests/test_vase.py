@@ -30,8 +30,8 @@ def test_defaults_run_dense_and_both_vase_variants_at_vase_budget():
 def test_output_dir_is_task_model_max_tokens_questions_method():
     dense, attnv, _ = commands("--output_root", "/tmp/r", "--max_tokens", "8192", "--n_examples", "10")
 
-    assert flag(dense, "--output_dir") == "/tmp/r/math/Qwen3-0.6B/max_tokens_8192/n_10/baseline/dense"
-    assert flag(attnv, "--output_dir") == "/tmp/r/math/Qwen3-0.6B/max_tokens_8192/n_10/baseline/range_sink_sample_attn"
+    assert flag(dense, "--output_dir") == "/tmp/r/math/Qwen3-0.6B/max_tokens_8192/n_10/cudagraph/dense"
+    assert flag(attnv, "--output_dir") == "/tmp/r/math/Qwen3-0.6B/max_tokens_8192/n_10/cudagraph/range_sink_sample_attn"
 
 
 def test_full_dataset_dir_uses_task_size_and_caps_n_examples():
@@ -112,12 +112,16 @@ def test_zeus_passed_through_only_when_set():
 
 
 def test_impl_is_a_path_level_and_passed_through():
-    base = commands("--n_examples", "10")
+    base = commands("--n_examples", "10", "--impl", "baseline")
     opt = commands("--n_examples", "10", "--impl", "nosync")
 
     assert all(flag(c, "--impl") == "baseline" for c in base) and all(flag(c, "--impl") == "nosync" for c in opt)
     assert {flag(c, "--output_dir").split("/")[-2] for c in opt} == {"nosync"}
     assert {flag(c, "--output_dir") for c in base}.isdisjoint(flag(c, "--output_dir") for c in opt)
+
+
+def test_default_impl_is_the_fastest():
+    assert {flag(c, "--impl") for c in commands()} == {"cudagraph"}
 
 
 def test_unknown_impl_rejected():

@@ -60,10 +60,9 @@ def parse_args(argv=None):
     p.add_argument("--residual_length", type=int, default=64)
     p.add_argument("--max_tokens", type=int, default=32768)
     p.add_argument("--n_examples", type=int, default=None, help="first n questions per task; default: all")
-    p.add_argument("--num_gpus", type=int, default=1)
     p.add_argument("--zeus", action="store_true", help="measure GPU energy per batch (needs Zeus + NVML)")
-    p.add_argument("--impl", default="baseline", choices=IMPLS,
-                   help="decode-loop optimization level (impls.py); part of the results path")
+    p.add_argument("--impl", default="cudagraph", choices=IMPLS,
+                   help="decode-loop optimization level (impls.py); baseline is VaSE's loop; part of the results path")
     p.add_argument("--output_root", default=os.path.join(HARNESS_DIR, "results"))
     p.add_argument("--dry_run", action="store_true", help="print commands without running them")
     return p.parse_args(argv)
@@ -115,7 +114,7 @@ def build_commands(args):
                     "--output_dir", os.path.join(output_root, task, model_name,
                                                  f"max_tokens_{args.max_tokens}", f"n_{n_questions}", args.impl, method),
                     "--attention_implementation", "flash_attention_2",
-                    "--num_gpus", str(args.num_gpus), "--max_tokens", str(args.max_tokens)]
+                    "--num_gpus", "1", "--max_tokens", str(args.max_tokens)]
             if args.n_examples is not None:
                 base += ["--n_examples", str(args.n_examples)]
             if args.zeus:

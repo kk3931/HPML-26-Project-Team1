@@ -287,7 +287,6 @@ python vase.py --model Qwen/Qwen3-0.6B --tasks math --budgets 512,1024 --n_examp
 | `--residual_length` | `64` | |
 | `--max_tokens` | `32768` | >= every budget; budget = `max_tokens` is the no-eviction control |
 | `--n_examples` | all | first n questions, generation and scoring |
-| `--num_gpus` | `1` | |
 | `--zeus` | off | measure GPU energy (see the `--zeus` entry below) |
 | `--output_root` | `results/` (in this directory; committed, not gitignored) | |
 | `--dry_run` | off | print commands only |
@@ -496,8 +495,10 @@ Other open items before a large sweep:
 - Commit code first, so `config.json` records a clean commit (`git_dirty: false`).
 - LiveCodeBench: upstream `parallel_run_hf.py` skips `summary_results.py` for it, so it gets
   no summary, metrics, or energy table. Leave it out until that is enabled and tested.
-- gpqa / aime / hmmt not yet run end to end through `vase.py` (only math); multi-GPU
-  (`--num_gpus > 1`) not yet run on real GPUs.
+- `vase.py` runs on one GPU (one config at a time); to use several GPUs, start one `vase.py` per
+  GPU with `CUDA_VISIBLE_DEVICES`. Sharding questions across GPUs (`parallel_run_hf.py
+  --num_gpus > 1`) has not been run on real GPUs with energy measurement.
+- aime / hmmt not yet run end to end through `vase.py`.
 - No fixed seed (upstream `eval_hf.py` imports `set_seed` but never calls it): reruns are not
   reproducible token for token.
 

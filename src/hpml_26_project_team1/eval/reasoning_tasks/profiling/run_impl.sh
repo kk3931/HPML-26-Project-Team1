@@ -3,15 +3,16 @@
 #   1. profiles: baseline (skipped if already done) and IMPL, 8 configs at a time on GPUs 0-7
 #   2. equivalence: IMPL vs. baseline on questions 0 and 1 of every config
 #   3. profiling/RESULTS.md (compare.py)
-#   4. macro sweeps with energy: math and GPQA in parallel on GPUs 0 and 1, same settings as the
-#      baseline sweeps (10 questions x 8 rollouts, max_tokens 8192)
+#   4. macro sweeps with energy: one job per (task, method, budget or control), 8 at a time on
+#      GPUs 0-7 (10 questions x 8 rollouts, max_tokens 8192)
 #   5. aggregate tables, baseline and IMPL side by side
 #
 #   bash profiling/run_impl.sh nosync               # all steps
 #   bash profiling/run_impl.sh nosync profile       # one step: profile | equiv | compare | sweep | aggregate
 #
 # Run inside tmux on the GPU machine, with the eval environment active (or PYTHON=/path/to/python).
-# Logs: $LOG_DIR (default ~/logs/IMPL). Settings below can be overridden from the environment.
+# Logs: $LOG_DIR (default ~/logs/IMPL). Settings below can be overridden from the environment,
+# e.g. PROFILE_ROOT=profiling_postreboot to keep a new session's profiles apart from older ones.
 set -uo pipefail
 
 IMPL=${1:?usage: run_impl.sh IMPL [profile|equiv|compare|sweep|aggregate]}
@@ -24,6 +25,8 @@ MODEL=${MODEL:-Qwen/Qwen3-0.6B}
 TASKS=${TASKS:-"math gpqa"}
 MODES=${MODES:-"range_sink_sample_attn cur_resample_gauss"}
 LOG_DIR=${LOG_DIR:-$HOME/logs/$IMPL}
+PROFILE_ROOT=${PROFILE_ROOT:-profiling}  # where profiles, equivalence results and RESULTS.md go
+RESULTS_ROOT=${RESULTS_ROOT:-results}    # where sweep results go (impl is a folder level inside)
 
 cd "$(dirname "$0")/.." || exit 1   # eval/reasoning_tasks
 mkdir -p "$LOG_DIR"
@@ -49,10 +52,10 @@ run_parallel() {
 profile_jobs() {
   local impl=$1
   for task in $TASKS; do for mode in $MODES; do for b in $BUDGET control; do
-    if [ -f "profiling/$impl/${task}_${mode}_$b/summary.json" ]; then
+    if [ -f "$PROFILE_ROOT/$impl/${task}_${mode}_$b/summary.json" ]; then
       echo "  skip (done): $impl ${task}_${mode}_$b" >&2; continue
     fi
-    echo "prof_${impl}_${task}_${mode}_$b:$PYTHON profiling/profile_decode.py --impl $impl --task $task --mode $mode --budget $b"
+    echo "prof_${impl}_${task}_${mode}_$b:$PYTHON profiling/profile_decode.py --impl $impl --task $task --mode $mode --budget $b --out_root $PROFILE_ROOT"
   done; done; done
 }
 
@@ -68,23 +71,22 @@ step_equiv() {
   echo "== equivalence $IMPL vs baseline"
   local jobs=()
   for task in $TASKS; do for mode in $MODES; do for b in $BUDGET control; do
-    jobs+=("eq_${task}_${mode}_$b:$PYTHON profiling/check_equivalence.py --impl $IMPL --task $task --mode $mode --budget $b --questions 0,1")
+    jobs+=("eq_${task}_${mode}_$b:$PYTHON profiling/check_equivalence.py --impl $IMPL --task $task --mode $mode --budget $b --questions 0,1 --out_root $PROFILE_ROOT")
   done; done; done
   run_parallel "${jobs[@]}"
 }
 
 step_compare() {
   echo "== compare"
-  $PYTHON profiling/compare.py > "$LOG_DIR/compare.log" 2>&1 && echo "  -> profiling/RESULTS.md" || { echo "  FAILED: compare"; FAILED=1; }
+  $PYTHON profiling/compare.py "$PROFILE_ROOT" > "$LOG_DIR/compare.log" 2>&1 && echo "  -> $PROFILE_ROOT/RESULTS.md" || { echo "  FAILED: compare"; FAILED=1; }
 }
 
 step_sweep() {
   echo "== sweeps $IMPL (energy)"
-  local jobs=() methods
-  methods=$(echo $MODES | tr ' ' ',')
-  for task in $TASKS; do
-    jobs+=("sweep_$task:$PYTHON vase.py --model $MODEL --tasks $task --methods $methods --budgets $BUDGET,$MAX_TOKENS --max_tokens $MAX_TOKENS --n_examples $N_EXAMPLES --zeus --impl $IMPL")
-  done
+  local jobs=()
+  for task in $TASKS; do for mode in $MODES; do for b in $BUDGET $MAX_TOKENS; do  # budget = max_tokens is the control
+    jobs+=("sweep_${task}_${mode}_$b:$PYTHON vase.py --model $MODEL --tasks $task --methods $mode --budgets $b --max_tokens $MAX_TOKENS --n_examples $N_EXAMPLES --zeus --impl $IMPL --output_root $RESULTS_ROOT")
+  done; done; done
   run_parallel "${jobs[@]}"
 }
 
@@ -92,7 +94,10 @@ step_aggregate() {
   echo "== aggregate"
   local model_name=${MODEL##*/}
   for task in $TASKS; do
-    $PYTHON aggregate_results.py "results/$task/$model_name/max_tokens_$MAX_TOKENS/n_$N_EXAMPLES" | tee "$LOG_DIR/aggregate_$task.txt"
+    # n_{questions} is N_EXAMPLES, or the task size when that is smaller (full run: 198 for GPQA)
+    for dir in "$RESULTS_ROOT/$task/$model_name/max_tokens_$MAX_TOKENS"/n_*; do
+      $PYTHON aggregate_results.py "$dir" | tee "$LOG_DIR/aggregate_${task}_$(basename "$dir").txt"
+    done
   done
 }
 

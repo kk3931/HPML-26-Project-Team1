@@ -5,14 +5,28 @@
 ```bash
 conda create -yn vase python=3.11
 conda activate vase
-pip install torch==2.4.0
 pip install -r requirements.txt
-pip install flash-attn --no-build-isolation  # we've tested on 2.7.3 and 2.8.3; don't use 2.7.4
-
-cd eval/reasoning_tasks
+pip install flash-attn==2.8.3.post2 --no-build-isolation  # we've tested on 2.7.3 and 2.8.3; don't use 2.7.4
 ```
 
+Run everything below from this directory. Energy measurement (`--zeus`) needs an NVIDIA GPU with NVML access.
+
 ## Eval Different Methods
+
+`vase.py` runs VaSE and the other eviction methods on one GPU, with GPU energy from Zeus:
+
+```bash
+python vase.py --model Qwen/Qwen3-0.6B --tasks math,gpqa \
+    --methods range_sink_sample_attn,cur_resample_gauss --budgets 1024,8192 --max_tokens 8192 --zeus
+```
+
+- All questions of each task are run (500 math, 198 GPQA); `--n_examples N` runs the first N.
+- A budget equal to `--max_tokens` is the no-eviction control. VASE-ATTNV is `range_sink_sample_attn`, VASE-DKV is `cur_resample_gauss`; `dense` and the other modes are listed in `vase.py`.
+- `--impl {baseline,nosync,cudagraph}` selects the decode loop (`impls.py`). The default, `cudagraph`, is the fastest; `baseline` is VaSE's own loop.
+- A config takes about 20 h (math) or 13 h (GPQA) on one A100 with Qwen3-0.6B and `baseline`; `cudagraph` takes about a third of that. To use several GPUs, start one `vase.py` per GPU with `CUDA_VISIBLE_DEVICES`, each with its own `--methods` / `--budgets`.
+- Results: `results/{task}/{model}/max_tokens_{N}/n_{questions}/{impl}/{method}/`.
+
+VaSE's original scripts (no energy measurement):
 
 ```bash
 bash myscripts/{task_name}/eval_{method_name}.sh
@@ -32,10 +46,12 @@ python data/livecodebench/download_tests.py  # test data lands in data/livecodeb
 ## Show Results
 
 ```bash
-python aggregate_results.py {task_name}/{model_name}
+python aggregate_results.py results/{task_name}/{model_name}/max_tokens_{N}/n_{questions}
 ```
 
-See [results.md](eval/reasoning_tasks/tables/results.md) for main results and [tables/](eval/reasoning_tasks/tables/) for full results.
+Prints one row per impl and config: accuracy, length and, with `--zeus`, GPU energy (J per token, J per correct answer, average power).
+
+See [results.md](tables/results.md) for VaSE's main results and [tables/](tables/) for full results.
 
 ## Benchmark Throughput & Memory
 
@@ -49,6 +65,8 @@ This sweeps token budgets (2048/4096/6144) and output lengths (16384/32768) acro
 
 ## Understand the Repo
 
-- [eval/reasoning_tasks/repo_walkthrough.md](eval/reasoning_tasks/repo_walkthrough.md)
+- [repo_walkthrough.md](repo_walkthrough.md)
+- [profiling/README.md](profiling/README.md): decode-loop profiles, equivalence checks and the `run_impl.sh` driver
+- [Findings.md](Findings.md): measurement methods and results
 - This repo is modified from: https://github.com/microsoft/SeerAttention/tree/main/eval/reasoning_tasks
 
