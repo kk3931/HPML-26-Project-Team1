@@ -10,6 +10,12 @@ written by vase.py) and writes, per (model, max_tokens, questions, impl):
     {group}__key_metrics.png         peak KV cache, energy per question, generated tokens,
                                      time per question, energy per token vs. eviction ratio
     {group}__dense_vs_control.png    dense (HF cache) against each method's no-eviction control
+    {group}__opt_comparison.png      the impls (baseline, nosync, cudagraph) side by side on the
+                                     configs they share, to show what each optimization changes
+
+The eviction figures are drawn for one impl (--impl, default cudagraph: the default decode loop
+of vase.py), since eviction is swept on it only; the comparison figure is attached to that
+impl's group.
 
 Eviction ratio: share of the KV entries created during generation that eviction removed
 (token-weighted over rollouts), computed from per_question.jsonl (needs runs with --zeus: the
@@ -46,6 +52,7 @@ def parse_args(argv=None):
     p.add_argument("--results", nargs="+", default=[os.path.join(HARNESS_DIR, "results")],
                    help="directories to search for configs; each is one trial of the same sweep")
     p.add_argument("--out", default=None, help="output directory; default: {first results dir}/figures")
+    p.add_argument("--impl", default="cudagraph", help="impl whose eviction figures are drawn (impls.py)")
     return p.parse_args(argv)
 
 
@@ -349,6 +356,49 @@ def plot_dense_vs_control(records, tasks, max_tokens, path, plt):
            "with the controls (budget = max_tokens, never evicts), which are the baselines elsewhere", path, plt)
 
 
+IMPL_ORDER = ("baseline", "nosync", "cudagraph")
+IMPL_SHADES = {"baseline": "#bdbdbd", "nosync": "#757575", "cudagraph": "#212121"}
+
+
+def plot_opt_comparison(records, tasks, max_tokens, path, plt):
+    """Bars per eviction config (method and budget), one bar per impl, for the configs that at
+    least two impls share. Dense is left out (a different implementation)."""
+    metrics = [("Accuracy", lambda r: r["acc"]),
+               ("Energy per correct answer (J)", lambda r: energy(r, "j_per_correct")),
+               ("Energy per token (J)", lambda r: energy(r, "j_per_token")),
+               ("Time per question (s)", lambda r: r["time_per_question_s"]),
+               ("Generated tokens per rollout", lambda r: r["tokens"]),
+               ("Average GPU power (W)", lambda r: energy(r, "avg_power_w"))]
+    impls = sorted({r["impl"] for r in records}, key=lambda i: IMPL_ORDER.index(i) if i in IMPL_ORDER else len(IMPL_ORDER))
+    fig, axes = plt.subplots(len(metrics), len(tasks), figsize=(4.6 * len(tasks), 2.5 * len(metrics)),
+                             squeeze=False, layout="constrained")
+    for col, task in enumerate(tasks):
+        rs = [r for r in records if r["task"] == task and r["method"] != "dense"]
+        configs = sorted({(r["method"], r["budget"]) for r in rs if len({x["impl"] for x in rs
+                          if (x["method"], x["budget"]) == (r["method"], r["budget"])}) > 1},
+                         key=lambda c: (list(METHOD_LABELS).index(c[0]) if c[0] in METHOD_LABELS else len(METHOD_LABELS), c[1]))
+        labels = [f"{METHOD_LABELS.get(m, m)}\n{'no evict' if b >= max_tokens else b}" for m, b in configs]
+        width = 0.8 / max(len(impls), 1)
+        for row, (name, get) in enumerate(metrics):
+            ax = axes[row][col]
+            for k, impl in enumerate(impls):
+                for i, (m, b) in enumerate(configs):
+                    vals = [r for r in rs if r["impl"] == impl and (r["method"], r["budget"]) == (m, b) and get(r) is not None]
+                    if vals:
+                        ax.bar(i + (k - (len(impls) - 1) / 2) * width, statistics.mean(get(r) for r in vals), width,
+                               color=IMPL_SHADES.get(impl, f"C{k}"), label=impl if i == 0 else None)
+            ax.set_xticks(range(len(configs)))
+            ax.set_xticklabels(labels if row == len(metrics) - 1 else [], fontsize=7)
+            ax.grid(alpha=0.3, axis="y")
+            if row == 0:
+                ax.set_title(task_title(records, task), fontsize=9)
+            if col == 0:
+                ax.set_ylabel(name, fontsize=8)
+    axes[0][0].legend(fontsize=8)
+    finish(fig, records, max_tokens, "same configs, three decode loops: baseline is VaSE's, nosync removes "
+           "per-step synchronizations, cudagraph also replays the step from a CUDA graph", path, plt)
+
+
 def main(argv=None):
     args = parse_args(argv)
     import matplotlib
@@ -358,6 +408,8 @@ def main(argv=None):
     records = load_results(args.results)
     if not records:
         raise SystemExit(f"no finished configs under {', '.join(args.results)}")
+    if not any(r["impl"] == args.impl for r in records):
+        raise SystemExit(f"no configs of impl {args.impl!r} (found {sorted({r['impl'] for r in records})}); use --impl")
     out = args.out or os.path.join(args.results[0], "figures")
     os.makedirs(out, exist_ok=True)
 
@@ -365,9 +417,12 @@ def main(argv=None):
     for r in records:
         groups[group_key(r)].append(r)
     for key, rs in sorted(groups.items()):
+        if key[3] != args.impl:
+            continue
         max_tokens = key[1]
         tasks = sorted({r["task"] for r in rs})
         prefix = os.path.join(out, group_name(key, "__"))
+        siblings = [r for r in records if group_key(r)[:3] == key[:3]]  # the same sweep under every impl
         have_ratio = any(r["eviction_ratio"] is not None for r in rs)
         if have_ratio:
             plot_vs_ratio(rs, tasks, max_tokens, prefix + "__acc_vs_ratio.png", plt, [ACCURACY], NOTE_RATIO)
@@ -380,6 +435,8 @@ def main(argv=None):
         if not have_ratio:
             print(f"{group_name(key, ' ')}: no figures; the eviction ratio needs runs made with --zeus")
             continue
+        if len({r["impl"] for r in siblings}) > 1 and any(r["energy"] for r in siblings):
+            plot_opt_comparison(siblings, tasks, max_tokens, prefix + "__opt_comparison.png", plt)
         print(f"{group_name(key, ' ')}: {len(rs)} configs, tasks {tasks} -> {prefix}__*.png")
 
 

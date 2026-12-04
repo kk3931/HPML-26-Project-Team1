@@ -40,6 +40,7 @@ def parse_args(argv=None):
     p.add_argument("--overwrite", action="store_true", help="replace runs already uploaded for the same results")
     p.add_argument("--offline", metavar="DIR", default=None,
                    help="write the runs to DIR instead of uploading, to inspect exactly what would be uploaded")
+    p.add_argument("--figures_impl", default="cudagraph", help="impl whose plot.py figures are uploaded")
     p.add_argument("--dry_run", action="store_true", help="print what would be uploaded, upload nothing")
     return p.parse_args(argv)
 
@@ -178,7 +179,8 @@ def main(argv=None):
         for s in specs:
             print(f"run      {s['name']}  [{s['group']}]  {len(s['history'])} questions")
         for key in sorted(groups):
-            print(f"figures  {plot.group_name(key, '/')}")
+            if key[3] == args.figures_impl:
+                print(f"figures  {plot.group_name(key, '/')}")
         return
 
     with tempfile.TemporaryDirectory() as scratch:
@@ -213,9 +215,11 @@ def upload_all(args, specs, groups, scratch):
         print(f"{'wrote' if args.offline else 'uploaded'} {s['name']}")
 
     fig_dir = os.path.join(scratch, "figures")
-    plot.main(["--results", args.results, "--out", fig_dir])
+    plot.main(["--results", args.results, "--out", fig_dir, "--impl", args.figures_impl])
     me = api.viewer.username if api is not None else None
     for key, rs in sorted(groups.items()):
+        if key[3] != args.figures_impl:
+            continue
         group = plot.group_name(key, "/")
         # Figures are regenerated from all results, so they always replace this user's
         # previous figures run for the group (other users' figures runs are left alone).

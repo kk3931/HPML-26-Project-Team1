@@ -9,14 +9,14 @@ from plot import accuracy_se, curve, kv_stats, load_results, main  # noqa: E402
 
 
 def write_config(root, method, budget=None, max_tokens=4096, task="math", acc=0.5, energy=True,
-                 correct=((True, False), (True, True)), finished=True):
+                 correct=((True, False), (True, True)), finished=True, impl="cudagraph"):
     name = f"{task}_bs2_dense" if method == "dense" else f"{task}_bs2_budget={budget}_{method}"
-    d = os.path.join(root, task, "Qwen3-0.6B", f"max_tokens_{max_tokens}", method, name)
+    d = os.path.join(root, task, "Qwen3-0.6B", f"max_tokens_{max_tokens}", impl, method, name)
     os.makedirs(d)
     cli = [] if method == "dense" else ["--token_budget", str(budget), "--eviction_mode", method]
     with open(os.path.join(d, "config.json"), "w") as f:
         json.dump({"params": {"model": "Qwen/Qwen3-0.6B", "task": task, "max_tokens": max_tokens,
-                              "sparsity_method": "dense" if method == "dense" else "eviction",
+                              "sparsity_method": "dense" if method == "dense" else "eviction", "impl": impl,
                               "cli_params": cli}}, f)
     if not finished:
         return d
@@ -25,7 +25,7 @@ def write_config(root, method, budget=None, max_tokens=4096, task="math", acc=0.
     with open(os.path.join(d, "metrics.json"), "w") as f:
         json.dump({"acc_mean": acc, "n_examples": len(correct), "total_run": 2,
                    "avg_generate_len": 55.0, "total_time_s": 20.0,
-                   "energy": {"j_per_correct": 400.0, "j_per_token": 0.5, "energy_per_batch_j": 1000.0}
+                   "energy": {"j_per_correct": 400.0, "j_per_token": 0.5, "energy_per_batch_j": 1000.0, "avg_power_w": 100.0}
                    if energy else None}, f)
     with open(os.path.join(d, "per_question.jsonl"), "w") as f:
         for q, c in enumerate(correct):
@@ -75,7 +75,7 @@ def test_main_writes_the_five_figures_per_model_and_max_tokens(tmp_path):
     main(["--results", str(tmp_path), "--out", str(tmp_path / "fig")])
 
     assert sorted(os.listdir(tmp_path / "fig")) == sorted(
-        f"Qwen3-0.6B__max_tokens_{mt}__n_2__baseline__{kind}.png" for mt in (4096, 8192) for kind in FIGURES)
+        f"Qwen3-0.6B__max_tokens_{mt}__n_2__cudagraph__{kind}.png" for mt in (4096, 8192) for kind in FIGURES)
 
 
 def test_main_without_energy_writes_no_figures(tmp_path, capsys):
@@ -86,6 +86,29 @@ def test_main_without_energy_writes_no_figures(tmp_path, capsys):
 
     assert os.listdir(tmp_path / "fig") == []
     assert "needs runs made with --zeus" in capsys.readouterr().out
+
+
+def test_eviction_figures_are_drawn_for_one_impl_and_compared_across_impls(tmp_path):
+    for impl in ("baseline", "nosync", "cudagraph"):
+        write_config(str(tmp_path), "range_sink_sample_attn", budget=512, impl=impl)
+        write_config(str(tmp_path), "range_sink_sample_attn", budget=4096, impl=impl)
+
+    main(["--results", str(tmp_path), "--out", str(tmp_path / "fig")])
+
+    names = sorted(os.listdir(tmp_path / "fig"))
+    assert {n.split("__")[3] for n in names} == {"cudagraph"}               # no figures for the other impls
+    assert "Qwen3-0.6B__max_tokens_4096__n_2__cudagraph__opt_comparison.png" in names
+
+    main(["--results", str(tmp_path), "--out", str(tmp_path / "base"), "--impl", "baseline"])
+
+    assert "Qwen3-0.6B__max_tokens_4096__n_2__baseline__acc_vs_ratio.png" in os.listdir(tmp_path / "base")
+
+
+def test_unknown_impl_is_an_error(tmp_path):
+    write_config(str(tmp_path), "dense")
+
+    with pytest.raises(SystemExit, match="no configs of impl 'fast'"):
+        main(["--results", str(tmp_path), "--impl", "fast"])
 
 
 def write_lengths(path, gen_lens, prefill_tokens=20):
