@@ -45,7 +45,7 @@ https://ui.perfetto.dev ("Open trace file"; processed locally in the browser).
 
 ## Run
 
-`run_impl.sh` runs, for one impl and baseline: profiles (8 configs at a time, one per GPU),
+`run_impl.sh` runs, for one impl and baseline: profiles (8 configs, one per GPU on GPUs 1-7 as they free up),
 equivalence, `RESULTS.md`, 10-question sweeps with energy (one job per config, one GPU each, 8 at
 a time) and aggregate tables. Existing baseline profiles are skipped. Inside tmux on an
 8-GPU machine, from `eval/reasoning_tasks` with the environment active:
@@ -55,7 +55,7 @@ bash profiling/run_impl.sh cudagraph            # all steps
 bash profiling/run_impl.sh cudagraph profile    # one step: profile | equiv | compare | sweep | aggregate
 ```
 
-Settings (environment): `BUDGET` (1024), `MAX_TOKENS` (8192), `N_EXAMPLES` (10), `TASKS`
+Settings (environment): `GPUS` (`1 2 3 4 5 6 7`: GPU 0 stays free for development; jobs start as GPUs free up), `BUDGET` (1024), `BUDGETS` (sweep budgets, default `BUDGET` and `MAX_TOKENS`, the control), `DENSE` (1: the sweep also runs dense), `MAX_TOKENS` (8192), `N_EXAMPLES` (10; empty: the full datasets), `TASKS`
 (`math gpqa`), `MODES` (VASE-ATTNV and VASE-DKV), `PROFILE_ROOT` (`profiling`), `RESULTS_ROOT`
 (`results`), `LOG_DIR` (`~/logs/IMPL`), `PYTHON`. Profiles and sweeps from different sessions
 (driver, kernel) are not comparable: run baseline and the impl in the same session, e.g. with

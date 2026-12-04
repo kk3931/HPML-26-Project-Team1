@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Evidence for one decode-loop optimization (impls.py), against baseline:
-#   1. profiles: baseline (skipped if already done) and IMPL, 8 configs at a time on GPUs 0-7
+#   1. profiles: baseline (skipped if already done) and IMPL, 8 configs, on GPUs 1-7 as they free up
 #   2. equivalence: IMPL vs. baseline on questions 0 and 1 of every config
 #   3. profiling/RESULTS.md (compare.py)
-#   4. macro sweeps with energy: one job per (task, method, budget or control), 8 at a time on
-#      GPUs 0-7 (10 questions x 8 rollouts, max_tokens 8192)
+#   4. sweeps with energy: one job per (task, method, budget) on GPUs 1-7, started as GPUs free
+#      up (default: 10 questions x 8 rollouts, max_tokens 8192, budgets 1024 and control)
 #   5. aggregate tables, baseline and IMPL side by side
 #
 #   bash profiling/run_impl.sh nosync               # all steps
@@ -20,7 +20,10 @@ STEP=${2:-all}
 PYTHON=${PYTHON:-python}
 BUDGET=${BUDGET:-1024}
 MAX_TOKENS=${MAX_TOKENS:-8192}
-N_EXAMPLES=${N_EXAMPLES:-10}
+N_EXAMPLES=${N_EXAMPLES-10}              # first N questions per task; empty = the full datasets
+BUDGETS=${BUDGETS:-"$BUDGET $MAX_TOKENS"}  # sweep budgets; budget = MAX_TOKENS is the no-eviction control
+DENSE=${DENSE:-0}                        # 1: the sweep also runs dense (HF cache)
+GPUS=${GPUS:-"1 2 3 4 5 6 7"}            # GPU 0 stays free for development
 MODEL=${MODEL:-Qwen/Qwen3-0.6B}
 TASKS=${TASKS:-"math gpqa"}
 MODES=${MODES:-"range_sink_sample_attn cur_resample_gauss"}
@@ -32,20 +35,24 @@ cd "$(dirname "$0")/.." || exit 1   # eval/reasoning_tasks
 mkdir -p "$LOG_DIR"
 FAILED=0
 
-# Run "label:command" jobs in parallel, one GPU each (GPU = position in the list).
+# Run "label:command" jobs on $GPUS, one job per GPU at a time; a job starts when a GPU is free.
 run_parallel() {
-  local gpu=0 pids=() labels=()
+  local fifo pids=() labels=() gpu job label cmd
+  fifo=$(mktemp -u); mkfifo "$fifo"; exec 3<>"$fifo"; rm -f "$fifo"
+  for gpu in $GPUS; do echo "$gpu" >&3; done      # tokens: the free GPUs
   for job in "$@"; do
-    local label=${job%%:*} cmd=${job#*:}
-    echo "  GPU $gpu: $label"
-    CUDA_VISIBLE_DEVICES=$gpu bash -c "$cmd" > "$LOG_DIR/$label.log" 2>&1 &
-    pids+=($!); labels+=("$label"); gpu=$((gpu + 1))
+    label=${job%%:*}; cmd=${job#*:}
+    read -r -u 3 gpu
+    echo "  GPU $gpu: $label  $(date +%H:%M)"
+    ( CUDA_VISIBLE_DEVICES=$gpu bash -c "$cmd" > "$LOG_DIR/$label.log" 2>&1; rc=$?; echo "$gpu" >&3; exit $rc ) &
+    pids+=($!); labels+=("$label")
   done
   for i in "${!pids[@]}"; do
     if ! wait "${pids[$i]}"; then
       echo "  FAILED: ${labels[$i]} (see $LOG_DIR/${labels[$i]}.log)"; FAILED=1
     fi
   done
+  exec 3>&-
 }
 
 # One job per (task, mode, budget-or-control); prints "label:command" lines.
@@ -82,10 +89,15 @@ step_compare() {
 }
 
 step_sweep() {
-  echo "== sweeps $IMPL (energy)"
-  local jobs=()
-  for task in $TASKS; do for mode in $MODES; do for b in $BUDGET $MAX_TOKENS; do  # budget = max_tokens is the control
-    jobs+=("sweep_${task}_${mode}_$b:$PYTHON vase.py --model $MODEL --tasks $task --methods $mode --budgets $b --max_tokens $MAX_TOKENS --n_examples $N_EXAMPLES --zeus --impl $IMPL --output_root $RESULTS_ROOT")
+  echo "== sweeps $IMPL (energy): tasks $TASKS, budgets $BUDGETS, questions ${N_EXAMPLES:-all}, GPUs $GPUS"
+  local jobs=() common n_arg=""
+  [ -n "$N_EXAMPLES" ] && n_arg="--n_examples $N_EXAMPLES"
+  common="--model $MODEL --max_tokens $MAX_TOKENS $n_arg --zeus --impl $IMPL --output_root $RESULTS_ROOT"
+  if [ "$DENSE" = 1 ]; then  # dense (the slowest loop) first, so it does not end up last
+    for task in $TASKS; do jobs+=("sweep_${task}_dense:$PYTHON vase.py $common --tasks $task --methods dense"); done
+  fi
+  for task in $TASKS; do for mode in $MODES; do for b in $BUDGETS; do
+    jobs+=("sweep_${task}_${mode}_$b:$PYTHON vase.py $common --tasks $task --methods $mode --budgets $b")
   done; done; done
   run_parallel "${jobs[@]}"
 }

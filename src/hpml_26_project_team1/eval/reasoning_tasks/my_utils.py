@@ -206,12 +206,17 @@ def write_run_config(config_dir, params, code_dir=None):
     # Code changes only: run outputs (results/, logs) live in the repo and would otherwise
     # make every run look dirty.
     status = run(["git", "status", "--porcelain", "--", ".", ":(exclude)results", ":(exclude)*.log"])
+    # The GPU the run uses: GPUs of one machine differ in power (up to +20% energy for the same
+    # work), so energy numbers are only comparable together with this index.
+    visible = os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",")[0].strip()
+    gpu_index = int(visible) if visible.isdigit() else (visible or 0)
     record = {
         "params": params,
         "provenance": {
             "git_commit": run(["git", "rev-parse", "HEAD"]),
             "git_dirty": bool(status) if status is not None else None,
-            "gpu": run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader", "-i", "0"]),
+            "gpu": run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader", "-i", str(gpu_index)]),
+            "gpu_index": gpu_index,
             "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         },
     }

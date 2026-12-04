@@ -108,7 +108,17 @@ def test_write_run_config_records_params_and_provenance(tmp_path):
 
     record = json.load(open(tmp_path / "cfg" / "config.json"))
     assert record["params"] == PARAMS
-    assert set(record["provenance"]) == {"git_commit", "git_dirty", "gpu", "created_at"}
+    assert set(record["provenance"]) == {"git_commit", "git_dirty", "gpu", "gpu_index", "created_at"}
+
+
+def test_write_run_config_records_the_gpu_the_run_uses(tmp_path, monkeypatch):
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "5")
+    write_run_config(str(tmp_path / "a"), PARAMS)
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES")
+    write_run_config(str(tmp_path / "b"), PARAMS)
+
+    assert json.load(open(tmp_path / "a" / "config.json"))["provenance"]["gpu_index"] == 5
+    assert json.load(open(tmp_path / "b" / "config.json"))["provenance"]["gpu_index"] == 0
 
 
 def test_write_run_config_resume_with_same_params_keeps_original(tmp_path):
