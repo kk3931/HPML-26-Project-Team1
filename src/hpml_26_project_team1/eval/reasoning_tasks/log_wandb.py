@@ -8,7 +8,8 @@
 Each finished config dir (config.json + metrics.json) becomes a run:
 
     name     "{task} {method} budget={budget|no evict} max_tokens={N}"
-    group    "{model}/max_tokens_{N}/n_{Q}/{impl}"; tags: task, method, model, max_tokens, n_questions, impl, budget
+    group    "{session}/{model}/max_tokens_{N}/n_{Q}/{impl}"; tags: task, method, model, max_tokens,
+             n_questions, impl, budget, session
     config   config.json params and provenance (commit, git_dirty, GPU, time) + method/budget
     summary  metrics.json (energy metrics as energy/<name>) and accuracy standard error
     history  one step per question: energy (total, prefill, decode), decode J/token, time,
@@ -18,6 +19,12 @@ Each finished config dir (config.json + metrics.json) becomes a run:
 The plot.py figures are uploaded as one extra run per group, job type "figures";
 each upload replaces your previous figures run for that group (others' are left alone).
 Config runs already in the project (matched by results path) are skipped; --overwrite replaces them.
+
+Session: results of different sessions (another driver, another machine state) are not comparable
+and can hold the same configs, so each upload belongs to a session, named after the folder it
+comes from (`--results results/postreboot` -> "postreboot"; plain `results` -> none). The session
+prefixes the group and the results path (so a session never skips or mixes with another's runs)
+and is a tag and config entry: filter or group by it in the W&B UI.
 Only results are uploaded: no code, git remote, hostname, command line, or system stats.
 Who can see the project is set on its W&B page, not here (see Worklog.md).
 """
@@ -40,6 +47,7 @@ def parse_args(argv=None):
     p.add_argument("--overwrite", action="store_true", help="replace runs already uploaded for the same results")
     p.add_argument("--offline", metavar="DIR", default=None,
                    help="write the runs to DIR instead of uploading, to inspect exactly what would be uploaded")
+    p.add_argument("--session", default=None, help="default: name of the --results folder (none for `results`)")
     p.add_argument("--figures_impl", default="cudagraph", help="impl whose plot.py figures are uploaded")
     p.add_argument("--dry_run", action="store_true", help="print what would be uploaded, upload nothing")
     return p.parse_args(argv)
@@ -56,7 +64,19 @@ def run_label(record):
     return f"{record['task']} {method}{budget} max_tokens={record['max_tokens']}"
 
 
-def run_spec(record, results_root):
+def session_name(args):
+    """The session of an upload: --session, else the --results folder's name (none for `results`)."""
+    if args.session is not None:
+        return args.session or None
+    name = os.path.basename(os.path.abspath(args.results))
+    return None if name == "results" else name
+
+
+def with_session(session, text, sep="/"):
+    return f"{session}{sep}{text}" if session else text
+
+
+def run_spec(record, results_root, session=None):
     """Everything uploaded for one config, built from its files (no W&B calls)."""
     with open(os.path.join(record["dir"], "config.json")) as f:
         config = json.load(f)
@@ -99,9 +119,9 @@ def run_spec(record, results_root):
     budget_tag = "dense" if record["budget"] is None else ("no_evict" if record["is_control"] else f"budget_{record['budget']}")
     return {
         "name": run_label(record),
-        "group": plot.group_name(plot.group_key(record), "/"),
+        "group": with_session(session, plot.group_name(plot.group_key(record), "/")),
         "tags": [record["task"], record["method"], record["model"], f"max_tokens_{record['max_tokens']}",
-                 f"n_{record['n_examples']}", record["impl"], budget_tag],
+                 f"n_{record['n_examples']}", record["impl"], budget_tag] + ([f"session:{session}"] if session else []),
         "config": {
             **config["params"],
             **{f"provenance/{k}": v for k, v in config.get("provenance", {}).items()},
@@ -110,7 +130,8 @@ def run_spec(record, results_root):
             "budget": record["budget"],
             "no_eviction_control": record["is_control"],
             "impl": record["impl"],
-            "results_path": rel,
+            "session": session,
+            "results_path": with_session(session, rel),
         },
         "summary": summary,
         "history": history,
@@ -169,7 +190,8 @@ def main(argv=None):
     records = plot.load_results(args.results)
     if not records:
         raise SystemExit(f"no finished configs under {args.results}")
-    specs = [run_spec(r, args.results) for r in records]
+    session = session_name(args)
+    specs = [run_spec(r, args.results, session) for r in records]
 
     groups = defaultdict(list)
     for r in records:
@@ -180,19 +202,19 @@ def main(argv=None):
             print(f"run      {s['name']}  [{s['group']}]  {len(s['history'])} questions")
         for key in sorted(groups):
             if key[3] == args.figures_impl:
-                print(f"figures  {plot.group_name(key, '/')}")
+                print(f"figures  {with_session(session, plot.group_name(key, '/'))}")
         return
 
     with tempfile.TemporaryDirectory() as scratch:
         run_dir = os.path.abspath(args.offline) if args.offline else os.path.join(scratch, "runs")
         os.makedirs(run_dir, exist_ok=True)
         use_neutral_dirs(scratch, run_dir)
-        upload_all(args, specs, groups, scratch)
+        upload_all(args, specs, groups, scratch, session)
     if args.offline:
         print(f"\nruns written to {run_dir}/wandb (nothing uploaded)")
 
 
-def upload_all(args, specs, groups, scratch):
+def upload_all(args, specs, groups, scratch, session):
     import wandb
     api = None if args.offline else wandb.Api()
 
@@ -220,7 +242,7 @@ def upload_all(args, specs, groups, scratch):
     for key, rs in sorted(groups.items()):
         if key[3] != args.figures_impl:
             continue
-        group = plot.group_name(key, "/")
+        group = with_session(session, plot.group_name(key, "/"))
         # Figures are regenerated from all results, so they always replace this user's
         # previous figures run for the group (other users' figures runs are left alone).
         if api is not None:
@@ -232,8 +254,9 @@ def upload_all(args, specs, groups, scratch):
         images = {f[len(prefix):-4]: os.path.join(fig_dir, f) for f in sorted(os.listdir(fig_dir))
                   if f.startswith(prefix) and f.endswith(".png")}
         spec = {"name": f"figures {group}", "group": group,
-                "tags": ["figures", key[0], f"max_tokens_{key[1]}", f"n_{key[2]}", key[3]],
-                "config": {"figures_group": group, "tasks": sorted({r["task"] for r in rs})}}
+                "tags": ["figures", key[0], f"max_tokens_{key[1]}", f"n_{key[2]}", key[3]]
+                        + ([f"session:{session}"] if session else []),
+                "config": {"figures_group": group, "session": session, "tasks": sorted({r["task"] for r in rs})}}
         upload_run(wandb, args, spec, job_type="figures", images=images)
         print(f"{'wrote' if args.offline else 'uploaded'} figures {group}")
 
