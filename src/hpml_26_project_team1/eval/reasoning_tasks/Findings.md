@@ -24,7 +24,7 @@ measured as energy per correct answer at equal accuracy (math and GPQA):
 | Cache implementation | dense `DynamicCache` -> pre-allocated cache + fused attention (no-eviction control) | measured: -37% J per correct answer on math (finding 1) |
 | `nosync` | remove per-step CPU-GPU synchronizations (finding 9) | measured: steps 1.03-1.08x faster; no measurable change in GPU energy per token |
 | `cudagraph` | remove per-step kernel-launch overhead (CUDA graphs) | measured: steps 3.4-3.7x faster; GPU energy per token -43% to -62% (finding 10) |
-| Eviction algorithm | control -> VASE-ATTNV / VASE-DKV at a budget | measured on baseline code: -10 to -23% (DKV, finding 2); to re-measure on each optimized level |
+| Eviction algorithm | control -> VASE-ATTNV / VASE-DKV at a budget | measured on `cudagraph` (finding 11): energy per token -15% to -45% at 67-92% of the KV entries removed; energy per correct answer -20% for VASE-DKV on math at budgets 1024-2048, not for VASE-ATTNV |
 
 Every level must keep VaSE's outputs: teacher-forced logits identical to the previous level, and
 accuracy unchanged within noise in the macro sweeps; otherwise a saving could come from computing
@@ -45,16 +45,16 @@ is the energy of one question's 8 rollouts (one batch; `energy_per_batch_j` in `
 
 | Task | Impl | Accuracy | Tokens / rollout | J / token | J / question | J / correct | Avg GPU power | Batch time |
 |---|---|---|---|---|---|---|---|---|
-| Math (MATH-500) | baseline | 79.4% | 3,310 | 0.529 | 14.0 kJ | 2,205 | 88 W | 106 min |
-| | nosync | 77.2% | 3,459 | 0.535 (+1%) | 14.8 kJ | 2,396 (+9%) | 102 W | 97 min (0.91x) |
-| | cudagraph | 77.5% | 3,337 | 0.262 (-50%) | 7.0 kJ | 1,129 (-49%) | 164 W | 29 min (0.27x) |
+| Math (MATH-500) | baseline | 78.8% | 3,283 | 0.503 | 13.2 kJ | 2,096 | 82 W | 108 min |
+| | nosync | 77.8% | 3,318 | 0.513 (+2%) | 13.6 kJ | 2,187 (+4%) | 94 W | 97 min (0.90x) |
+| | cudagraph | 76.9% | 3,312 | 0.239 (-52%) | 6.3 kJ | 1,029 (-51%) | 152 W | 28 min (0.26x) |
 | GPQA (diamond) | baseline | 9.1% | 6,514 | 0.475 | 24.7 kJ | 34,115 | 97 W | 171 min |
 | | nosync | 11.6% | 6,410 | 0.470 (-1%) | 24.1 kJ | 26,033 (-24%) | 97 W | 165 min (0.97x) |
 | | cudagraph | 11.3% | 6,276 | 0.250 (-47%) | 12.5 kJ | 13,922 (-59%) | 171 W | 49 min (0.29x) |
 
 Accuracy differences are within the ~12-point standard error at 10 questions (finding 6), and
 GPQA J per correct answer rests on 7-9 correct rollouts out of 80 per config; read the J per token
-column. `cudagraph` roughly halves GPU energy per token on both tasks and runs 3.4-3.7x faster;
+column. `cudagraph` roughly halves GPU energy per token on both tasks and takes 3.5-3.9x less time;
 `nosync` changes neither energy nor (beyond ~5-10%) time.
 
 ## Measurement methods
@@ -188,6 +188,14 @@ the model's letter preference and are not comparable to standard GPQA evaluation
   update (one 4 ms window read 6.9 J); only aggregate short windows (prefill, postprocess).
 - The first batch of each process includes one-time CUDA initialization (~0.4 s, 30-50 J).
 - GPU energy only: CPU / DRAM counters are shared by concurrent processes.
+- GPUs of one machine differ in power. The identical workload (math VASE-DKV 1024, 3 interleaved
+  rounds, all 8 GPUs at once) took 2.71-3.03 J/step on GPUs 1-7 for baseline and 1.28-1.45 J/step
+  for `cudagraph` (a spread of +-6%), and 3.48 and 1.56 J/step on GPU 0 (+21% and +16%), at
+  identical step times; idle power is 80 W on GPU 0 against 61-69 W. So energy of configs that
+  ran on different GPUs carries ~6% from this alone (+16-21% on GPU 0). GPU 0 is kept free for
+  development, runs use GPUs 1-7, and `config.json` records the GPU index (from the full sweep on).
+  The three 10-question configs that had run on GPU 0 were rerun on GPUs 1-5; the originals are in
+  `results/gpu0_runs/`.
 
 ## 9. VaSE's decode loop synchronizes CPU and GPU ~34 times per step
 
@@ -253,14 +261,17 @@ runs; `profiling/RESULTS.md`):
 
 **Macro sweeps** (10 questions x 8 rollouts, `max_tokens` 8192, budgets 1024 and control),
 `nosync` against baseline run in the same session (`results/postreboot/`): J per token changes by
--8% to +7% across the 8 math and GPQA configs (math -8%, +1%, +4%, +7%; GPQA +4%, -3%, -6%, +2%),
-with no consistent direction. Average GPU power is 84-119 W against 78-105 W for baseline.
+-8% to +10% across the 8 math and GPQA configs (math -8%, +1%, +10%, +7%; GPQA +4%, -3%, -6%, +2%),
+with no consistent direction (each impl ran on a different GPU, so ~6% of this is the GPU, finding
+8). Average GPU power is 84-118 W against 78-105 W for baseline.
 
 An earlier comparison against a baseline from another session (`baseline_recheck`) showed +4% to
 +20% on math; it does not reproduce. The same baseline code gives J per token that differs by up
 to 30% between sessions: VASE-ATTNV control on math took 0.655, 0.639 and 0.465 J/token in three
-sessions, with average power of 102, 115 and 79 W. So only comparisons within one session count,
-and a single 10-question sweep resolves only large effects.
+sessions, with average power of 102, 115 and 79 W. Part of this is the GPU: the first two
+sessions ran math on GPU 0, the third on GPU 1 (finding 8); the rest (driver update, 8 GPUs
+running at once) is not separated. So only comparisons within one session and GPU assignment
+count, and a single 10-question sweep resolves only large effects.
 
 So `nosync` makes steps 3-8% faster and has no measurable effect on GPU energy per token. Energy
 here is GPU energy only (Zeus on one GPU; host CPU not included).
@@ -298,7 +309,7 @@ small model through evictions and a batch shrink (`tests/test_cuda_graph.py`).
 |---|---|---|---|---|
 | Math VASE-DKV 1024 | 0.578 | 0.222 | -62% | 78 -> 152 |
 | Math VASE-DKV control | 0.500 | 0.262 | -48% | 92 -> 164 |
-| Math VASE-ATTNV 1024 | 0.572 | 0.298 | -48% | 105 -> 181 |
+| Math VASE-ATTNV 1024 | 0.471 | 0.216 | -54% | 78 -> 141 |
 | Math VASE-ATTNV control | 0.465 | 0.259 | -44% | 79 -> 154 |
 | GPQA VASE-DKV 1024 | 0.418 | 0.213 | -49% | 89 -> 158 |
 | GPQA VASE-DKV control | 0.530 | 0.281 | -47% | 105 -> 177 |
@@ -309,19 +320,17 @@ The GPU draws about twice the power because it is now busy ~95% of the time, and
 3.5x less time, so energy per token falls by 43-62%. The sweep took 13 minutes instead of 45.
 Energy per correct answer falls by 36-74% (it also moves with the accuracy differences below).
 
-- Accuracy: math is 1-2.5 points lower than baseline in all four configs (77.5, 76.3, 77.5,
-  78.8% against 78.8, 78.8, 78.8, 81.3%); GPQA moves by -2.5 to +7.5 points. All within the
+- Accuracy: math is 1-2.5 points lower than baseline in all four configs (77.5, 76.3, 75.0,
+  78.8% against 78.8, 78.8, 76.3, 81.3%); GPQA moves by -2.5 to +7.5 points. All within the
   ~12-point standard error at 10 questions, but the math differences share a sign: check on the
   full dataset.
-- Output length (mean tokens per rollout, 4 configs x 10 questions x 8 rollouts): math 3,310
-  baseline, 3,459 `nosync`, 3,337 `cudagraph`; GPQA 6,514, 6,409, 6,276. Differences from baseline
-  (paired by config and question, mean +- SE): math `nosync` +149 +- 100, `cudagraph` +27 +- 93;
+- Output length (mean tokens per rollout, 4 configs x 10 questions x 8 rollouts): math 3,283
+  baseline, 3,318 `nosync`, 3,312 `cudagraph`; GPQA 6,514, 6,410, 6,276. Differences from baseline
+  (paired by config and question, mean +- SE): math `nosync` +35 +- 96, `cudagraph` +29 +- 99;
   GPQA `nosync` -105 +- 106, `cudagraph` -238 +- 90. The last one is 2.7 standard errors (3.7%
   shorter) and one of four comparisons; the logits are identical, so I do not expect a real
   difference. The full-dataset run will show.
-- The eviction saving against the control is not resolved at 10 questions: under `cudagraph`,
-  VASE-DKV is below its control on both tasks (math -15%, GPQA -24%), VASE-ATTNV on GPQA (-16%)
-  but above it on math (+15%).
+- Eviction against the control under `cudagraph`: finding 11.
 - Measured on Qwen3-0.6B with 8 rollouts per question; peak GPU memory is unchanged (2.7-3.3 GB).
   Not tested on the larger Qwen3 models or GLM.
 
@@ -365,9 +374,65 @@ config, baseline takes 2.59-3.83 J/step at 71-112 W and `cudagraph` 1.26-1.61 J/
 - **`nosync` saves time but not energy:** its floor term falls by 0.14 J (6% shorter steps) while
   the part above idle rises by 0.18 J (the GPU draws 7 W more once the CPU stays ahead), so
   energy per step is unchanged.
-- **Limits:** the floor is an estimate. The idle reading depends on temperature and possibly on
+- **Limits:** one of the 8 configs (math VASE-ATTNV 1024) ran on GPU 0, which uses 16-21% more
+  energy for the same work (finding 8); without it the pooled baseline and `cudagraph` energy per
+  step are 2.85 and 1.35 J (-53%), so the conclusion holds. The floor is an estimate. The idle reading depends on temperature and possibly on
   the 7 neighbouring GPUs being busy, and a GPU waiting inside the decode loop may draw more than a GPU
   with no process. Zeus step times are wall-clock between two synchronizations and run 5-10% above
   the CUDA-event times of the profile table (math VASE-ATTNV control: 42.8 ms for baseline against
   32.5 ms in the profile; not explained). One question per dataset; GPU energy only (the CPU,
   busy launching kernels in the baseline, is not measured).
+
+
+## 11. Under `cudagraph`, eviction lowers energy per token; energy per correct answer only for VASE-DKV on math
+
+Setup as in finding 10 (`cudagraph`, Qwen3-0.6B, 10 questions x 8 rollouts, `max_tokens` 8192,
+`results/postreboot/`), budgets 512, 1024, 2048, 4096 and the control (budget = `max_tokens`),
+one config per GPU on GPUs 1-7 (so ~6% of any difference between configs can be the GPU, finding
+8). Eviction ratio: share of the KV entries created during generation that eviction removed
+(token-weighted over rollouts; `plot.py`). Changes are against the method's own control.
+
+| Math | Ratio | Accuracy | J / token | J / correct | Peak KV / rollout | Tokens / rollout |
+|---|---|---|---|---|---|---|
+| VASE-DKV control | 0% | 76.2% | 0.262 | 1,113 | 384 MB | 3,237 |
+| 4096 | 25% | 80.0% | 0.259 (-1%) | 1,027 (-8%) | 283 MB (-26%) | 3,172 |
+| 2048 | 49% | 77.5% | 0.209 (-20%) | 894 (-20%) | 201 MB (-48%) | 3,312 |
+| 1024 | 67% | 77.5% | 0.222 (-15%) | 891 (-20%) | 123 MB (-68%) | 3,111 |
+| 512 | 86% | 67.5% | 0.179 (-32%) | 988 (-11%) | 66 MB (-83%) | 3,725 |
+| VASE-ATTNV control | 0% | 78.8% | 0.259 | 1,039 | 374 MB | 3,155 |
+| 4096 | 30% | 77.5% | 0.305 (+18%) | 1,347 (+30%) | 285 MB (-24%) | 3,420 |
+| 2048 | 52% | 76.2% | 0.254 (-2%) | 1,172 (+13%) | 201 MB (-46%) | 3,518 |
+| 1024 | 73% | 75.0% | 0.216 (-17%) | 1,079 (+4%) | 124 MB (-67%) | 3,747 |
+| 512 | 89% | 70.0% | 0.184 (-29%) | 1,248 (+20%) | 66 MB (-82%) | 4,748 |
+
+| GPQA | Ratio | Accuracy | J / token | J / correct | Peak KV / rollout | Tokens / rollout |
+|---|---|---|---|---|---|---|
+| VASE-DKV control | 0% | 15.0% | 0.281 | 10,834 | 688 MB | 5,793 |
+| 4096 | 38% | 10.0% | 0.256 (-9%) | 15,391 (+42%) | 442 MB (-36%) | 6,004 |
+| 2048 | 67% | 10.0% | 0.222 (-21%) | 13,535 (+25%) | 237 MB (-66%) | 6,110 |
+| 1024 | 84% | 8.8% | 0.213 (-24%) | 15,988 (+48%) | 125 MB (-82%) | 6,563 |
+| 512 | 92% | 2.5% | 0.156 (-45%) | 44,573 (+311%) | 66 MB (-90%) | 7,165 |
+| VASE-ATTNV control | 0% | 13.8% | 0.278 | 11,675 | 686 MB | 5,776 |
+| 4096 | 37% | 8.8% | 0.315 (+13%) | 21,142 (+81%) | 444 MB (-35%) | 5,870 |
+| 2048 | 67% | 12.5% | 0.259 (-7%) | 12,506 (+7%) | 240 MB (-65%) | 6,038 |
+| 1024 | 85% | 7.5% | 0.235 (-16%) | 21,810 (+87%) | 125 MB (-82%) | 6,971 |
+| 512 | 93% | 2.5% | 0.179 (-36%) | 57,216 (+390%) | 66 MB (-90%) | 7,981 |
+
+- **Energy per token falls as more entries are evicted**, for VASE-DKV on both tasks (math -1% to
+  -32%, GPQA -9% to -45% from 25-38% to 86-92% removed) and for VASE-ATTNV from 1024 down (math
+  -17% to -29%, GPQA -16% to -36%). VASE-ATTNV at budget 4096 is higher than its control on both
+  tasks (+18%, +13%), more than the ~6% GPU spread and unexplained; VASE-DKV does not show it.
+- **Energy per correct answer:** VASE-DKV on math is 20% below the control at budgets 1024 and
+  2048 with unchanged accuracy (77.5% against 76.2%), and 11% below at 512, where accuracy falls
+  9 points. VASE-ATTNV on math is not below its control (+4% to +30%): it generates more tokens
+  (3,747 at budget 1024 against 3,155, and 4,748 at 512), which offsets the cheaper steps.
+- **GPQA:** accuracy is 2.5-15% (standard error ~12 points at 10 questions), so energy per correct
+  answer follows a handful of correct rollouts and ranks nothing; read energy per token.
+- **Peak KV cache per rollout** falls with the ratio (-24% to -90%), more than energy per token:
+  the attention that reads the cache is ~14-17% of GPU time at the ~1.2k entries of the profile
+  window (findings 4 and 10), and the cache grows toward 8k entries only late in long rollouts.
+- **Dense** (`nosync` loop, no pre-allocated cache) uses 0.714 J/token on math and 0.877 on GPQA
+  against 0.26-0.28 for the controls, but the controls run `cudagraph`; under `nosync` the control
+  uses ~0.5 (finding 9), so about 1.4x of the dense gap is the cache implementation.
+- One trial of 10 questions per config and ~6% GPU spread: differences below ~8% are not resolved.
+  The full-dataset sweep is the reference.
