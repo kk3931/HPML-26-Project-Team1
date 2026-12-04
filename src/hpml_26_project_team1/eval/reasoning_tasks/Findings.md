@@ -22,8 +22,8 @@ measured as energy per correct answer at equal accuracy (math and GPQA):
 | Level | What changes | Status |
 |---|---|---|
 | Cache implementation | dense `DynamicCache` -> pre-allocated cache + fused attention (no-eviction control) | measured: -37% J per correct answer on math (finding 1) |
-| `nosync` | remove per-step CPU-GPU synchronizations (finding 9) | measured: step time 1.01-1.08x faster, GPU energy per token not lower (+4 to +20% on math, no clear change on GPQA) |
-| `cudagraph` | remove per-step kernel-launch overhead (CUDA graphs) | planned, if the `nosync` profiles show launch overhead still dominates |
+| `nosync` | remove per-step CPU-GPU synchronizations (finding 9) | measured: steps 1.03-1.08x faster; no measurable change in GPU energy per token |
+| `cudagraph` | remove per-step kernel-launch overhead (CUDA graphs) | measured: steps 3.4-3.7x faster; GPU energy per token -43% to -62% (finding 10) |
 | Eviction algorithm | control -> VASE-ATTNV / VASE-DKV at a budget | measured on baseline code: -10 to -23% (DKV, finding 2); to re-measure on each optimized level |
 
 Every level must keep VaSE's outputs: teacher-forced logits identical to the previous level, and
@@ -31,8 +31,49 @@ accuracy unchanged within noise in the macro sweeps; otherwise a saving could co
 something different. Faster levels also make larger sweeps affordable, which accuracy claims
 need (standard error ~12 points at 10 questions, finding 6).
 
-Findings 1, 2 and 9 measure the levels; 3-5 and 8 describe the overheads and measurement;
+Findings 1, 2, 9 and 10 measure the levels; 3-5 and 8 describe the overheads and measurement;
 6 and 7 bound what the current sweeps can claim.
+
+## Measurement methods
+
+Four kinds of runs, each answering a different question. All use Qwen3-0.6B, 8 rollouts per
+question, and two eviction methods (VASE-ATTNV, VASE-DKV) at budget 1024 plus the no-eviction
+control (budget = `max_tokens`).
+
+| Run | Question it answers | Questions | Stops at EOS | Measures | Tool |
+|---|---|---|---|---|---|
+| Profile | Why is a decode step slow, and how much faster is an impl? | 1 (question 0) | no | time per decode step, GPU busy time, kernel launches and CPU-GPU syncs per step | `profiling/profile_decode.py` |
+| Equivalence | Does an impl compute the same thing as baseline? | 2 (questions 0, 1) | yes | logit differences against baseline, token agreement | `profiling/check_equivalence.py` |
+| Macro sweep | Does the impl change accuracy or GPU energy in real use? | 10 (the first 10) | yes | accuracy, GPU energy (J per token, J per correct answer), wall time | `vase.py --n_examples 10 --zeus` |
+| Full sweep | Same as the macro sweep, with enough questions for accuracy claims | all (500 math, 198 GPQA) | yes | same as the macro sweep | `vase.py --zeus` |
+
+**Profile.** Generates 1,536 tokens for 8 rollouts of one question and ignores EOS, so every impl
+does identical work in every step and the rows never leave the batch. Step time is measured with
+CUDA events over decode steps 1100-1163 (past the budget; the window contains one eviction),
+3 timed runs. GPU busy time, launches and synchronizations per step come from a separate
+profiler trace of the same steps. The result is a mechanism measurement: it depends on batch
+size, cache length and code path, not on what the model writes, so one question is enough
+(sd across runs about 0.05 ms per step). It reports no accuracy or energy.
+
+**Equivalence.** Two checks, both seeded. (1) Teacher-forced: baseline generates a reference
+sequence; the same tokens are then fed through baseline and through the impl, and the logits
+are compared at every step (max absolute difference, top-1 agreement). This tests that the impl
+computes the same function. (2) Sampled: both generate with the same seed; outputs agree up to
+the step after the first rollout finishes, then differ because the impls shrink the batch at
+different steps and so consume the random numbers differently (a sampling difference, not a
+numerical one). Exactness holds or fails, so two questions that exercise graph replay, eviction
+and batch shrinking are enough.
+
+**Macro and full sweeps.** Real generation: sampling unseeded, up to `max_tokens` 8192, stopping
+at EOS, with GPU energy from Zeus on the GPU that runs the batch. The outcomes (accuracy, energy
+per answer) depend on which tokens are sampled and when rollouts end, so they vary strongly
+between questions (finding 6), and a difference between impls needs many questions to show. The
+macro sweep is the 10-question pilot used while developing an impl; the full sweep is the same
+run on the whole dataset and is only run for the final impl and its baseline, in the same
+session and at the same concurrency.
+
+All runs compare an impl with baseline measured in the same session; profile and sweep numbers
+from different sessions (driver, kernel or machine updates) are not comparable.
 
 ## 1. Most of the energy saving against dense comes from the KV-cache implementation, not eviction
 
@@ -174,28 +215,83 @@ runs; `profiling/RESULTS.md`):
 
 - Synchronizations per step 33-34 -> 3.1-4.0; kernel launches (~1,700 per step) and GPU busy time
   (~11.5 ms) unchanged.
-- Step time 1.01-1.08x faster (math: 33.2 -> 30.9 ms for VASE-ATTNV at budget 1024; 31.0 -> 30.8 ms
+- Step time 1.01-1.08x faster (re-profiled after a driver and kernel update, all impls in one
+  session: 1.03-1.08x) (math: 33.2 -> 30.9 ms for VASE-ATTNV at budget 1024; 31.0 -> 30.8 ms
   for the DKV control). GPU busy stays ~37% of the step: the CPU still launches every kernel one
   by one, so the step is launch-bound, not wait-bound (finding 4).
 - Teacher-forced logits identical to baseline (max |difference| 0, top-1 agreement 100%) on 2
   questions per config.
 
-**Macro sweeps** (10 questions x 8 rollouts, `max_tokens` 8192, budgets 1024 and 8192), against a
-baseline sweep run in the same period (`baseline_recheck`):
+**Macro sweeps** (10 questions x 8 rollouts, `max_tokens` 8192, budgets 1024 and control),
+`nosync` against baseline run in the same session (`results_postreboot/`): J per token changes by
+-8% to +7% across the 8 math and GPQA configs (math -8%, +1%, +4%, +7%; GPQA +4%, -3%, -6%, +2%),
+with no consistent direction. Average GPU power is 84-119 W against 78-105 W for baseline.
 
-| Math | J/token baseline_recheck -> nosync | Avg GPU power (W) |
-|---|---|---|
-| VASE-DKV 1024 | 0.546 -> 0.655 (+20%) | 97 -> 115 |
-| VASE-DKV 8192 | 0.657 -> 0.701 (+7%) | 107 -> 139 |
-| VASE-ATTNV 1024 | 0.601 -> 0.651 (+8%) | 101 -> 117 |
-| VASE-ATTNV 8192 | 0.639 -> 0.663 (+4%) | 115 -> 122 |
+An earlier comparison against a baseline from another session (`baseline_recheck`) showed +4% to
++20% on math; it does not reproduce. The same baseline code gives J per token that differs by up
+to 30% between sessions: VASE-ATTNV control on math took 0.655, 0.639 and 0.465 J/token in three
+sessions, with average power of 102, 115 and 79 W. So only comparisons within one session count,
+and a single 10-question sweep resolves only large effects.
 
-On GPQA, J/token changes by -8%, -2%, -1% and +3% across the four configs, with no consistent
-direction. Two baseline sweeps of the same code agree within +-5% in J/token (+-12 W), so only the
-20% increase for DKV 1024 is clearly outside the noise. Sweep wall time does not separate the
-impls either (per-config differences of up to +-10% between the two baselines): a batch waits for
-its longest rollout (finding 5) and sampling is unseeded.
+So `nosync` makes steps 3-8% faster and has no measurable effect on GPU energy per token. Energy
+here is GPU energy only (Zeus on one GPU; host CPU not included).
 
-So `nosync` makes steps slightly faster but does not lower GPU energy; on math it probably raises
-it, because the GPU draws more power while running the same kernels. Energy here is GPU energy
-only (Zeus on one GPU; host CPU not included). Why power rises is not yet shown.
+## 10. CUDA graphs cut decode step time 3.5x and GPU energy per token by about half
+
+After `nosync` the step is still launch-bound (finding 4): ~1,700 kernels launched from Python
+keep the GPU busy ~37% of a ~30 ms step. Impl `cudagraph` (`cuda_graph.py`) records one decode
+step as a CUDA graph and replays it with a single launch. Prefill and the eviction step (every
+64 steps) run eagerly, and the graph is recorded again when the batch shrinks. Three things that
+a replay cannot do from Python are moved to the GPU or around the graph: the position written to
+the query buffer is a GPU tensor, the cache-length counters are advanced by the replay code, and
+decode steps pass no attention mask (the patched attention ignores it; building it reads a GPU
+value).
+
+**Profile** (`profiling_postreboot/`: all impls in one session; one question, steps 1100-1163):
+
+| Impl | Step ms | GPU busy | Launches / step | Syncs / step | Decode tokens/s |
+|---|---|---|---|---|---|
+| baseline | 31.5-32.5 | 36-37% | 1,661-1,705 | 33-34 | 248-256 |
+| nosync | 29.4-31.5 | 37-39% | 1,659-1,704 | 3-4 | 254-273 |
+| cudagraph | 8.6-9.5 | 93-98% | 45-88 | 2-3 | 890-932 |
+
+Ranges over the 8 configs (math and GPQA, VASE-ATTNV and VASE-DKV, budget 1024 and control).
+Speedup over baseline: 3.4-3.7x. The GPU's own busy time also falls (~11.6 to ~8.5 ms), which I
+expect comes from back-to-back kernels and the skipped mask construction; not isolated.
+
+**Same outputs:** teacher-forced logits identical to baseline (max |difference| 0, top-1 100%)
+in all 8 configs on 2 questions each, and graph replay equals eager execution bit for bit on a
+small model through evictions and a batch shrink (`tests/test_cuda_graph.py`).
+
+**Macro sweeps** (same settings as in finding 9, same session as the baseline):
+
+| Config | J/token baseline | J/token cudagraph | Change | Avg GPU power (W) |
+|---|---|---|---|---|
+| Math VASE-DKV 1024 | 0.578 | 0.222 | -62% | 78 -> 152 |
+| Math VASE-DKV control | 0.500 | 0.262 | -48% | 92 -> 164 |
+| Math VASE-ATTNV 1024 | 0.572 | 0.298 | -48% | 105 -> 181 |
+| Math VASE-ATTNV control | 0.465 | 0.259 | -44% | 79 -> 154 |
+| GPQA VASE-DKV 1024 | 0.418 | 0.213 | -49% | 89 -> 158 |
+| GPQA VASE-DKV control | 0.530 | 0.281 | -47% | 105 -> 177 |
+| GPQA VASE-ATTNV 1024 | 0.470 | 0.235 | -50% | 105 -> 176 |
+| GPQA VASE-ATTNV control | 0.489 | 0.278 | -43% | 88 -> 173 |
+
+The GPU draws about twice the power because it is now busy ~95% of the time, and each step takes
+3.5x less time, so energy per token falls by 43-62%. The sweep took 13 minutes instead of 45.
+Energy per correct answer falls by 36-74% (it also moves with the accuracy differences below).
+
+- Accuracy: math is 1-2.5 points lower than baseline in all four configs (77.5, 76.3, 77.5,
+  78.8% against 78.8, 78.8, 78.8, 81.3%); GPQA moves by -2.5 to +7.5 points. All within the
+  ~12-point standard error at 10 questions, but the math differences share a sign: check on the
+  full dataset.
+- Output length (mean tokens per rollout, 4 configs x 10 questions x 8 rollouts): math 3,310
+  baseline, 3,459 `nosync`, 3,337 `cudagraph`; GPQA 6,514, 6,409, 6,276. Differences from baseline
+  (paired by config and question, mean +- SE): math `nosync` +149 +- 100, `cudagraph` +27 +- 93;
+  GPQA `nosync` -105 +- 106, `cudagraph` -238 +- 90. The last one is 2.7 standard errors (3.7%
+  shorter) and one of four comparisons; the logits are identical, so I do not expect a real
+  difference. The full-dataset run will show.
+- The eviction saving against the control is not resolved at 10 questions: under `cudagraph`,
+  VASE-DKV is below its control on both tasks (math -15%, GPQA -24%), VASE-ATTNV on GPQA (-16%)
+  but above it on math (+15%).
+- Measured on Qwen3-0.6B with 8 rollouts per question; peak GPU memory is unchanged (2.7-3.3 GB).
+  Not tested on the larger Qwen3 models or GLM.
