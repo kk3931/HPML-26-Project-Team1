@@ -39,16 +39,18 @@ questions x 8 rollouts per config, the 4 configs VASE-ATTNV and VASE-DKV at budg
 no-eviction control, all three impls in one session; one A100-SXM4-40GB per config, 8 running at
 once; GPU energy from Zeus). Each row pools the 4 configs: accuracy is their mean; J per token and
 J per correct answer are total energy over total tokens / correct rollouts; power is total energy
-over total batch time; "batch time" is the batch times summed over the 4 configs.
+over total batch time; "batch time" is the batch times summed over the 4 configs. J per question
+is the energy of one question's 8 rollouts (one batch; `energy_per_batch_j` in `metrics.json`,
+`J/batch` in `aggregate_results.py`), averaged over the 40 questions.
 
-| Task | Impl | Accuracy | Tokens / rollout | J / token | J / correct | Avg GPU power | Batch time |
-|---|---|---|---|---|---|---|---|
-| Math (MATH-500) | baseline | 79.4% | 3,310 | 0.529 | 2,205 | 88 W | 106 min |
-| | nosync | 77.2% | 3,459 | 0.535 (+1%) | 2,396 (+9%) | 102 W | 97 min (0.91x) |
-| | cudagraph | 77.5% | 3,337 | 0.262 (-50%) | 1,129 (-49%) | 164 W | 29 min (0.27x) |
-| GPQA (diamond) | baseline | 9.1% | 6,514 | 0.475 | 34,115 | 97 W | 171 min |
-| | nosync | 11.6% | 6,410 | 0.470 (-1%) | 26,033 (-24%) | 97 W | 165 min (0.97x) |
-| | cudagraph | 11.3% | 6,276 | 0.250 (-47%) | 13,922 (-59%) | 171 W | 49 min (0.29x) |
+| Task | Impl | Accuracy | Tokens / rollout | J / token | J / question | J / correct | Avg GPU power | Batch time |
+|---|---|---|---|---|---|---|---|---|
+| Math (MATH-500) | baseline | 79.4% | 3,310 | 0.529 | 14.0 kJ | 2,205 | 88 W | 106 min |
+| | nosync | 77.2% | 3,459 | 0.535 (+1%) | 14.8 kJ | 2,396 (+9%) | 102 W | 97 min (0.91x) |
+| | cudagraph | 77.5% | 3,337 | 0.262 (-50%) | 7.0 kJ | 1,129 (-49%) | 164 W | 29 min (0.27x) |
+| GPQA (diamond) | baseline | 9.1% | 6,514 | 0.475 | 24.7 kJ | 34,115 | 97 W | 171 min |
+| | nosync | 11.6% | 6,410 | 0.470 (-1%) | 24.1 kJ | 26,033 (-24%) | 97 W | 165 min (0.97x) |
+| | cudagraph | 11.3% | 6,276 | 0.250 (-47%) | 12.5 kJ | 13,922 (-59%) | 171 W | 49 min (0.29x) |
 
 Accuracy differences are within the ~12-point standard error at 10 questions (finding 6), and
 GPQA J per correct answer rests on 7-9 correct rollouts out of 80 per config; read the J per token

@@ -49,7 +49,7 @@ python data/livecodebench/download_tests.py  # test data lands in data/livecodeb
 python aggregate_results.py results/{task_name}/{model_name}/max_tokens_{N}/n_{questions}
 ```
 
-Prints one row per impl and config: accuracy, length and, with `--zeus`, GPU energy (J per token, J per correct answer, average power).
+Prints one row per impl and config: accuracy, length and, with `--zeus`, GPU energy (J per token, J per question, J per correct answer, average power). A question is one batch of 8 rollouts (`J/batch`).
 
 See [results.md](tables/results.md) for VaSE's main results and [tables/](tables/) for full results.
 

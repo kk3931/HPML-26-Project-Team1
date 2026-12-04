@@ -800,3 +800,19 @@ backed by profiles, an output-equivalence check, and macro sweeps on math and GP
   sampling vs. baseline), `profiling/compare.py` (`profiling/RESULTS.md`). Method in
   `profiling/README.md`. Replaces the first-pass `prof_check.py` and its traces (removed).
 - `Findings.md`: report- / demo-ready findings with evidence.
+
+### `nosync`, `cudagraph`, and a driver update
+
+- `nosync` (profile + sweeps): 3-8% faster steps, no change in GPU energy per token against a
+  same-session baseline. `cudagraph` (`cuda_graph.py`): 3.4-3.7x faster steps, GPU energy per
+  token -43% to -62%, logits bit-identical; the saving is the idle-power floor
+  (`profiling/energy_decode.py`). Evidence in `Findings.md` (findings 9 and 10).
+- The GPU machine's NVIDIA driver and kernel were updated between the first sweeps and the
+  `cudagraph` work (580.178 -> 580.196, 7.0.0-1017 -> 1018); the same baseline code then ran 3.5%
+  faster, and baseline J per token varies up to 30% between sessions. All impl comparisons are now
+  within one session: `results_postreboot/`, `profiling_postreboot/` (`RESULTS_ROOT`,
+  `PROFILE_ROOT` in `profiling/run_impl.sh`). The NVIDIA packages are held to keep the state fixed.
+- `vase.py` is single-GPU and defaults to `--impl cudagraph` (dense runs as `nosync`); README and
+  `requirements.txt` describe a full-dataset run with energy. `run_impl.sh` sweeps run one job per
+  config on its own GPU.
+
