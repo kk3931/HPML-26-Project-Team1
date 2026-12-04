@@ -8,6 +8,7 @@ against `baseline`, a comparison table and sweeps with energy. Definitions of ea
 |---|---|
 | `run_impl.sh` | all evidence for one impl against baseline (see Run) |
 | `profile_decode.py` | timing + Perfetto traces for one (impl, task, config) |
+| `energy_decode.py` | GPU energy per decode step for several impls, interleaved on one GPU |
 | `check_equivalence.py` | same outputs as baseline: teacher-forced logits + seeded sampling |
 | `compare.py` | `RESULTS.md`: one table per task, a row per (config, impl), speedup vs. baseline |
 | `device.txt` | cuda-samples `deviceQuery` output for the GPU box |

@@ -34,9 +34,30 @@ need (standard error ~12 points at 10 questions, finding 6).
 Findings 1, 2, 9 and 10 measure the levels; 3-5 and 8 describe the overheads and measurement;
 6 and 7 bound what the current sweeps can claim.
 
+**Summary of the 10-question sweeps** (`results_postreboot/`; Qwen3-0.6B, `max_tokens` 8192, 10
+questions x 8 rollouts per config, the 4 configs VASE-ATTNV and VASE-DKV at budget 1024 and as
+no-eviction control, all three impls in one session; one A100-SXM4-40GB per config, 8 running at
+once; GPU energy from Zeus). Each row pools the 4 configs: accuracy is their mean; J per token and
+J per correct answer are total energy over total tokens / correct rollouts; power is total energy
+over total batch time; "batch time" is the batch times summed over the 4 configs.
+
+| Task | Impl | Accuracy | Tokens / rollout | J / token | J / correct | Avg GPU power | Batch time |
+|---|---|---|---|---|---|---|---|
+| Math (MATH-500) | baseline | 79.4% | 3,310 | 0.529 | 2,205 | 88 W | 106 min |
+| | nosync | 77.2% | 3,459 | 0.535 (+1%) | 2,396 (+9%) | 102 W | 97 min (0.91x) |
+| | cudagraph | 77.5% | 3,337 | 0.262 (-50%) | 1,129 (-49%) | 164 W | 29 min (0.27x) |
+| GPQA (diamond) | baseline | 9.1% | 6,514 | 0.475 | 34,115 | 97 W | 171 min |
+| | nosync | 11.6% | 6,410 | 0.470 (-1%) | 26,033 (-24%) | 97 W | 165 min (0.97x) |
+| | cudagraph | 11.3% | 6,276 | 0.250 (-47%) | 13,922 (-59%) | 171 W | 49 min (0.29x) |
+
+Accuracy differences are within the ~12-point standard error at 10 questions (finding 6), and
+GPQA J per correct answer rests on 7-9 correct rollouts out of 80 per config; read the J per token
+column. `cudagraph` roughly halves GPU energy per token on both tasks and runs 3.4-3.7x faster;
+`nosync` changes neither energy nor (beyond ~5-10%) time.
+
 ## Measurement methods
 
-Four kinds of runs, each answering a different question. All use Qwen3-0.6B, 8 rollouts per
+Five kinds of runs, each answering a different question. All use Qwen3-0.6B, 8 rollouts per
 question, and two eviction methods (VASE-ATTNV, VASE-DKV) at budget 1024 plus the no-eviction
 control (budget = `max_tokens`).
 
@@ -46,6 +67,7 @@ control (budget = `max_tokens`).
 | Equivalence | Does an impl compute the same thing as baseline? | 2 (questions 0, 1) | yes | logit differences against baseline, token agreement | `profiling/check_equivalence.py` |
 | Macro sweep | Does the impl change accuracy or GPU energy in real use? | 10 (the first 10) | yes | accuracy, GPU energy (J per token, J per correct answer), wall time | `vase.py --n_examples 10 --zeus` |
 | Full sweep | Same as the macro sweep, with enough questions for accuracy claims | all (500 math, 198 GPQA) | yes | same as the macro sweep | `vase.py --zeus` |
+| Energy per step | Where does an impl's energy saving come from? | 1 (question 0) | no | GPU energy, time and power over 256 decode steps; idle power | `profiling/energy_decode.py` |
 
 **Profile.** Generates 1,536 tokens for 8 rollouts of one question and ignores EOS, so every impl
 does identical work in every step and the rows never leave the batch. Step time is measured with
@@ -63,6 +85,11 @@ the step after the first rollout finishes, then differ because the impls shrink 
 different steps and so consume the random numbers differently (a sampling difference, not a
 numerical one). Exactness holds or fails, so two questions that exercise graph replay, eviction
 and batch shrinking are enough.
+
+**Energy per step.** The profile's setup (one question, 8 rollouts, EOS ignored, fixed seed) with
+a Zeus window over decode steps 1100-1355. The impls run interleaved in one process on one GPU,
+in a rotated order each of 3 rounds, after one untimed warmup generation per impl; idle power is
+measured for 15 s before and after.
 
 **Macro and full sweeps.** Real generation: sampling unseeded, up to `max_tokens` 8192, stopping
 at EOS, with GPU energy from Zeus on the GPU that runs the batch. The outcomes (accuracy, energy
@@ -295,3 +322,50 @@ Energy per correct answer falls by 36-74% (it also moves with the accuracy diffe
   but above it on math (+15%).
 - Measured on Qwen3-0.6B with 8 rollouts per question; peak GPU memory is unchanged (2.7-3.3 GB).
   Not tested on the larger Qwen3 models or GLM.
+
+### Where the energy saving comes from
+
+The profile shows `cudagraph` does the same kernels (GPU busy time ~11.6 -> ~8.5 ms) in 3.5x less
+time, yet energy falls by about half. To attribute it, GPU energy was measured per decode step
+(`profiling/energy_decode.py`, `profiling_postreboot/energy/`):
+
+- **Model and hardware:** Qwen3-0.6B, bf16, flash-attention 2.8.3; one NVIDIA A100-SXM4-40GB per
+  config, 8 configs running at once; driver 580.196.07, kernel 7.0.0-1018-aws, torch 2.4.1,
+  transformers 5.0.0, Zeus 0.16.0 (NVML energy counter; the window synchronizes the GPU at both
+  ends).
+- **Workload:** question 0 of MATH-500 (71-token prompt) and of GPQA diamond (125-token prompt),
+  expanded to 8 rollouts, sampled with a fixed seed, EOS ignored so every impl does identical work;
+  1,357 new tokens. Eviction cache with residual 64; budget 1024 (VASE-ATTNV with 256 large-value
+  tokens, smoothing on; VASE-DKV) and a control with a budget above prompt + generation (1,472).
+- **Measurement:** energy over decode steps 1100-1355 (256 steps; the budget-1024 window holds 4
+  evictions), 3 rounds with the impls interleaved and rotated, after one warmup generation per
+  impl. Idle power: 15 s with no work, before and after (59-84 W, mean 66 W; the reading rises by
+  1-10 W over the run as the GPU warms).
+
+Pooled over the 8 configs (math and GPQA, 4 configs each; sd over rounds within a config is
+0.01-0.10 J):
+
+| Impl | Time / step | GPU power | Energy / step | idle power x time | above idle |
+|---|---|---|---|---|---|
+| baseline | 34.7 ms | 86 W | 2.97 J | 2.27 J | 0.70 J |
+| nosync | 32.6 ms | 93 W | 3.02 J | 2.13 J | 0.88 J |
+| cudagraph | 9.0 ms | 153 W | 1.38 J | 0.59 J | 0.79 J |
+
+"idle power x time" uses each config's own measured idle power; "above idle" is the rest. Per
+config, baseline takes 2.59-3.83 J/step at 71-112 W and `cudagraph` 1.26-1.61 J/step at 142-170 W
+(a step carries 8 rows, so 0.37 and 0.17 J per token, in line with the sweeps' -43% to -62%).
+
+- **The saving is the idle floor.** Of the 1.59 J/step saved (-54%), the idle-power term accounts
+  for 1.68 J and the part above idle rises by 0.09 J. The work itself (0.7-0.9 J/step) does not
+  get cheaper; the GPU stops spending ~66 W of floor power during the ~25 ms per step it used to
+  wait for the CPU. With a lower floor of 50 W, the floor still carries 58% of baseline energy
+  and 1.28 of the 1.59 J saved; at 60 W, 1.54 J.
+- **`nosync` saves time but not energy:** its floor term falls by 0.14 J (6% shorter steps) while
+  the part above idle rises by 0.18 J (the GPU draws 7 W more once the CPU stays ahead), so
+  energy per step is unchanged.
+- **Limits:** the floor is an estimate. The idle reading depends on temperature and possibly on
+  the 7 neighbouring GPUs being busy, and a GPU waiting inside the decode loop may draw more than a GPU
+  with no process. Zeus step times are wall-clock between two synchronizations and run 5-10% above
+  the CUDA-event times of the profile table (math VASE-ATTNV control: 42.8 ms for baseline against
+  32.5 ms in the profile; not explained). One question per dataset; GPU energy only (the CPU,
+  busy launching kernels in the baseline, is not measured).
