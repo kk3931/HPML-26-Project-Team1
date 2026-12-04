@@ -108,7 +108,9 @@ step_aggregate() {
   for task in $TASKS; do
     # n_{questions} is N_EXAMPLES, or the task size when that is smaller (full run: 198 for GPQA)
     for dir in "$RESULTS_ROOT/$task/$model_name/max_tokens_$MAX_TOKENS"/n_*; do
-      $PYTHON aggregate_results.py "$dir" | tee "$LOG_DIR/aggregate_${task}_$(basename "$dir").txt"
+      [ -d "$dir" ] || { echo "  FAILED: no results under $dir"; FAILED=1; continue; }
+      $PYTHON aggregate_results.py "$dir" | tee "$LOG_DIR/aggregate_${task}_$(basename "$dir").txt" \
+        || { echo "  FAILED: aggregate $dir"; FAILED=1; }
     done
   done
 }
