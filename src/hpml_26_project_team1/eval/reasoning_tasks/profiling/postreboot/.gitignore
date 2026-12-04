@@ -1,0 +1,2 @@
+# Perfetto traces (344 MB for the three impls) stay out of git; summaries are tracked
+*.json.gz
