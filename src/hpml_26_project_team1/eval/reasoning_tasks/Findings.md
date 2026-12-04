@@ -22,7 +22,7 @@ measured as energy per correct answer at equal accuracy (math and GPQA):
 | Level | What changes | Status |
 |---|---|---|
 | Cache implementation | dense `DynamicCache` -> pre-allocated cache + fused attention (no-eviction control) | measured: -37% J per correct answer on math (finding 1) |
-| `nosync` | remove per-step CPU-GPU synchronizations (finding 9) | running |
+| `nosync` | remove per-step CPU-GPU synchronizations (finding 9) | measured: step time 1.01-1.08x faster, GPU energy per token not lower (+4 to +20% on math, no clear change on GPQA) |
 | `cudagraph` | remove per-step kernel-launch overhead (CUDA graphs) | planned, if the `nosync` profiles show launch overhead still dominates |
 | Eviction algorithm | control -> VASE-ATTNV / VASE-DKV at a budget | measured on baseline code: -10 to -23% (DKV, finding 2); to re-measure on each optimized level |
 
@@ -169,9 +169,33 @@ attention-mask check (`masking_utils.flash_attention_mask`, run because the loop
 `attention_mask` that the patched attention does not use), the top-p sampler
 (`logits_process.py`), and ~2.5 per step from code outside the harness and transformers.
 
-Preliminary, from a short functional test (math question 0, VASE-ATTNV, budget 128, 300 new
-tokens, 1 timing run): synchronizations 33.9 -> 3.8 per step, step time 31.9 -> 30.8 ms (-3.6%),
-GPU busy 10.7 ms (~35% of the step), ~1700 kernel launches per step; teacher-forced logits
-identical to baseline (max |difference| 0, top-1 agreement 100%). The small speedup indicates
-CPU-side launch overhead, not waiting, dominates the step; the full profile (budget 1024, 1536
-tokens, 3 runs, both tasks) is pending.
+**Results** (steady window = decode steps 1100-1163, budget 1024 and no-eviction control, 3 timing
+runs; `profiling/RESULTS.md`):
+
+- Synchronizations per step 33-34 -> 3.1-4.0; kernel launches (~1,700 per step) and GPU busy time
+  (~11.5 ms) unchanged.
+- Step time 1.01-1.08x faster (math: 33.2 -> 30.9 ms for VASE-ATTNV at budget 1024; 31.0 -> 30.8 ms
+  for the DKV control). GPU busy stays ~37% of the step: the CPU still launches every kernel one
+  by one, so the step is launch-bound, not wait-bound (finding 4).
+- Teacher-forced logits identical to baseline (max |difference| 0, top-1 agreement 100%) on 2
+  questions per config.
+
+**Macro sweeps** (10 questions x 8 rollouts, `max_tokens` 8192, budgets 1024 and 8192), against a
+baseline sweep run in the same period (`baseline_recheck`):
+
+| Math | J/token baseline_recheck -> nosync | Avg GPU power (W) |
+|---|---|---|
+| VASE-DKV 1024 | 0.546 -> 0.655 (+20%) | 97 -> 115 |
+| VASE-DKV 8192 | 0.657 -> 0.701 (+7%) | 107 -> 139 |
+| VASE-ATTNV 1024 | 0.601 -> 0.651 (+8%) | 101 -> 117 |
+| VASE-ATTNV 8192 | 0.639 -> 0.663 (+4%) | 115 -> 122 |
+
+On GPQA, J/token changes by -8%, -2%, -1% and +3% across the four configs, with no consistent
+direction. Two baseline sweeps of the same code agree within +-5% in J/token (+-12 W), so only the
+20% increase for DKV 1024 is clearly outside the noise. Sweep wall time does not separate the
+impls either (per-config differences of up to +-10% between the two baselines): a batch waits for
+its longest rollout (finding 5) and sampling is unseeded.
+
+So `nosync` makes steps slightly faster but does not lower GPU energy; on math it probably raises
+it, because the GPU draws more power while running the same kernels. Energy here is GPU energy
+only (Zeus on one GPU; host CPU not included). Why power rises is not yet shown.
