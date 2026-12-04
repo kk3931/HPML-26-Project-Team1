@@ -5,7 +5,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from plot import accuracy_se, load_results, main  # noqa: E402
+from plot import accuracy_se, curve, kv_stats, load_results, main  # noqa: E402
 
 
 def write_config(root, method, budget=None, max_tokens=4096, task="math", acc=0.5, energy=True,
@@ -24,6 +24,7 @@ def write_config(root, method, budget=None, max_tokens=4096, task="math", acc=0.
          "prefill": {"time_s": 0.1, "gpu_energy_j": 5.0}, "decode": {"time_s": 9.9, "gpu_energy_j": 990.0}}
     with open(os.path.join(d, "metrics.json"), "w") as f:
         json.dump({"acc_mean": acc, "n_examples": len(correct), "total_run": 2,
+                   "avg_generate_len": 55.0, "total_time_s": 20.0,
                    "energy": {"j_per_correct": 400.0, "j_per_token": 0.5, "energy_per_batch_j": 1000.0}
                    if energy else None}, f)
     with open(os.path.join(d, "per_question.jsonl"), "w") as f:
@@ -61,7 +62,10 @@ def test_load_results_skips_unfinished_configs(tmp_path):
     assert [r["method"] for r in load_results(str(tmp_path))] == ["dense"]
 
 
-def test_main_writes_one_figure_set_per_model_and_max_tokens(tmp_path):
+FIGURES = ("acc_vs_ratio", "jcorrect_vs_ratio", "acc_vs_jcorrect", "key_metrics", "dense_vs_control")
+
+
+def test_main_writes_the_five_figures_per_model_and_max_tokens(tmp_path):
     for mt in (4096, 8192):
         write_config(str(tmp_path), "dense", max_tokens=mt)
         write_config(str(tmp_path), "range_sink_sample_attn", budget=512, max_tokens=mt)
@@ -71,17 +75,75 @@ def test_main_writes_one_figure_set_per_model_and_max_tokens(tmp_path):
     main(["--results", str(tmp_path), "--out", str(tmp_path / "fig")])
 
     assert sorted(os.listdir(tmp_path / "fig")) == sorted(
-        f"Qwen3-0.6B__max_tokens_{mt}__n_2__baseline__{kind}.png"
-        for mt in (4096, 8192) for kind in ("budget_sweep", "acc_vs_energy", "decode_cost"))
+        f"Qwen3-0.6B__max_tokens_{mt}__n_2__baseline__{kind}.png" for mt in (4096, 8192) for kind in FIGURES)
 
 
-def test_main_without_energy_writes_only_budget_sweep(tmp_path):
+def test_main_without_energy_writes_no_figures(tmp_path, capsys):
     write_config(str(tmp_path), "dense", energy=False)
     write_config(str(tmp_path), "range_sink_sample_attn", budget=512, energy=False)
 
     main(["--results", str(tmp_path), "--out", str(tmp_path / "fig")])
 
-    assert os.listdir(tmp_path / "fig") == ["Qwen3-0.6B__max_tokens_4096__n_2__baseline__budget_sweep.png"]
+    assert os.listdir(tmp_path / "fig") == []
+    assert "needs runs made with --zeus" in capsys.readouterr().out
+
+
+def write_lengths(path, gen_lens, prefill_tokens=20):
+    """per_question.jsonl with one question whose rollouts generated gen_lens tokens."""
+    with open(path, "w") as f:
+        f.write(json.dumps({"question": 0, "correct": [True] * len(gen_lens), "generate_len": gen_lens,
+                            "energy": {"prefill_tokens": prefill_tokens}}) + "\n")
+
+
+def test_kv_stats_counts_entries_removed_by_eviction(tmp_path):
+    path = str(tmp_path / "per_question.jsonl")
+    write_lengths(path, [300, 50])  # prompt 10 each: caches of 309 and 59 entries
+
+    ratio, peak = kv_stats(path, budget=128, residual=64)
+
+    # 309 entries pass 192 and 256: two evictions of 64; 59 entries never evict
+    assert ratio == pytest.approx(100 * 128 / (309 + 59))
+    assert peak == pytest.approx((192 + 59) / 2)  # a cache never holds more than budget + residual
+
+
+def test_kv_stats_control_and_dense_remove_nothing(tmp_path):
+    path = str(tmp_path / "per_question.jsonl")
+    write_lengths(path, [300, 50])
+
+    assert kv_stats(path, budget=4096, residual=64) == (0.0, pytest.approx((309 + 59) / 2))
+    assert kv_stats(path, budget=None, residual=64) == (0.0, pytest.approx((309 + 59) / 2))
+
+
+def test_kv_stats_needs_energy_records(tmp_path):
+    path = str(tmp_path / "per_question.jsonl")
+    with open(path, "w") as f:
+        f.write(json.dumps({"question": 0, "correct": [True], "generate_len": [50], "energy": None}) + "\n")
+
+    assert kv_stats(path, budget=128, residual=64) == (None, None)
+
+
+def test_load_results_adds_ratio_cache_size_tokens_and_time(tmp_path):
+    d = write_config(str(tmp_path), "range_sink_sample_attn", budget=64)
+    write_lengths(os.path.join(d, "per_question.jsonl"), [300, 50])
+
+    (r,) = load_results(str(tmp_path))
+
+    assert r["eviction_ratio"] == pytest.approx(100 * 192 / (309 + 59))   # 309 entries: three evictions
+    assert r["cache_mb"] == pytest.approx((128 + 59) / 2 * 114688 / 1e6)  # Qwen3-0.6B: 114,688 B per token
+    assert r["tokens"] == 55.0 and r["time_per_question_s"] == 10.0 and r["trial"] == 0
+
+
+def test_curve_averages_trials_and_reports_their_spread(tmp_path):
+    for trial, acc in (("t1", 0.4), ("t2", 0.6)):
+        d = write_config(str(tmp_path / trial), "range_sink_sample_attn", budget=64, acc=acc)
+        write_lengths(os.path.join(d, "per_question.jsonl"), [300, 50])
+
+    recs = load_results([str(tmp_path / "t1"), str(tmp_path / "t2")])
+    (pt,) = curve(recs, "math", "range_sink_sample_attn", lambda r: r["eviction_ratio"], lambda r: r["acc"])
+
+    assert {r["trial"] for r in recs} == {0, 1}
+    assert pt["y"] == pytest.approx(0.5) and pt["err"] == pytest.approx(0.1414, abs=1e-4)
+    assert len(pt["ys"]) == 2
 
 
 def test_task_title_shows_questions_and_rollouts():

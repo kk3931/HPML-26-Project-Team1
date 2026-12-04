@@ -65,6 +65,8 @@ def run_spec(record, results_root):
 
     summary = {k: v for k, v in metrics.items() if k != "energy"}
     summary["acc_se"] = record["acc_se"]
+    summary["eviction_ratio"] = record["eviction_ratio"]  # % of KV entries removed (plot.py)
+    summary["peak_kv_cache_mb_per_rollout"] = record["cache_mb"]
     for k, v in (metrics.get("energy") or {}).items():
         summary[f"energy/{k}"] = v
 

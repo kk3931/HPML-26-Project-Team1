@@ -1,27 +1,32 @@
 #!/usr/bin/env python3
-"""Plot vase.py sweep results: accuracy and energy across budgets, tasks, and methods.
+"""Plot vase.py sweep results against the eviction ratio.
 
 Reads every finished config under --results (dirs with config.json + metrics.json, as
-written by vase.py) and writes, per (model, max_tokens):
+written by vase.py) and writes, per (model, max_tokens, questions, impl):
 
-    {model}__max_tokens_{N}__n_{Q}__{impl}__budget_sweep.png    accuracy, J/correct, J/token vs. budget (per task)
-    {model}__max_tokens_{N}__n_{Q}__{impl}__acc_vs_energy.png   accuracy vs. energy per question (per task)
-    {model}__max_tokens_{N}__n_{Q}__{impl}__decode_cost.png     decode J/token vs. sequence length per question
+    {group}__acc_vs_ratio.png        accuracy vs. eviction ratio
+    {group}__jcorrect_vs_ratio.png   GPU energy per correct answer vs. eviction ratio
+    {group}__acc_vs_jcorrect.png     accuracy vs. energy per correct answer, one point per trial
+    {group}__key_metrics.png         peak KV cache, energy per question, generated tokens,
+                                     time per question, energy per token vs. eviction ratio
+    {group}__dense_vs_control.png    dense (HF cache) against each method's no-eviction control
 
-Q is the number of questions per config and impl the decode-loop optimization (impls.py), so
-pilot and full runs, and different impls, never share a figure.
-
-The eviction point at budget = max_tokens is the no-eviction control; dense (HF DynamicCache)
-is a dashed line. Accuracy error bars are standard errors over questions. Energy panels need
-runs made with --zeus. Configs still running (no metrics.json) are skipped.
+Eviction ratio: share of the KV entries created during generation that eviction removed
+(token-weighted over rollouts), computed from per_question.jsonl (needs runs with --zeus: the
+prompt length comes from the energy record). The control (budget = max_tokens) is 0% and is the
+baseline of every curve; dense is only compared with the control. Several --results folders are
+trials of the same sweep: curves show their mean, error bars the standard deviation over trials,
+and the trials' raw points are drawn faintly; with one trial, accuracy error bars are standard
+errors over questions. Energy panels need --zeus. Configs still running are skipped.
 
     python plot.py                        # all of results/, figures to results/figures/
-    python plot.py --results results/math/Qwen3-0.6B/max_tokens_8192/n_10
+    python plot.py --results run1 run2 run3 --out figures
 """
 import argparse
 import json
 import math
 import os
+import statistics
 from collections import defaultdict
 
 HARNESS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -38,8 +43,9 @@ METHOD_LABELS = {  # paper names, see vase.py
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--results", default=os.path.join(HARNESS_DIR, "results"), help="directory to search for configs")
-    p.add_argument("--out", default=None, help="output directory; default: {results}/figures")
+    p.add_argument("--results", nargs="+", default=[os.path.join(HARNESS_DIR, "results")],
+                   help="directories to search for configs; each is one trial of the same sweep")
+    p.add_argument("--out", default=None, help="output directory; default: {first results dir}/figures")
     return p.parse_args(argv)
 
 
@@ -62,9 +68,51 @@ def accuracy_se(per_question_path):
     return math.sqrt(sum((m - mu) ** 2 for m in means) / (len(means) - 1) / len(means))
 
 
-def load_results(root):
-    """One record per finished config under root."""
+RESIDUAL = 64  # entries removed by each eviction (vase.py --residual_length default)
+# bytes of KV cache per token: K and V x layers x KV heads x head dim x 2 (bf16); add models here
+KV_BYTES_PER_TOKEN = {"Qwen3-0.6B": 2 * 28 * 8 * 128 * 2}
+
+
+def kv_stats(per_question_path, budget, residual=RESIDUAL):
+    """(eviction ratio in %, mean peak cache entries per rollout) from per_question.jsonl, or
+    (None, None) without energy records (the prompt length is prefill_tokens / rollouts).
+
+    A rollout of n cache entries evicts `residual` of them each time the cache passes
+    budget + residual, so it has removed residual * ((n - budget) // residual) at its end; its
+    cache never holds more than budget + residual. Dense (budget None) removes nothing."""
+    created = removed = peak = rollouts = 0
+    with open(per_question_path) as f:
+        for line in f:
+            row = json.loads(line)
+            e = row.get("energy")
+            if not e:
+                return None, None
+            prompt = e["prefill_tokens"] // len(row["generate_len"])
+            for gen in row["generate_len"]:
+                n = prompt + gen - 1  # the last sampled token is never written to the cache
+                created += n
+                rollouts += 1
+                if budget is None:
+                    peak += n
+                else:
+                    removed += residual * ((n - budget) // residual) if n >= budget + residual else 0
+                    peak += min(n, budget + residual)
+    return 100 * removed / created, peak / rollouts
+
+
+def load_results(roots):
+    """One record per finished config under each root (a str or a list of trial folders)."""
     records, skipped = [], 0
+    roots = [roots] if isinstance(roots, str) else roots
+    for trial, root in enumerate(roots):
+        skipped += _load_root(root, trial, records)
+    if skipped:
+        print(f"skipped {skipped} config(s) without metrics.json (still running or failed)")
+    return records
+
+
+def _load_root(root, trial, records):
+    skipped = 0
     for dirpath, _, files in os.walk(root):
         if "config.json" not in files:
             continue
@@ -81,7 +129,16 @@ def load_results(root):
         budget = cli_value(cli, "--token_budget")
         budget = int(budget) if budget is not None else None
         pq = os.path.join(dirpath, "per_question.jsonl")
+        residual = int(cli_value(cli, "--residual_length") or RESIDUAL)
+        ratio, peak_entries = kv_stats(pq, budget, residual) if os.path.exists(pq) else (None, None)
+        model = os.path.basename(params["model"].rstrip("/"))
+        bytes_per_token = KV_BYTES_PER_TOKEN.get(model)
         records.append({
+            "trial": trial,
+            "eviction_ratio": ratio,
+            "cache_mb": peak_entries * bytes_per_token / 1e6 if peak_entries and bytes_per_token else None,
+            "tokens": metrics.get("avg_generate_len"),
+            "time_per_question_s": metrics["total_time_s"] / metrics["n_examples"] if "total_time_s" in metrics else None,
             "dir": dirpath,
             "task": params["task"],
             "model": os.path.basename(params["model"].rstrip("/")),
@@ -97,9 +154,7 @@ def load_results(root):
             "gpu": provenance.get("gpu"),
             "energy": metrics["energy"],
         })
-    if skipped:
-        print(f"skipped {skipped} config(s) without metrics.json (still running or failed)")
-    return records
+    return skipped
 
 
 def energy(record, key):
@@ -174,113 +229,124 @@ def finish(fig, records, max_tokens, note, path, plt):
     plt.close(fig)
 
 
-def plot_budget_sweep(records, tasks, max_tokens, path, plt):
-    metrics = [("Accuracy", lambda r: r["acc"]),
-               ("Energy per correct (J)", lambda r: energy(r, "j_per_correct")),
-               ("Energy per token (J)", lambda r: energy(r, "j_per_token"))]
-    fig, axes = plt.subplots(len(metrics), len(tasks), figsize=(4.2 * len(tasks), 3.2 * len(metrics)),
+def curve(records, task, method, xget, yget, use_se=False):
+    """Points of one curve: the (task, method) configs, one point per budget. Each point holds
+    the mean over trials; err is the sd over trials, or with a single trial (use_se) the
+    standard error over questions."""
+    by_budget = defaultdict(list)
+    for r in records:
+        if r["task"] == task and r["method"] == method and xget(r) is not None and yget(r) is not None:
+            by_budget[r["budget"]].append(r)
+    points = []
+    for budget, rs in by_budget.items():
+        xs, ys = [xget(r) for r in rs], [yget(r) for r in rs]
+        err = statistics.stdev(ys) if len(rs) > 1 else (rs[0]["acc_se"] if use_se else None)
+        points.append({"budget": budget, "x": statistics.mean(xs), "y": statistics.mean(ys), "err": err,
+                       "xs": xs, "ys": ys, "control": rs[0]["is_control"]})
+    return sorted(points, key=lambda pt: pt["x"])
+
+
+def method_colors(records):
+    return {m: f"C{i}" for i, m in enumerate(method_order({r["method"] for r in records if r["method"] != "dense"}))}
+
+
+def ratio(r):
+    return r["eviction_ratio"]
+
+
+def plot_vs_ratio(records, tasks, max_tokens, path, plt, metrics, note):
+    """metrics: [(label, getter, is_accuracy)]; one row per metric, one column per task."""
+    fig, axes = plt.subplots(len(metrics), len(tasks), figsize=(4.4 * len(tasks), 2.9 * len(metrics)),
                              squeeze=False, layout="constrained", sharex="col")
-    methods = method_order({r["method"] for r in records if r["method"] != "dense"})
-    colors = {m: f"C{i}" for i, m in enumerate(methods)}
+    colors = method_colors(records)
     for col, task in enumerate(tasks):
-        rs = [r for r in records if r["task"] == task]
-        dense = next((r for r in rs if r["method"] == "dense"), None)
-        budgets = sorted({r["budget"] for r in rs if r["budget"] is not None})
-        for row, (name, get) in enumerate(metrics):
+        for row, (name, get, is_acc) in enumerate(metrics):
             ax = axes[row][col]
-            if dense and get(dense) is not None:
-                ax.axhline(get(dense), color="k", ls="--", lw=1, label=METHOD_LABELS["dense"])
-                if row == 0 and dense["acc_se"]:
-                    ax.axhspan(dense["acc"] - dense["acc_se"], dense["acc"] + dense["acc_se"], color="k", alpha=0.08)
-            for m in methods:
-                pts = sorted((r for r in rs if r["method"] == m and get(r) is not None), key=lambda r: r["budget"])
+            for m, color in colors.items():
+                pts = curve(records, task, m, ratio, get, use_se=is_acc)
                 if not pts:
                     continue
-                xs, ys = [r["budget"] for r in pts], [get(r) for r in pts]
-                err = [r["acc_se"] or 0 for r in pts] if row == 0 else None
-                ax.errorbar(xs, ys, yerr=err, marker="o", color=colors[m], capsize=3, label=METHOD_LABELS.get(m, m))
-                for r in pts:  # hollow marker = no-eviction control
-                    if r["is_control"]:
-                        ax.plot(r["budget"], get(r), marker="o", ms=11, mfc="none", mec=colors[m])
-            ax.set_xscale("log", base=2)
-            if budgets:
-                ax.set_xticks(budgets)
-                ax.set_xticklabels([f"{b}\n(no evict)" if b >= max_tokens else str(b) for b in budgets])
+                ax.errorbar([pt["x"] for pt in pts], [pt["y"] for pt in pts], yerr=[pt["err"] or 0 for pt in pts],
+                            marker="o", color=color, capsize=3, label=METHOD_LABELS.get(m, m))
+                for pt in pts:
+                    if len(pt["xs"]) > 1:  # raw trials
+                        ax.scatter(pt["xs"], pt["ys"], s=9, color=color, alpha=0.3)
+                    if pt["control"]:  # hollow ring = no-eviction control (0%)
+                        ax.plot(pt["x"], pt["y"], marker="o", ms=11, mfc="none", mec=color)
             ax.grid(alpha=0.3)
             if row == 0:
                 ax.set_title(task_title(records, task), fontsize=9)
             if col == 0:
                 ax.set_ylabel(name)
             if row == len(metrics) - 1:
-                ax.set_xlabel("token budget")
+                ax.set_xlabel("eviction ratio (% of KV entries removed)")
     axes[0][0].legend(fontsize=8)
-    finish(fig, records, max_tokens,
-           "accuracy error bars: standard error over questions; circled = no-eviction control "
-           "(budget = max_tokens)", path, plt)
+    finish(fig, records, max_tokens, note, path, plt)
 
 
-def plot_acc_vs_energy(records, tasks, max_tokens, path, plt):
-    fig, axes = plt.subplots(1, len(tasks), figsize=(4.5 * len(tasks), 3.8), squeeze=False, layout="constrained")
-    methods = method_order({r["method"] for r in records})
-    colors = {m: ("k" if m == "dense" else f"C{i}") for i, m in enumerate(m for m in methods if m != "dense")}
-    colors["dense"] = "k"
+ACCURACY = ("Accuracy", lambda r: r["acc"], True)
+J_PER_CORRECT = ("Energy per correct answer (J)", lambda r: energy(r, "j_per_correct"), False)
+KEY_METRICS = [
+    ("Peak KV cache per rollout (MB)", lambda r: r["cache_mb"], False),
+    ("Energy per question (kJ)", lambda r: energy(r, "energy_per_batch_j") / 1e3 if energy(r, "energy_per_batch_j") else None, False),
+    ("Generated tokens per rollout", lambda r: r["tokens"], False),
+    ("Time per question (s)", lambda r: r["time_per_question_s"], False),
+    ("Energy per token (J)", lambda r: energy(r, "j_per_token"), False),
+]
+NOTE_RATIO = ("hollow ring = no-eviction control (0%), the baseline of each method; error bars: standard "
+              "error over questions (one trial) or standard deviation over trials")
+
+
+def plot_acc_vs_jcorrect(records, tasks, max_tokens, path, plt):
+    fig, axes = plt.subplots(1, len(tasks), figsize=(4.6 * len(tasks), 3.9), squeeze=False, layout="constrained")
+    colors = method_colors(records)
     for col, task in enumerate(tasks):
         ax = axes[0][col]
         labels = []  # (text, x, y, color), placed after all points are drawn
-        for m in methods:
-            pts = [r for r in records if r["task"] == task and r["method"] == m and r["energy"]]
+        for m, color in colors.items():
+            pts = curve(records, task, m, lambda r: energy(r, "j_per_correct"), lambda r: r["acc"], use_se=True)
             if not pts:
                 continue
-            ax.errorbar([energy(r, "energy_per_batch_j") / 1e3 for r in pts], [r["acc"] for r in pts],
-                        yerr=[r["acc_se"] or 0 for r in pts], fmt="*" if m == "dense" else "o",
-                        ms=12 if m == "dense" else 6, color=colors[m], capsize=3, ls="none",
-                        label=METHOD_LABELS.get(m, m))
-            for r in pts:
-                if r["budget"] is not None:
-                    labels.append(("no evict" if r["is_control"] else str(r["budget"]),
-                                   energy(r, "energy_per_batch_j") / 1e3, r["acc"], colors[m]))
+            ax.errorbar([pt["x"] for pt in pts], [pt["y"] for pt in pts], yerr=[pt["err"] or 0 for pt in pts],
+                        fmt="o", color=color, capsize=3, ls="none", label=METHOD_LABELS.get(m, m))
+            for pt in pts:
+                if len(pt["xs"]) > 1:  # one faint point per trial
+                    ax.scatter(pt["xs"], pt["ys"], s=9, color=color, alpha=0.3)
+                labels.append(("no evict" if pt["control"] else str(pt["budget"]), pt["x"], pt["y"], color))
         place_labels(fig, ax, labels)
         ax.set_title(task_title(records, task), fontsize=9)
-        ax.set_xlabel("energy per question, all rollouts (kJ)")
+        ax.set_xlabel("energy per correct answer (J)")
         ax.grid(alpha=0.3)
         if col == 0:
             ax.set_ylabel("accuracy")
     axes[0][0].legend(fontsize=8)
-    finish(fig, records, max_tokens,
-           "points labeled by token budget; error bars: standard error over questions", path, plt)
+    finish(fig, records, max_tokens, "points labeled by token budget; faint points: individual trials; error bars: "
+           "standard error over questions (one trial) or standard deviation over trials", path, plt)
 
 
-def plot_decode_cost(records, tasks, max_tokens, path, plt):
-    """Per question: decode J/token vs. the longest cache length its batch reached."""
-    fig, axes = plt.subplots(1, len(tasks), figsize=(4.5 * len(tasks), 3.8), squeeze=False, layout="constrained")
+def plot_dense_vs_control(records, tasks, max_tokens, path, plt):
+    metrics = [("Accuracy", lambda r: r["acc"]), ("Energy per correct answer (J)", lambda r: energy(r, "j_per_correct")),
+               ("Generated tokens per rollout", lambda r: r["tokens"]), ("Time per question (s)", lambda r: r["time_per_question_s"])]
+    fig, axes = plt.subplots(len(metrics), len(tasks), figsize=(4.2 * len(tasks), 2.6 * len(metrics)),
+                             squeeze=False, layout="constrained")
     for col, task in enumerate(tasks):
-        ax = axes[0][col]
-        rs = sorted((r for r in records if r["task"] == task and r["energy"]),
-                    key=lambda r: (method_order({r["method"], "dense"}).index(r["method"]), r["budget"] or 0))
-        for i, r in enumerate(rs):
-            xs, ys = [], []
-            with open(os.path.join(r["dir"], "per_question.jsonl")) as f:
-                for line in f:
-                    row = json.loads(line)
-                    e = row["energy"]
-                    if not e or not e.get("decode_tokens"):
-                        continue
-                    n_rollouts = len(row["correct"])
-                    xs.append(e["prefill_tokens"] // n_rollouts + max(row["generate_len"]))
-                    ys.append(e["decode"]["gpu_energy_j"] / e["decode_tokens"])
-            label = METHOD_LABELS.get(r["method"], r["method"])
-            if r["budget"] is not None:
-                label += " no evict" if r["is_control"] else f" {r['budget']}"
-            ax.scatter(xs, ys, s=14, color="k" if r["method"] == "dense" else f"C{i}",
-                       marker="*" if r["method"] == "dense" else "o", label=label, alpha=0.8)
-        ax.set_title(task_title(records, task), fontsize=9)
-        ax.set_xlabel("longest sequence in batch (tokens)")
-        ax.grid(alpha=0.3)
-        if col == 0:
-            ax.set_ylabel("decode energy per token (J)")
-        ax.legend(fontsize=7)
-    finish(fig, records, max_tokens,
-           "one point per question (its batch of all rollouts)", path, plt)
+        bars = [("dense", "Dense (HF)")] + [(m, f"{METHOD_LABELS.get(m, m)}\ncontrol") for m in method_colors(records)]
+        for row, (name, get) in enumerate(metrics):
+            ax = axes[row][col]
+            for i, (m, label) in enumerate(bars):
+                rs = [r for r in records if r["task"] == task and r["method"] == m and (m == "dense" or r["is_control"])
+                      and get(r) is not None]
+                if rs:
+                    ax.bar(i, statistics.mean(get(r) for r in rs), color="k" if m == "dense" else f"C{i - 1}", alpha=0.8)
+            ax.set_xticks(range(len(bars)))
+            ax.set_xticklabels([b[1] for b in bars] if row == len(metrics) - 1 else [], fontsize=8)
+            ax.grid(alpha=0.3, axis="y")
+            if row == 0:
+                ax.set_title(task_title(records, task), fontsize=9)
+            if col == 0:
+                ax.set_ylabel(name)
+    finish(fig, records, max_tokens, "dense (HF DynamicCache) is a different implementation: it is only compared "
+           "with the controls (budget = max_tokens, never evicts), which are the baselines elsewhere", path, plt)
 
 
 def main(argv=None):
@@ -291,8 +357,8 @@ def main(argv=None):
 
     records = load_results(args.results)
     if not records:
-        raise SystemExit(f"no finished configs under {args.results}")
-    out = args.out or os.path.join(args.results, "figures")
+        raise SystemExit(f"no finished configs under {', '.join(args.results)}")
+    out = args.out or os.path.join(args.results[0], "figures")
     os.makedirs(out, exist_ok=True)
 
     groups = defaultdict(list)
@@ -302,10 +368,18 @@ def main(argv=None):
         max_tokens = key[1]
         tasks = sorted({r["task"] for r in rs})
         prefix = os.path.join(out, group_name(key, "__"))
-        plot_budget_sweep(rs, tasks, max_tokens, prefix + "__budget_sweep.png", plt)
-        if any(r["energy"] for r in rs):
-            plot_acc_vs_energy(rs, tasks, max_tokens, prefix + "__acc_vs_energy.png", plt)
-            plot_decode_cost(rs, tasks, max_tokens, prefix + "__decode_cost.png", plt)
+        have_ratio = any(r["eviction_ratio"] is not None for r in rs)
+        if have_ratio:
+            plot_vs_ratio(rs, tasks, max_tokens, prefix + "__acc_vs_ratio.png", plt, [ACCURACY], NOTE_RATIO)
+        if have_ratio and any(r["energy"] for r in rs):
+            plot_vs_ratio(rs, tasks, max_tokens, prefix + "__jcorrect_vs_ratio.png", plt, [J_PER_CORRECT], NOTE_RATIO)
+            plot_acc_vs_jcorrect(rs, tasks, max_tokens, prefix + "__acc_vs_jcorrect.png", plt)
+            plot_vs_ratio(rs, tasks, max_tokens, prefix + "__key_metrics.png", plt, KEY_METRICS, NOTE_RATIO)
+            if any(r["method"] == "dense" for r in rs) and any(r["is_control"] for r in rs):
+                plot_dense_vs_control(rs, tasks, max_tokens, prefix + "__dense_vs_control.png", plt)
+        if not have_ratio:
+            print(f"{group_name(key, ' ')}: no figures; the eviction ratio needs runs made with --zeus")
+            continue
         print(f"{group_name(key, ' ')}: {len(rs)} configs, tasks {tasks} -> {prefix}__*.png")
 
 
