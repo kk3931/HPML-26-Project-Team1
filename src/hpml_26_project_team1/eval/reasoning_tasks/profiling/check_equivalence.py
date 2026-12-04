@@ -42,19 +42,25 @@ def teacher_forced_logits(setup, impl, tokens):
     import torch
     from modified.transformers.cache_utils import EvictCache
     from impls import impl_options
+    from cuda_graph import GraphedDecode
     torch.manual_seed(SEED)
-    cache_opts = {k: v for k, v in impl_options(impl).items() if k == "host_cache_len"}  # cache-side switches only
-    cache = EvictCache(config=setup.model.config, **cache_opts, **cache_config(setup.mode, setup.budget))
+    opts = impl_options(impl)
+    cache = EvictCache(config=setup.model.config, host_cache_len=opts["host_cache_len"],
+                       device_q_pos=opts["cuda_graph"], **cache_config(setup.mode, setup.budget))
+    decoder = GraphedDecode(setup.model, cache) if opts["cuda_graph"] else None
     p = setup.prompt_len
     top_vals, top_idx = [], []
     with torch.no_grad():
         mask = torch.ones_like(tokens[:, :p])
         for t in range(p, tokens.shape[1]):
             inp = tokens[:, :p] if t == p else tokens[:, t - 1:t]
-            out = setup.model(inp, attention_mask=mask, past_key_values=cache, use_cache=True, logits_to_keep=1)
-            cache = out.past_key_values
+            if decoder:
+                logits = decoder(inp, mask)
+            else:
+                out = setup.model(inp, attention_mask=mask, past_key_values=cache, use_cache=True, logits_to_keep=1)
+                cache, logits = out.past_key_values, out.logits
             mask = torch.cat([mask, torch.ones_like(mask[:, :1])], dim=1)
-            v, i = out.logits[:, -1].float().topk(5, dim=-1)
+            v, i = logits[:, -1].float().topk(5, dim=-1)
             top_vals.append(v)
             top_idx.append(i)
     return torch.stack(top_vals, 1), torch.stack(top_idx, 1)  # rollouts x steps x 5

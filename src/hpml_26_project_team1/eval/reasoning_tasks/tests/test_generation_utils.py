@@ -144,3 +144,17 @@ def test_ignore_eos_keeps_all_rows_to_max_length():
     assert out.shape == (2, 20)
     assert (out[:, 4:] == EOS).any(1).all()  # both rows produced EOS and kept going
     assert all(shape[0] == 2 for kind, shape in events if kind == "forward")  # never shrinks
+
+
+def test_step_hook_runs_once_per_step_with_the_active_rows():
+    events, calls = [], []
+    model = CountingModel(events)
+    def hook(step, rows):
+        calls.append((step, rows))
+
+    batch_exist_generate(model, input_ids=torch.tensor([[1, 1, 1, 17], [1, 1, 1, 15]]), max_length=64,
+                         do_sample=False, step_hook=hook)
+
+    forwards = [shape[0] for kind, shape in events if kind == "forward"]
+    assert [step for step, _ in calls] == list(range(len(forwards)))
+    assert [rows for _, rows in calls] == forwards  # 2, 2, 2, 1, 1: rows before each forward

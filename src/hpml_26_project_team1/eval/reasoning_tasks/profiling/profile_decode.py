@@ -41,7 +41,8 @@ MODEL = "Qwen/Qwen3-0.6B"
 SEED = 0
 RESIDUAL = 64
 SYNC_RUNTIME = {"cudaStreamSynchronize", "cudaDeviceSynchronize", "cudaEventSynchronize"}
-LAUNCH_RUNTIME = {"cudaLaunchKernel", "cudaLaunchKernelExC", "cuLaunchKernel", "cuLaunchKernelEx"}
+LAUNCH_RUNTIME = {"cudaLaunchKernel", "cudaLaunchKernelExC", "cuLaunchKernel", "cuLaunchKernelEx",
+                  "cudaGraphLaunch"}  # one graph launch replays a whole captured forward
 GPU_CATS = {"kernel", "gpu_memcpy", "gpu_memset"}
 
 
@@ -117,31 +118,26 @@ class Setup:
         from generation_utils import batch_exist_generate
         from impls import impl_options
         ids, mask = self.inputs()
-        handle = self.model.register_forward_pre_hook(hook, with_kwargs=True) if hook else None
-        try:
-            return batch_exist_generate(
-                self.model, input_ids=ids, attention_mask=mask, max_length=self.prompt_len + new_tokens,
-                do_sample=True, cache_implementation="evict", cache_config=cache_config(self.mode, self.budget),
-                ignore_eos=ignore_eos, **impl_options(impl))
-        finally:
-            if handle:
-                handle.remove()
+        return batch_exist_generate(
+            self.model, input_ids=ids, attention_mask=mask, max_length=self.prompt_len + new_tokens,
+            do_sample=True, cache_implementation="evict", cache_config=cache_config(self.mode, self.budget),
+            ignore_eos=ignore_eos, step_hook=hook, **impl_options(impl))
 
 
 # ---------------------------------------------------------------- timing (unprofiled)
 
 def timed_run(setup, impl, window_start, window_len):
-    """One seeded generation; CUDA events at the start of every forward (0 = prefill).
+    """One seeded generation; CUDA events at the start of every step (0 = prefill).
     Event elapsed times are GPU-timeline durations, so they stay correct when the CPU runs
     ahead of the GPU (no per-step synchronization)."""
     torch = setup.torch
     events, rows = [], []
 
-    def hook(_module, args, kwargs):
+    def hook(_step, n_rows):
         ev = torch.cuda.Event(enable_timing=True)
         ev.record()
         events.append(ev)
-        rows.append((args[0] if args else kwargs["input_ids"]).shape[0])
+        rows.append(n_rows)
 
     torch.manual_seed(SEED)
     torch.cuda.synchronize()
@@ -154,7 +150,7 @@ def timed_run(setup, impl, window_start, window_len):
     events.append(end)
     n_fwd = len(rows)
     if n_fwd < window_start + window_len + 1:
-        raise SystemExit(f"generation ended after {n_fwd} forwards; window needs {window_start + window_len + 1}")
+        raise SystemExit(f"generation ended after {n_fwd} steps; window needs {window_start + window_len + 1}")
     decode_rows = sum(rows[1:])
     return {
         "window_ms_per_step": events[window_start].elapsed_time(events[window_start + window_len]) / window_len,
@@ -185,7 +181,7 @@ def save_trace(prof, path):
 
 
 def trace_window(setup, impl, first, n, path=None, with_stack=False):
-    """Profile decode steps [first, first + n): the profiler starts in the forward pre-hook of
+    """Profile decode steps [first, first + n): the profiler starts in the step hook of
     step first - 1 (so its start-up cost lands outside the measured steps) and stops at step
     first + n; generation stops right after."""
     from torch.profiler import record_function
@@ -193,7 +189,7 @@ def trace_window(setup, impl, first, n, path=None, with_stack=False):
     prof = profiler(with_stack)
     state = {"i": 0}
 
-    def hook(_module, _args, _kwargs):
+    def hook(_step, _rows):
         if state["i"] == first - 1:
             prof.start()
         elif state["i"] == first + n:

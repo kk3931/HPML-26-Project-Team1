@@ -42,6 +42,7 @@ class EvictLayer(DynamicLayer):
         n_large: int = 200,
         temperature: float = 1.0,
         host_cache_len: bool = False,
+        device_q_pos: bool = False,
     ):
         super().__init__()
         self.layer_idx = layer_idx
@@ -60,6 +61,9 @@ class EvictLayer(DynamicLayer):
         # evict needs no GPU->CPU copy in every layer at every step
         self.host_cache_len = host_cache_len
         self._cur_len = 0
+        # impl cudagraph: keep the query buffer's write position on the GPU, so a captured decode
+        # step writes to the right slot on every replay (a host int would be fixed at capture)
+        self.device_q_pos = device_q_pos
 
         if verbose and layer_idx == 0:
             print(
@@ -115,7 +119,10 @@ class EvictLayer(DynamicLayer):
             return
 
         q_len = query_states.shape[2]
-        if q_len == 1: # decode: round-robin single-slot copy into the existing buffer.
+        if q_len == 1 and self.device_q_pos:
+            self.queries.index_copy_(2, self._q_pos, query_states)
+            self._q_pos.add_(1).remainder_(self.residual_length)
+        elif q_len == 1: # decode: round-robin single-slot copy into the existing buffer.
             self.queries[:, :, self._q_write_pos:self._q_write_pos + 1, :].copy_(query_states)
             self._q_write_pos = (self._q_write_pos + 1) % self.residual_length
         else:          # prefill (first call): allocate the buffer and fill from last `n` queries.
@@ -125,6 +132,8 @@ class EvictLayer(DynamicLayer):
             n = min(q_len, self.residual_length)
             self.queries[:, :, :n, :].copy_(query_states[:, :, -n:, :])
             self._q_write_pos = n % self.residual_length
+            if self.device_q_pos:
+                self._q_pos = torch.tensor([self._q_write_pos], device=query_states.device)
 
     def post_attention_update(self, n_new: int) -> None:
         """
@@ -140,9 +149,13 @@ class EvictLayer(DynamicLayer):
             cur_len = self._cur_len
         else:
             cur_len = int(self.cache_seqlens[0].item())  # same length across the batch
-        if is_decode and cur_len > self.token_budget and cur_len % self.residual_length == 0:
+        if is_decode and self.evicts_at(cur_len):
             with torch.profiler.record_function("evict"):
                 self._run_eviction(cur_len)
+
+    def evicts_at(self, cur_len: int) -> bool:
+        """Whether a decode step that brings the cache to cur_len tokens runs eviction."""
+        return cur_len > self.token_budget and cur_len % self.residual_length == 0
 
     def _run_eviction(self, cur_len: int) -> None:
         def select_remaining_based_on_scores(ids_to_keep, scores, n_remain):

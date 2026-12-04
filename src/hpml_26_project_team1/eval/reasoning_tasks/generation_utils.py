@@ -2,6 +2,7 @@ from typing import Optional, List
 import torch
 from transformers import DynamicCache
 from modified.transformers.cache_utils import EvictCache
+from cuda_graph import GraphedDecode
 
 from transformers.generation.logits_process import TopPLogitsWarper
 import time
@@ -17,13 +18,17 @@ def batch_exist_generate(
     check_every: int = 1,
     host_cache_len: bool = False,
     ignore_eos: bool = False,
+    cuda_graph: bool = False,
+    step_hook=None,
     **model_kwargs,
 ):
     """
     Modified generation loop that dynamically adjusts batch size by filtering finished sequences
     and reorganizing the KV cache.
 
-    check_every / host_cache_len: impl switches (impls.py); the defaults are VaSE's loop.
+    check_every / host_cache_len / cuda_graph: impl switches (impls.py); the defaults are VaSE's loop.
+    step_hook(step, rows): called at the start of every step, inside its profiler span (profiling/
+    marks steps with it; a model forward hook would not run when a CUDA graph is replayed).
     ignore_eos: never mark rollouts finished (profiling only: every impl then does identical
     work, all rows for all steps; the finished-rollout check still runs and costs the same).
 
@@ -38,9 +43,12 @@ def batch_exist_generate(
     # Initialize variables
     if model_kwargs.get('cache_implementation', None) == 'evict':
         cache_config = model_kwargs['cache_config'].copy()
-        current_cache = EvictCache(config=model.config, host_cache_len=host_cache_len, **cache_config)
+        current_cache = EvictCache(config=model.config, host_cache_len=host_cache_len,
+                                   device_q_pos=cuda_graph, **cache_config)
     else:
+        assert not cuda_graph, "cuda_graph needs cache_implementation='evict'"
         current_cache = DynamicCache()
+    decoder = GraphedDecode(model, current_cache) if cuda_graph else None
     if verbose: print("KV Cache:", current_cache)
 
     generation_config, model_kwargs = model._prepare_generation_config(None)
@@ -70,21 +78,28 @@ def batch_exist_generate(
     for step in range(max_length - generated.shape[1]):
         # Named spans for the profiler (profiling/); negligible cost when it is not running.
         with torch.profiler.record_function("prefill" if step == 0 else "decode_step"):
+            if step_hook:
+                step_hook(step, cur_input.shape[0])
             if monitor and step > 0:
                 decode_tokens += cur_input.shape[0]  # one token per active row (shape only, no sync (~finished).sum().item())
 
             # Forward pass: get next token logits and updated past_key_values
             with torch.no_grad(), torch.profiler.record_function("forward"):
-                outputs = model(
-                    cur_input,
-                    attention_mask=attention_mask,
-                    past_key_values=current_cache,
-                    use_cache=True,
-                    logits_to_keep=1,
-            )
+                if decoder:
+                    step_logits = decoder(cur_input, attention_mask)
+                else:
+                    outputs = model(
+                        cur_input,
+                        attention_mask=attention_mask,
+                        past_key_values=current_cache,
+                        use_cache=True,
+                        logits_to_keep=1,
+                    )
+                    current_cache = outputs.past_key_values
+                    step_logits = outputs.logits
 
             with torch.profiler.record_function("sample"):
-                logits = outputs.logits[:, -1, :].clone().float()
+                logits = step_logits[:, -1, :].clone().float()
                 logits = logits.to(input_ids.device)
 
                 if do_sample:
@@ -105,9 +120,6 @@ def batch_exist_generate(
                 energy_out["prefill"] = monitor.end("prefill")
                 phase = "decode"
                 monitor.begin("decode")
-
-            # Update the kv cache with the new keys and values.
-            current_cache = outputs.past_key_values
 
             new_tokens_full = torch.full((initial_batch_size, 1), eos_token_id,
                                          dtype=next_tokens.dtype, device=device)

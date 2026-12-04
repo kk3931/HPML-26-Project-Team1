@@ -197,7 +197,7 @@ def infer(args):
                 verbose=args.verbose,
                 monitor=monitor,
                 energy_out=phase_energy,
-                **impl_options(args.impl),
+                **impl_options(args.impl, evict_cache=args.sparsity_method == "eviction"),
                 **forward_kwargs,
             )
         else:
