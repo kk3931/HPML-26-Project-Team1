@@ -1,7 +1,7 @@
 # Findings
 
 Report- and demo-ready findings, each with its evidence. Setup unless stated: Qwen3-0.6B, bf16,
-one A100-SXM4-40GB, 10 questions x 8 rollouts, `max_tokens` 8192; details and raw tables in
+one A100-SXM4-40GB, 8 rollouts per question (10 questions in findings 1-12, full datasets in 13), `max_tokens` 8192; details and raw tables in
 `Worklog.md`, results in `results/`, profiles in `profiling/`.
 
 ## Research question
@@ -32,7 +32,8 @@ something different. Faster levels also make larger sweeps affordable, which acc
 need (standard error ~12 points at 10 questions, finding 6).
 
 Findings 1, 2, 9 and 10 measure the levels; 3-5 and 8 describe the overheads and measurement;
-6 and 7 bound what the current sweeps can claim.
+6 and 7 bound what the 10-question sweeps can claim; finding 13 repeats the eviction level on the
+full datasets and is the reference for it.
 
 **Summary of the 10-question sweeps** (`results/postreboot/`; Qwen3-0.6B, `max_tokens` 8192, 10
 questions x 8 rollouts per config, the 4 configs VASE-ATTNV and VASE-DKV at budget 1024 and as
@@ -436,3 +437,105 @@ one config per GPU on GPUs 1-7 (so ~6% of any difference between configs can be 
   uses ~0.5 (finding 9), so about 1.4x of the dense gap is the cache implementation.
 - One trial of 10 questions per config and ~6% GPU spread: differences below ~8% are not resolved.
   The full-dataset sweep is the reference.
+
+## 12. Raising `max_tokens` from 8192 to 16384 does not change the picture on GPQA
+
+Qwen3-0.6B, GPQA, first 10 questions, 8 rollouts, `cudagraph`, one trial per config. 8192 data is
+the `postreboot` pilot (finding 11); 16384 data is `results/maxtokens16k`. "Cut off" is the share
+of rollouts that hit the token cap; "finished acc." is accuracy over the rollouts that did not.
+Both runs sit at the same GPU-spread caveat (~6%).
+
+| Method | Budget | Acc. 8192 | Acc. 16384 | Cut off 8192 | Cut off 16384 | Finished acc. 8192 | Finished acc. 16384 |
+|---|---|---|---|---|---|---|---|
+| VASE-DKV | 1024 | 8.8% | 6.2% | 62% | 64% | 17% | 7% |
+| VASE-DKV | 2048 | 10.0% | 12.5% | 53% | 33% | 18% | 19% |
+| VASE-DKV | 4096 | 10.0% | 15.0% | 48% | 16% | 19% | 18% |
+| VASE-DKV | control | 15.0% | 18.8% | 36% | 11% | 22% | 18% |
+| VASE-ATTNV | 1024 | 7.5% | 7.5% | 83% | 85% | 21% | 8% |
+| VASE-ATTNV | 2048 | 12.5% | 13.8% | 53% | 60% | 24% | 9% |
+| VASE-ATTNV | 4096 | 8.8% | 26.2% | 38% | 23% | 14% | 29% |
+| VASE-ATTNV | control | 13.8% | 20.0% | 38% | 8% | 22% | 22% |
+
+- **Control accuracy rises by 4-6 points** (15.0 to 18.8%, 13.8 to 20.0%) as the cut-off share
+  falls from ~37% to 8-11%. At 10 questions the standard error is ~10 points, so this is within
+  noise. Accuracy of finished rollouts stays at 18-22% for the controls: the extra rollouts that
+  finish are not more often right.
+- **Truncation remains the main cost of eviction.** At budgets of 1024 and 2048, 33-85% of
+  rollouts still hit 16384, as they did 8192. Eviction at small budgets lengthens rollouts more
+  than doubling the cap removes.
+- **Energy per token rises at 16384** (control 0.36-0.40 J/token against 0.28): rollouts that run
+  longer attend over a larger cache. Energy per correct answer for the controls (15.0-15.2 kJ)
+  is above the 8192 values (10.8-11.7 kJ), because the extra tokens did not buy extra correct
+  answers.
+- **Conclusion:** 16384 does not change which budgets or methods look good, and it raises the
+  cost per token and per correct answer. The 0.6B model does not benefit from the longer cap, so
+  the full sweep stays at 8192. Eviction budgets in the full sweep are read against their own
+  controls.
+
+## 13. Full datasets (500 math, 198 GPQA questions): eviction cuts energy per token, but only budgets of 1024-2048 on math keep energy per correct answer down
+
+`results/full/`: Qwen3-0.6B, `cudagraph`, `max_tokens` 8192, 8 rollouts per question, 20 configs
+(VASE-ATTNV and VASE-DKV at budgets 4096, 2048, 1024, 512, plus the no-eviction control at 8192,
+on both tasks), one trial. The sweep ran on GPUs 1-7 of one machine (113 GPU-hours, 18.0 kWh,
+55,840 generations, commit def09fa, clean tree). Each change is against the control of the same
+method and task; brackets are 95% bootstrap intervals over questions.
+
+**GPU correction.** The same workload uses different energy on different GPUs (factors 0.945 to
+1.068 against the mean of GPUs 1-7). Each GPU's factor was measured with `energy_decode.py`
+before and after the sweep and differs by at most 0.017 between the two, so each config's energy
+is divided by the factor of the GPU it ran on. The correction moves a change by up to 10 points
+(J per token) and 14.5 points (J per correct answer); the intervals below do not include its
+~2-3 point uncertainty. The figures in `results/full/figures/` plot uncorrected energy, so their
+J values differ from these tables by up to the factor range.
+
+Math (MATH-500, control accuracy 66.2%):
+
+| Method | Budget | Evicted | Accuracy | J / token | J / correct answer |
+|---|---|---|---|---|---|
+| VASE-DKV | 4096 | 30% | +1 pt | -9% [-10, -8] | -10% [-13, -7] |
+| | 2048 | 55% | -2 pts | -18% [-20, -17] | -17% [-20, -13] |
+| | 1024 | 75% | -6 pts | -27% [-28, -26] | -19% [-22, -16] |
+| | 512 | 89% | -17 pts | -33% [-35, -31] | +6% [-0, +11] |
+| VASE-ATTNV | 4096 | 31% | 0 | +10% [+8, +11] | +11% [+7, +14] |
+| | 2048 | 56% | 0 | -11% [-13, -10] | -11% [-13, -8] |
+| | 1024 | 77% | -6 pts | -19% [-20, -17] | -2% [-5, +2] |
+| | 512 | 91% | -22 pts | -35% [-37, -34] | +39% [+31, +47] |
+
+The controls use 0.294 (DKV) and 0.280 (ATTNV) J/token and 1,822 / 1,752 J per correct answer.
+
+GPQA (diamond, control accuracy 19.1% DKV, 21.5% ATTNV):
+
+| Method | Budget | Evicted | Accuracy | J / token | J / correct answer |
+|---|---|---|---|---|---|
+| VASE-DKV | 4096 | 34% | -1 pt | -4% [-5, -3] | 0% [-12, +14] |
+| | 2048 | 65% | -5 pts | -22% [-24, -21] | +14% [-1, +34] |
+| | 1024 | 83% | -9 pts | -35% [-36, -33] | +46% [+23, +77] |
+| | 512 | 92% | -11 pts | -40% [-41, -39] | +92% [+56, +147] |
+| VASE-ATTNV | 4096 | 34% | -1 pt | -8% [-9, -7] | -1% [-11, +12] |
+| | 2048 | 66% | -5 pts | -13% [-14, -11] | +24% [+11, +39] |
+| | 1024 | 85% | -8 pts | -36% [-37, -35] | +34% [+16, +58] |
+| | 512 | 93% | -12 pts | -41% [-42, -39] | +88% [+56, +133] |
+
+The GPQA controls use 0.297 / 0.302 J/token and 8,071 / 7,348 J per correct answer.
+
+- **Energy per token falls with the eviction ratio on both tasks and both methods** (-9% to -41%
+  from budget 4096 down to 512), the same direction as in the pilot (finding 11) and now with
+  intervals of 1-2 points. Peak KV cache per rollout falls -30% to -89% (math: 481 to 66 MB).
+- **Energy per correct answer falls only on math, at 1024-2048 for VASE-DKV (-17% to -19% for
+  -2 to -6 accuracy points) and at 2048 for VASE-ATTNV (-11%).** At 512 the accuracy loss
+  outweighs the cheaper tokens (+6% DKV, +39% ATTNV); on GPQA, where accuracy is already
+  19-22%, it rises at every budget of 2048 or below (+14% to +92%).
+- **Why accuracy falls: truncation.** Rollouts that hit the 8192-token cap count as wrong. On
+  math 23.5% of control rollouts are cut off, against 48-68% at budget 512; on GPQA 27-29% at
+  the control, 83-93% at 512. The accuracy of the rollouts that finish stays about constant
+  (math 84-91%, GPQA 22-38%). Eviction at small budgets makes rollouts longer (math VASE-ATTNV:
+  4,138 to 5,979 tokens per rollout at 512), so more of them reach the cap. Finding 12 shows that
+  doubling the cap on 10 GPQA questions does not remove this at budgets of 1024-2048.
+- **VASE-ATTNV at budget 4096 on math costs +10% J/token** (pilot: +18%), against a cheaper
+  cache. The cause is not established; the eviction scoring is more expensive per step than
+  VASE-DKV's.
+- **The 10-question pilot overestimated math accuracy** (76-79% against 66.2%), so its
+  accuracy claims in finding 11 should be read against this table. The control of ATTNV
+  beating its own pilot energy ranking at 2048 is also within the pilot's noise.
+- **Best operating point on math:** VASE-DKV at budget 2048 (-17% J per correct answer for -2
+  accuracy points) or 1024 (-19% for -6 points).

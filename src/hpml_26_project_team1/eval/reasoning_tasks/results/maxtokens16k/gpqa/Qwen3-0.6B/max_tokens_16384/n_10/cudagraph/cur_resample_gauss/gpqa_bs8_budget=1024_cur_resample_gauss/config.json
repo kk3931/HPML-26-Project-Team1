@@ -1,0 +1,31 @@
+{
+  "params": {
+    "model": "Qwen/Qwen3-0.6B",
+    "task": "gpqa",
+    "sparsity_method": "eviction",
+    "bs": 8,
+    "total_run": 8,
+    "n_examples": 10,
+    "max_tokens": 16384,
+    "attention_implementation": "flash_attention_2",
+    "cli_params": [
+      "--token_budget",
+      "1024",
+      "--residual_length",
+      "64",
+      "--eviction_mode",
+      "cur_resample_gauss",
+      "--n_large",
+      "-1"
+    ],
+    "zeus": true,
+    "impl": "cudagraph"
+  },
+  "provenance": {
+    "git_commit": "5c04ebfdffdf35b6786992e8e776e65b3d60db21",
+    "git_dirty": false,
+    "gpu": "NVIDIA A100-SXM4-40GB",
+    "gpu_index": 5,
+    "created_at": "2026-12-05T11:01:53+00:00"
+  }
+}
