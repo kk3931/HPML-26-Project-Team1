@@ -217,6 +217,7 @@ if __name__ == "__main__":
                     "--limit", str(limit),
                     "--output_dir", output_config_subdir,
                     "--total_run", str(total_run),
+                    "--batch_size", str(bs),
                 ]
 
                 try:

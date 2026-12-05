@@ -67,6 +67,8 @@ def parse_args():
     parser.add_argument("--output_dir", default="./outputs", type=str)
     parser.add_argument("--rank", default=0, type=int)
     parser.add_argument("--total_run", default=1, type=int)
+    parser.add_argument("--batch_size", default=None, type=int,
+                        help="rollouts per batch (run_0 ... run_{bs-1} share one batch); default: the task's")
     parser.add_argument("--verbose", action="store_true", help="Whether to print verbose information or not.")
     args = parser.parse_args()
     
@@ -95,7 +97,7 @@ def infer(args):
         merge_shard_files(os.path.join(args.output_dir, f"run_{run_i}"))
     # HF writes per-batch `batch_times` (sec), identical across run_0 ... run_{bs-1};
     # vllm writes a single `total_time` (min) per independent run. Normalize to seconds.
-    bs = choose_task_config(model_size=None)[args.data_name]["bs"]
+    bs = args.batch_size or choose_task_config(model_size=None)[args.data_name]["bs"]
     total_time = 0.0
     for run_i in range(args.total_run):
         with open(os.path.join(args.output_dir, f"run_{run_i}", "other_info.json"), 'r') as f:
