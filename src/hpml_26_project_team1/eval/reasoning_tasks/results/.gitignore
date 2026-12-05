@@ -1,0 +1,3 @@
+# Model answers: ~3 bytes per generated token, too large for git at full sweep scale.
+# Everything else here (metrics, per-question data, energy, configs, figures) is committed.
+completions*.jsonl
