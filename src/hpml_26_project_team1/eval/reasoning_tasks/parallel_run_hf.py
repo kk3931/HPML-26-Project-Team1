@@ -54,6 +54,8 @@ if __name__ == "__main__":
     parser.add_argument("--run_end_id", type=int)
     parser.add_argument("--n_examples", type=int, default=None,
                         help="Use only the first n questions of each task (generation and scoring); default: all")
+    parser.add_argument("--rollouts", type=int, default=None,
+                        help="rollouts per question, decoded as one batch (default: the task's 8 or 16)")
     parser.add_argument("--zeus", action="store_true", help="measure GPU energy per batch with Zeus")
     parser.add_argument("--impl", default="baseline", help="decode-loop optimization level (impls.py)")
     parser.add_argument("--verbose", action="store_true", help="whether to print verbose information or not")
@@ -82,6 +84,8 @@ if __name__ == "__main__":
 
         bs = task_config[task]["bs"]
         total_run = task_config[task]["total_run"]
+        if args.rollouts is not None:
+            bs = total_run = args.rollouts
         if args.run_end_id is None:
             batched_run = total_run // bs
         else:

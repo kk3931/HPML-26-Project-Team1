@@ -55,6 +55,7 @@ def parse_args(argv=None):
     p.add_argument("--budget", required=True, help="token budget, or 'control' for no eviction")
     p.add_argument("--question", type=int, default=0)
     p.add_argument("--max_new_tokens", type=int, default=1536)
+    p.add_argument("--rollouts", type=int, default=None, help="rollouts per question (default: the task's 8)")
     p.add_argument("--window_start", type=int, default=1100, help="first decode step of the steady trace")
     p.add_argument("--window_len", type=int, default=64, help="decode steps in the steady trace")
     p.add_argument("--start_steps", type=int, default=16, help="decode steps in the start trace")
@@ -90,7 +91,7 @@ def cache_config(mode, budget):
 class Setup:
     """Model, prompt, and generation call shared by profiling and the equivalence check."""
 
-    def __init__(self, task, mode, budget, question=0, max_new_tokens=1536, model=MODEL):
+    def __init__(self, task, mode, budget, question=0, max_new_tokens=1536, model=MODEL, rollouts=None):
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
         from modified.transformers.modify_forward import wrap_evict_attn_forward
@@ -98,7 +99,7 @@ class Setup:
         os.chdir(HARNESS_DIR)  # prompts/ and data/ are relative to the harness
         self.torch = torch
         self.task, self.mode, self.max_new_tokens = task, mode, max_new_tokens
-        self.rollouts = choose_task_config(model_size=None)[task]["bs"]
+        self.rollouts = rollouts or choose_task_config(model_size=None)[task]["bs"]
         self.model_name = model
         wrap_evict_attn_forward(model)
         self.tokenizer = AutoTokenizer.from_pretrained(model)
@@ -337,7 +338,7 @@ def main(argv=None):
     from impls import IMPLS
     if args.impl not in IMPLS:
         raise SystemExit(f"unknown impl {args.impl!r}; choose from {IMPLS}")
-    setup = Setup(args.task, args.mode, args.budget, args.question, args.max_new_tokens, args.model)
+    setup = Setup(args.task, args.mode, args.budget, args.question, args.max_new_tokens, args.model, args.rollouts)
     torch = setup.torch
     label = f"{args.mode}_{'control' if args.budget == 'control' else setup.budget}"
     out = os.path.join(args.out_root, args.impl, f"{args.task}_{label}")
