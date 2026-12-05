@@ -339,6 +339,16 @@ KEY_METRICS = [
     ("Time per question (s)", lambda r: r["time_per_question_s"], False),
     ("Energy per token (J)", lambda r: energy(r, "j_per_token"), False),
 ]
+def rollout_getter(key):
+    return lambda r: r["rollouts"][key] if r["rollouts"] else None
+
+
+ROLLOUT_USE = [
+    ("Batch slots used by tokens (%)", rollout_getter("slot_utilization_pct"), False),
+    ("Rollouts cut off at max_tokens (%)", rollout_getter("capped_rollouts_pct"), False),
+    ("Tokens in cut-off rollouts (%)", rollout_getter("capped_token_share_pct"), False),
+    ("Accuracy of rollouts that finished (%)", rollout_getter("finished_rollout_acc_pct"), False),
+]
 NOTE_RATIO = ("hollow ring = no-eviction control (0%), the baseline of each method; error bars: standard "
               "error over questions (one trial) or standard deviation over trials")
 
@@ -469,6 +479,7 @@ def main(argv=None):
             plot_vs_ratio(rs, tasks, max_tokens, prefix + "__jcorrect_vs_ratio.png", plt, [J_PER_CORRECT], NOTE_RATIO)
             plot_acc_vs_jcorrect(rs, tasks, max_tokens, prefix + "__acc_vs_jcorrect.png", plt)
             plot_vs_ratio(rs, tasks, max_tokens, prefix + "__key_metrics.png", plt, KEY_METRICS, NOTE_RATIO)
+            plot_vs_ratio(rs, tasks, max_tokens, prefix + "__rollout_use.png", plt, ROLLOUT_USE, NOTE_RATIO)
             if any(r["method"] == "dense" for r in rs) and any(r["is_control"] for r in rs):
                 plot_dense_vs_control(rs, tasks, max_tokens, prefix + "__dense_vs_control.png", plt)
         if not have_ratio:

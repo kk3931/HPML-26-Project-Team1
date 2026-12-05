@@ -62,10 +62,10 @@ def test_load_results_skips_unfinished_configs(tmp_path):
     assert [r["method"] for r in load_results(str(tmp_path))] == ["dense"]
 
 
-FIGURES = ("acc_vs_ratio", "jcorrect_vs_ratio", "acc_vs_jcorrect", "key_metrics", "dense_vs_control")
+FIGURES = ("acc_vs_ratio", "jcorrect_vs_ratio", "acc_vs_jcorrect", "key_metrics", "rollout_use", "dense_vs_control")
 
 
-def test_main_writes_the_five_figures_per_model_and_max_tokens(tmp_path):
+def test_main_writes_the_figures_per_model_and_max_tokens(tmp_path):
     for mt in (4096, 8192):
         write_config(str(tmp_path), "dense", max_tokens=mt)
         write_config(str(tmp_path), "range_sink_sample_attn", budget=512, max_tokens=mt)
