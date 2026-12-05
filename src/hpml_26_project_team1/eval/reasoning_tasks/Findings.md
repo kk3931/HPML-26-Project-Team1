@@ -33,7 +33,7 @@ need (standard error ~12 points at 10 questions, finding 6).
 
 Findings 1, 2, 9 and 10 measure the levels; 3-5 and 8 describe the overheads and measurement;
 6 and 7 bound what the 10-question sweeps can claim; finding 13 repeats the eviction level on the
-full datasets and is the reference for it.
+full datasets and is the reference for it; findings 14 and 15 cover cut-off rollouts and batch 32.
 
 **Summary of the 10-question sweeps** (`results/postreboot/`; Qwen3-0.6B, `max_tokens` 8192, 10
 questions x 8 rollouts per config, the 4 configs VASE-ATTNV and VASE-DKV at budget 1024 and as
@@ -57,6 +57,34 @@ Accuracy differences are within the ~12-point standard error at 10 questions (fi
 GPQA J per correct answer rests on 7-9 correct rollouts out of 80 per config; read the J per token
 column. `cudagraph` roughly halves GPU energy per token on both tasks and takes 3.5-3.9x less time;
 `nosync` changes neither energy nor (beyond ~5-10%) time.
+
+## Where this is headed: utilization first, then occupancy
+
+Two different inefficiencies, tackled in order:
+
+| Step | Problem | What we did | Status |
+|---|---|---|---|
+| 1. Utilization | The GPU waited on the CPU: it ran kernels only ~37% of each decode step, but drew its idle-power floor the whole time. | `cudagraph` (finding 10): ~97% busy, energy per token about halved. `nosync` changed nothing. | Measured on the full datasets (finding 13) |
+| 2. Eviction at a useful batch size | At batch 8 a step is mostly fixed cost, so reading a smaller cache saves little. | Batch 32 (finding 15): J/token falls 34-63% and eviction's own saving roughly doubles. | Pilot, 10 questions |
+| 3. Occupancy | A batch runs until its longest rollout ends. Eviction raises the share of rollouts that hit the token cap (finding 14), so late steps run few rows: little work per step, most of the cost fixed. | Not yet. Idea: detect rollouts that will not finish correctly and stop them early. | Hypothesis; feasibility offline test first |
+
+Utilization is how much of a step the GPU spends running kernels; occupancy is how many rollouts
+are still active in it. A GPU can be 97% busy with two rows running, and that step costs about
+as much energy as one with eight. A predictor would address occupancy; utilization is already
+~97%.
+
+**The setting is simplified.** Every result here comes from one harness setting, and the
+conclusions should be read with it:
+- A batch is the rollouts of one question: same prompt, same cache length in every row, correlated
+  difficulty. The code assumes one cache length, eviction step and position for all rows, so
+  different prompts in a batch are not supported (padded prompts would be attended).
+- Rows that finish leave the batch within 16 steps and are not refilled. A serving engine would
+  refill the slot, so killing a spiller would free a slot (throughput) instead of shortening the
+  batch.
+- One model (Qwen3-0.6B), `max_tokens` 8192, one eviction window (residual 64), one trial per
+  config, one GPU per config (~6% spread).
+- Energy is GPU only, measured per batch; accuracy is the mean over rollouts (one-sample
+  accuracy), not best-of-n.
 
 ## Measurement methods
 

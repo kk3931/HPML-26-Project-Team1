@@ -1,0 +1,39 @@
+{
+  "against": "baseline",
+  "max_new_tokens": 1536,
+  "seed": 0,
+  "questions": [
+    {
+      "question": 0,
+      "prompt_tokens": 125,
+      "steps": 1536,
+      "teacher_forced": {
+        "max_abs_logit_diff_top5": 0.0,
+        "mean_abs_logit_diff_top5": 0.0,
+        "top1_agreement": 1.0
+      },
+      "sampled": {
+        "first_step_any_rollout_finished": 1536,
+        "first_differing_step": null,
+        "identical_until_first_finish": true,
+        "identical_overall": true
+      }
+    },
+    {
+      "question": 1,
+      "prompt_tokens": 137,
+      "steps": 1536,
+      "teacher_forced": {
+        "max_abs_logit_diff_top5": 0.0,
+        "mean_abs_logit_diff_top5": 0.0,
+        "top1_agreement": 1.0
+      },
+      "sampled": {
+        "first_step_any_rollout_finished": 1536,
+        "first_differing_step": null,
+        "identical_until_first_finish": true,
+        "identical_overall": true
+      }
+    }
+  ]
+}
