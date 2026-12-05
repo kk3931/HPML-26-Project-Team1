@@ -4,7 +4,8 @@ One W&B run per setting (full, closedbook, lru_r2, ...), each with its summary
 metrics and a per-prompt table, plus one artifact holding the raw result files
 and the planted dataset.
 
-    uv run --with wandb python lru-kv/upload_wandb.py lru-kv/results_vm/t4-20261122_202631/results
+    uv run --with wandb python lru-kv/upload_wandb.py lru-kv/results_vm/needle_t4_full-sweep/results
+    uv run --with wandb python lru-kv/upload_wandb.py lru-kv/results_vm/math500_t4_lru-vs-recent/results
 """
 
 from __future__ import annotations
