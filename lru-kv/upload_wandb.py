@@ -19,10 +19,11 @@ from summarize import load, summarize
 
 ENTITY = "HPML-26-Project-Team1"
 PROJECT = "LRU"
-COLUMNS = ["_id", "target_len", "depth", "correct", "pred", "gold", "output",
-           "prompt_tokens", "new_tokens", "budget", "evicted", "hit_cap",
+COLUMNS = ["_id", "target_len", "depth", "level", "subject", "correct", "pred", "gold",
+           "output", "prompt_tokens", "new_tokens", "budget", "evicted", "hit_cap",
            "prefill_s", "decode_s", "energy_total_j", "energy_dynamic_j",
-           "energy_prefill_j", "energy_decode_j", "peak_gpu_mb"]
+           "energy_prefill_j", "energy_decode_j", "avg_power_w", "peak_gpu_mb",
+           "gpu_util_prefill", "gpu_util_decode", "mem_util_prefill", "mem_util_decode"]
 
 
 def main():
@@ -42,7 +43,7 @@ def main():
         if s is None:
             continue
         rows, _ = load(f)
-        setting = f.name.split("_gen")[0]          # full, lru_r2, recent_r5, ...
+        setting = s["setting"]                     # full, lru_r2, lru_b256, ...
         run_info = rows[0]["run"]
         with wandb.init(entity=ENTITY, project=PROJECT, group=group,
                         name=setting, job_type="eval", config=run_info,
@@ -51,8 +52,16 @@ def main():
             run.summary.update({k: v for k, v in s.items()
                                 if isinstance(v, (int, float)) and v is not None})
             run.summary["file"] = f.name
-            for L, (right, n) in s["by_len"].items():
-                run.summary[f"acc_{L // 1000}k"] = right / n if n else None
+            for label, (right, n) in s["groups"].items():
+                run.summary[f"acc_{label}"] = right / n if n else None
+            prof = s.get("profile") or {}
+            for k in ("gpu_busy", "decode_ms_per_token", "syncs_per_decode_token",
+                      "kernel_launches"):
+                if prof.get(k) is not None:
+                    run.summary[f"profile_{k}"] = prof[k]
+            for name, r in (prof.get("regions") or {}).items():
+                if r.get("share") is not None:
+                    run.summary[f"profile_share_{name}"] = r["share"]
             table = wandb.Table(columns=COLUMNS,
                                 data=[[r.get(c) for c in COLUMNS] for r in rows])
             run.log({"prompts": table})

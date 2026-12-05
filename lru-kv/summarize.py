@@ -1,18 +1,24 @@
-"""Turn result files into one table.
+"""Turn result files into tables.
 
     python summarize.py results/*.jsonl
+
+Tables: (1) accuracy and energy, (2) accuracy by group (haystack size for
+planted facts, difficulty level for MATH-500), (3) generation and lengths,
+(4) GPU resources per phase, (5) profiler breakdown, read from the
+<file>.profile.json written next to each result file.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 
 
 def load(path: Path):
     rows, errs = [], 0
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
         r = json.loads(line)
@@ -28,18 +34,37 @@ def mean(values):
     return sum(values) / len(values) if values else None
 
 
+def pct(values, q):
+    values = sorted(v for v in values if v is not None)
+    if not values:
+        return None
+    return values[min(len(values) - 1, int(q * len(values)))]
+
+
 def fmt(x, nd=1):
     return "-" if x is None else f"{x:.{nd}f}"
+
+
+def load_profile(path: Path):
+    p = Path(str(path.with_suffix("")) + ".profile.json")
+    if not p.exists():
+        return None
+    try:
+        d = json.loads(p.read_text())
+    except Exception:
+        return None
+    return None if "error" in d else d
 
 
 def summarize(path: Path):
     rows, errs = load(path)
     if not rows:
         return None
+    run = rows[0]["run"]
     n = len(rows)
     right = sum(r["correct"] for r in rows)
+    acc = right / n
     energy = [r.get("energy_total_j") for r in rows]
-    dynamic = [r.get("energy_dynamic_j") for r in rows]
 
     # energy per correct answer: the project's headline metric
     # only trust it when every row was metered, else missing rows would deflate it
@@ -47,51 +72,102 @@ def summarize(path: Path):
     total_j = sum(e for e in energy if e is not None)
     j_per_correct = total_j / right if (right and total_j and metered) else None
 
-    # generation-side metrics: eviction can make the model talk longer, which is
-    # why J/correct, not J/token, is the headline. Only meaningful in generate mode.
-    gen = rows[0]["run"].get("mode") == "generate"
+    gen = run.get("mode") == "generate"
     new_tok = [r.get("new_tokens") or 0 for r in rows]
-    total_tok = sum((r.get("prompt_tokens") or 0) + (r.get("new_tokens") or 0) for r in rows)
+    prompt_tok = [r.get("prompt_tokens") or 0 for r in rows]
+    total_tok = sum(prompt_tok) + sum(new_tok)
     dec_s = sum(r.get("decode_s") or 0 for r in rows)
+    secs = sum((r.get("prefill_s") or 0) + (r.get("decode_s") or 0) for r in rows)
+
+    # groups: haystack size for planted facts, difficulty level for MATH-500
+    if rows[0].get("target_len") is not None:
+        gkey, glabel = "target_len", lambda g: f"{g // 1000}k"
+    elif rows[0].get("level") is not None:
+        gkey, glabel = "level", lambda g: f"L{g}"
+    else:
+        gkey, glabel = None, str
+    groups = {}
+    if gkey:
+        for g in sorted({r[gkey] for r in rows}):
+            sub = [r for r in rows if r[gkey] == g]
+            groups[glabel(g)] = (sum(r["correct"] for r in sub), len(sub))
 
     # planted facts: depth 100% needles sit in the last prefill chunk, which is
-    # always attended to whole, so they survive any budget. Early needles are the
-    # real test, so report them apart.
+    # always attended to whole, so they survive any budget. Report early apart.
     planted = [r for r in rows if r.get("depth") is not None]
     early = [r for r in planted if r["depth"] < 100]
     end = [r for r in planted if r["depth"] == 100]
 
+    # repeats: coefficient of variation of energy per prompt
+    cvs = [r["energy_total_j_std"] / r["energy_total_j"] for r in rows
+           if r.get("energy_total_j_std") is not None and r.get("energy_total_j")]
+
+    budget = run["budget"] if run.get("ratio") is None else f"ratio {run['ratio']}"
     return {
         "file": path.name,
-        "policy": rows[0]["run"]["policy"],
+        "setting": path.name.split("_gen")[0].split("_math")[0],
+        "task": run.get("task", "?"),
+        "policy": run["policy"],
+        "budget": budget,
+        "mode": run.get("mode", "?"),
+        "n": n,
+        "errs": errs,
+        "acc": acc,
+        # 95% interval half-width on accuracy (normal approximation)
+        "acc_ci95": 1.96 * math.sqrt(acc * (1 - acc) / n),
         "n_early": len(early),
         "acc_early": (sum(r["correct"] for r in early) / len(early)) if early else None,
         "acc_end": (sum(r["correct"] for r in end) / len(end)) if end else None,
-        "by_len": {L: (sum(r["correct"] for r in planted if r["target_len"] == L),
-                       sum(1 for r in planted if r["target_len"] == L))
-                   for L in sorted({r["target_len"] for r in planted})} if planted else {},
-        "budget": rows[0]["run"]["budget"] if rows[0]["run"]["ratio"] is None
-                  else f"ratio {rows[0]['run']['ratio']}",
-        "mode": rows[0]["run"].get("mode", "?"),
-        "n": n,
-        "errs": errs,
-        "acc": right / n,
+        "groups": groups,
+        "group_name": gkey,
         "J/ans": mean(energy),
-        "dynJ/ans": mean(dynamic),
+        "dynJ/ans": mean([r.get("energy_dynamic_j") for r in rows]),
+        "prefillJ/ans": mean([r.get("energy_prefill_j") for r in rows]),
+        "decodeJ/ans": mean([r.get("energy_decode_j") for r in rows]),
         "J/correct": j_per_correct,
         "J/tok": (total_j / total_tok) if (metered and total_tok) else None,
+        "avg_W": (total_j / secs) if (metered and secs) else None,
+        "energy_cv": mean(cvs),
+        "reps": rows[0].get("reps", 1),
         "out_len": mean(new_tok) if gen else None,
+        "out_p90": pct(new_tok, 0.9) if gen else None,
+        "out_max": max(new_tok) if gen else None,
+        "prompt_mean": mean(prompt_tok),
+        "prompt_max": max(prompt_tok),
+        "truncated": sum(1 for r in rows if r.get("truncated")),
         "tok/s": (sum(new_tok) / dec_s) if (gen and dec_s) else None,
         "cap%": (sum(1 for r in rows if r.get("hit_cap")) / n) if gen else None,
-        "unparsed": sum(1 for r in rows if r.get("pred") == "") if gen else None,
+        "unparsed": sum(1 for r in rows if not r.get("pred")) if gen else None,
         "peakKV": mean([r.get("peak_kv_tokens") for r in rows]),
         "KV MB": mean([r.get("final_kv_mb") for r in rows]),
+        "peak_gpu_mb": max([r.get("peak_gpu_mb") or 0 for r in rows]) or None,
+        "weights_mb": run.get("weights_mb"),
+        "util_prefill": mean([r.get("gpu_util_prefill") for r in rows]),
+        "util_decode": mean([r.get("gpu_util_decode") for r in rows]),
+        "memutil_prefill": mean([r.get("mem_util_prefill") for r in rows]),
+        "memutil_decode": mean([r.get("mem_util_decode") for r in rows]),
+        "W_prefill": mean([r.get("power_prefill_w") for r in rows]),
+        "W_decode": mean([r.get("power_decode_w") for r in rows]),
+        "W_max": max([r.get("power_max_w") or 0 for r in rows]) or None,
+        "clock_decode": mean([r.get("sm_clock_decode_mhz") for r in rows]),
         "evicted": mean([r.get("evicted") for r in rows]),
         "stale": mean([r.get("mean_staleness") for r in rows]),
         "unused%": mean([r.get("never_used_share") for r in rows]),
         "prefill_s": mean([r.get("prefill_s") for r in rows]),
+        "decode_s": mean([r.get("decode_s") for r in rows]),
         "evict_s": mean([r.get("evict_s") for r in rows]),
+        "profile": load_profile(path),
     }
+
+
+def table(title, cols, out, note=None):
+    """cols: list of (header, width, fn(s) -> str)."""
+    head = f"{'setting':22s} " + " ".join(f"{h:>{w}s}" for h, w, _ in cols)
+    print(f"\n{title}\n{head}\n{'-' * len(head)}")
+    for s in out:
+        print(f"{s['setting'][:22]:22s} " + " ".join(f"{fn(s):>{w}s}" for _, w, fn in cols))
+    if note:
+        print(note)
 
 
 def main():
@@ -104,53 +180,89 @@ def main():
         print("no usable rows")
         return
 
-    head = (f"{'file':28s} {'policy':8s} {'budget':10s} {'n':>4s} {'err':>4s} "
-            f"{'acc':>6s} {'J/ans':>8s} {'dynJ':>8s} {'J/corr':>8s} "
-            f"{'peakKV':>7s} {'KV MB':>7s} {'evict':>8s} {'stale':>7s} {'unused':>7s}")
-    print(head)
-    print("-" * len(head))
-    for s in out:
-        print(f"{s['file'][:28]:28s} {s['policy']:8s} {str(s['budget'])[:10]:10s} "
-              f"{s['n']:4d} {s['errs']:4d} {s['acc']:6.3f} "
-              f"{fmt(s['J/ans']):>8s} {fmt(s['dynJ/ans']):>8s} {fmt(s['J/correct']):>8s} "
-              f"{fmt(s['peakKV'], 0):>7s} {fmt(s['KV MB']):>7s} "
-              f"{fmt(s['evicted'], 0):>8s} {fmt(s['stale'], 0):>7s} "
-              f"{fmt(s['unused%'], 3):>7s}")
+    table("ACCURACY AND ENERGY", [
+        ("budget", 10, lambda s: str(s["budget"])[:10]),
+        ("n", 4, lambda s: str(s["n"])),
+        ("err", 3, lambda s: str(s["errs"])),
+        ("acc", 6, lambda s: f"{s['acc']:.3f}"),
+        ("±95%", 6, lambda s: f"{s['acc_ci95']:.3f}"),
+        ("J/ans", 8, lambda s: fmt(s["J/ans"])),
+        ("prefJ", 8, lambda s: fmt(s["prefillJ/ans"])),
+        ("decJ", 8, lambda s: fmt(s["decodeJ/ans"])),
+        ("dynJ", 8, lambda s: fmt(s["dynJ/ans"])),
+        ("J/corr", 8, lambda s: fmt(s["J/correct"])),
+        ("J/tok", 7, lambda s: fmt(s["J/tok"], 3)),
+        ("avg W", 6, lambda s: fmt(s["avg_W"])),
+        ("reps", 4, lambda s: str(s["reps"])),
+        ("E cv", 6, lambda s: fmt(None if s["energy_cv"] is None else 100 * s["energy_cv"]) + ("%" if s["energy_cv"] is not None else "")),
+    ], out, "J/corr = total joules / number correct. prefJ/decJ split J/ans into prefill and\n"
+            "decode. ±95% is the accuracy interval half-width. E cv is the run-to-run spread\n"
+            "of energy per prompt (std/mean) when --repeat > 1.")
 
-    planted = [s for s in out if s["n_early"]]
-    if planted:
-        lens = sorted({L for s in planted for L in s["by_len"]})
-        head = (f"\n{'file':28s} {'policy':8s} {'budget':10s} "
-                f"{'early':>7s} {'end':>7s} " + " ".join(f"{L//1000:>5d}k" for L in lens))
-        print(head)
-        print("-" * len(head))
-        for s in planted:
-            cells = " ".join(f"{s['by_len'].get(L, (0, 0))[0]:>6d}" for L in lens)
-            print(f"{s['file'][:28]:28s} {s['policy']:8s} {str(s['budget'])[:10]:10s} "
-                  f"{s['acc_early']:7.3f} "
-                  f"{(s['acc_end'] if s['acc_end'] is not None else float('nan')):7.3f} {cells}")
-        print("\nearly = needles at 0-80% depth, the real test. end = 100% depth, which")
-        print("sits in the last prefill chunk and survives any budget. Length columns")
-        print("are correct answers out of the prompts of that haystack size.")
+    grouped = [s for s in out if s["groups"]]
+    if grouped:
+        labels = sorted({g for s in grouped for g in s["groups"]},
+                        key=lambda x: (len(x), x))
+        cols = [(g, 7, (lambda g: lambda s: (lambda c: f"{c[0]}/{c[1]}" if c[1] else "-")(
+            s["groups"].get(g, (0, 0))))(g)) for g in labels]
+        if any(s["n_early"] for s in grouped):
+            cols = [("early", 6, lambda s: fmt(s["acc_early"], 3)),
+                    ("end", 6, lambda s: fmt(s["acc_end"], 3))] + cols
+        table("ACCURACY BY GROUP (correct/total)", cols, grouped,
+              "Planted facts: haystack size; early = needles at 0-80% depth, the real test.\n"
+              "MATH-500: difficulty level 1 (easy) to 5 (hard).")
 
-    head = (f"\n{'file':28s} {'mode':8s} {'J/tok':>8s} {'tok/s':>7s} "
-            f"{'out_len':>8s} {'cap%':>6s} {'unparsed':>8s}")
-    print(head)
-    print("-" * len(head))
-    for s in out:
-        cap = None if s["cap%"] is None else 100 * s["cap%"]
-        unparsed = "-" if s["unparsed"] is None else str(s["unparsed"])
-        print(f"{s['file'][:28]:28s} {s['mode']:8s} {fmt(s['J/tok'], 3):>8s} "
-              f"{fmt(s['tok/s']):>7s} {fmt(s['out_len']):>8s} {fmt(cap):>6s} {unparsed:>8s}")
-    if any(s["mode"] != "generate" for s in out):
-        print("choice mode does not decode, so tok/s, out_len and cap% are '-'.")
-        print("Use --mode generate to see eviction lengthening outputs.")
+    table("GENERATION AND LENGTHS", [
+        ("tok/s", 6, lambda s: fmt(s["tok/s"])),
+        ("out", 6, lambda s: fmt(s["out_len"], 0)),
+        ("p90", 5, lambda s: fmt(s["out_p90"], 0)),
+        ("max", 5, lambda s: fmt(s["out_max"], 0)),
+        ("cap%", 5, lambda s: fmt(None if s["cap%"] is None else 100 * s["cap%"])),
+        ("unpars", 6, lambda s: "-" if s["unparsed"] is None else str(s["unparsed"])),
+        ("prompt", 7, lambda s: fmt(s["prompt_mean"], 0)),
+        ("p.max", 6, lambda s: str(s["prompt_max"])),
+        ("trunc", 5, lambda s: str(s["truncated"])),
+        ("peakKV", 7, lambda s: fmt(s["peakKV"], 0)),
+        ("KV MB", 7, lambda s: fmt(s["KV MB"])),
+        ("evict", 8, lambda s: fmt(s["evicted"], 0)),
+        ("unused", 6, lambda s: fmt(s["unused%"], 3)),
+    ], out, "out/p90/max: output tokens. cap% hit --max_new_tokens. prompt/p.max: prompt tokens;\n"
+            "trunc: prompts cut to --max_len. KV MB: cache held at the end.")
 
-    print("\nJ/corr is energy per correct answer: total joules / number correct.")
-    print("stale is mean steps since last use at eviction; unused is the share of")
-    print("evicted tokens never attended to after they arrived.")
-    print("J/tok is total joules / (prompt + output tokens). tok/s is output tokens")
-    print("per decode second. cap% is the share of answers cut off at --max_new_tokens.")
+    table("GPU RESOURCES (NVML, mean over prompts)", [
+        ("util pf", 7, lambda s: fmt(s["util_prefill"], 0)),
+        ("util dec", 8, lambda s: fmt(s["util_decode"], 0)),
+        ("mem% pf", 7, lambda s: fmt(s["memutil_prefill"], 0)),
+        ("mem% dec", 8, lambda s: fmt(s["memutil_decode"], 0)),
+        ("W pf", 6, lambda s: fmt(s["W_prefill"], 0)),
+        ("W dec", 6, lambda s: fmt(s["W_decode"], 0)),
+        ("W max", 6, lambda s: fmt(s["W_max"], 0)),
+        ("MHz dec", 7, lambda s: fmt(s["clock_decode"], 0)),
+        ("peak MB", 8, lambda s: fmt(s["peak_gpu_mb"], 0)),
+        ("weights", 8, lambda s: fmt(s["weights_mb"], 0)),
+    ], out, "util = % of time a kernel ran; mem% = % of time the memory controller was busy.\n"
+            "High util + low mem% = compute/launch-bound; high mem% = memory-bound.\n"
+            "peak MB = most GPU memory allocated (weights + KV + temporaries).")
+
+    prof = [s for s in out if s["profile"]]
+    if prof:
+        def share(s, phase, part):
+            r = s["profile"]["regions"].get(f"{phase}/{part}")
+            return "-" if not r or r.get("share") is None else f"{100 * r['share']:.0f}%"
+        table("PROFILE (one untimed prompt per setting; decode time shares)", [
+            ("busy", 5, lambda s: fmt(None if s["profile"].get("gpu_busy") is None else 100 * s["profile"]["gpu_busy"], 0)),
+            ("ms/tok", 7, lambda s: fmt(s["profile"].get("decode_ms_per_token"))),
+            ("sync/tok", 8, lambda s: fmt(s["profile"].get("syncs_per_decode_token"))),
+            ("launch", 8, lambda s: str(s["profile"].get("kernel_launches"))),
+            ("attn", 5, lambda s: share(s, "decode", "attention")),
+            ("track", 5, lambda s: share(s, "decode", "lru_track")),
+            ("evict", 5, lambda s: share(s, "decode", "evict")),
+            ("mlp", 5, lambda s: share(s, "decode", "out_mlp")),
+            ("qkv", 5, lambda s: share(s, "decode", "qkv")),
+            ("append", 6, lambda s: share(s, "decode", "kv_append")),
+        ], prof, "busy = % of wall time the GPU ran kernels. Shares split decode GPU time across\n"
+                 "parts of each layer: attention, LRU tracking, eviction, MLP, projections, cache append.\n"
+                 "Full tables: <file>.profile.txt.")
 
 
 if __name__ == "__main__":

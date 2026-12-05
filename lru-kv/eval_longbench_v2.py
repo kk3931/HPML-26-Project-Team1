@@ -20,9 +20,9 @@ from pathlib import Path
 
 import torch
 
+from lru import harness
 from lru.cache import LRUConfig, POLICIES
 from lru.energy import EnergyMeter
-from lru.model import LRULM
 
 # Official LongBench v2 zero-shot template.
 TEMPLATE = """Please read the following text and answer the question below.
@@ -170,6 +170,11 @@ def main():
 
     p.add_argument("--no_energy", action="store_true")
     p.add_argument("--energy_idle_s", type=float, default=5.0)
+    p.add_argument("--warmup", type=int, default=1, help="untimed runs before measuring")
+    p.add_argument("--repeat", type=int, default=1,
+                   help="measure each prompt N times; energy and time become means with std")
+    p.add_argument("--profile_n", type=int, default=1,
+                   help="profile the first N prompts in an extra untimed run (0 = off)")
     p.add_argument("--out", required=True)
     args = p.parse_args()
 
@@ -180,14 +185,8 @@ def main():
         print(f"resuming, {len(skip)} questions already done")
 
     # ---- model
-    from transformers import AutoModelForCausalLM, AutoTokenizer
-    tok = AutoTokenizer.from_pretrained(args.model, revision=args.model_revision)
-    model = AutoModelForCausalLM.from_pretrained(
-        args.model, revision=args.model_revision,
-        dtype=getattr(torch, args.dtype),
-        device_map="cuda" if torch.cuda.is_available() else "cpu",
-    ).eval()
-    lm = LRULM(model, tok, score_chunk=args.score_chunk)
+    tok, model, lm, weights_mb = harness.load_model(
+        args.model, args.model_revision, args.dtype, args.score_chunk)
     cids = choice_ids(tok) if args.mode == "choice" else None
     if args.no_force and args.mode == "choice":
         p.error("--no_force needs --mode generate")
@@ -206,34 +205,47 @@ def main():
         "mode": args.mode, "closed_book": args.closed_book,
         "max_new_tokens": args.max_new_tokens if args.mode == "generate" else None,
         "forced": force,
+        "task": "planted" if args.data_file and "planted" in args.data_file else
+                ("custom" if args.data_file else "longbench_v2"),
+        "warmup": args.warmup, "repeat": args.repeat, "weights_mb": weights_mb,
         "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
         "git_sha": git_sha(),
     }
     print(f"{len(rows) - len(skip)} questions to run: {run_info}")
 
+    def prepare(row):
+        prompt, truncated = build_prompt(tok, row, args.max_len, args.closed_book, force)
+        ids = tok(prompt, return_tensors="pt", add_special_tokens=False).input_ids
+        n_prompt = ids.shape[1]
+        if args.ratio:
+            budget = max(1, math.ceil(n_prompt / args.ratio))
+        elif args.budget != "none":
+            budget = int(args.budget)
+        else:
+            budget = None
+        cfg = LRUConfig(budget=budget, keep_first=args.keep_first, policy=args.policy)
+        return ids, truncated, budget, cfg
+
+    gen_kwargs = dict(max_new_tokens=args.max_new_tokens, prefill_chunk=args.prefill_chunk,
+                      stop_ids=stops, forced_prefix=None, choice_token_ids=cids)
+    todo = [r for r in rows if r["_id"] not in skip]
+    if todo:
+        ids0, _, _, cfg0 = prepare(todo[0])
+        harness.warmup(lm, ids0, cfg0, args.warmup, **gen_kwargs)
+        for k, row in enumerate(todo[:args.profile_n]):
+            ids_p, _, _, cfg_p = prepare(row)
+            stem = out.with_suffix("") if k == 0 else Path(f"{out.with_suffix('')}.p{k}")
+            harness.profile(lm, ids_p, cfg_p, stem, **gen_kwargs)
+
     n_done = n_right = 0
     with open(out, "a") as f:
-        for row in rows:
-            if row["_id"] in skip:
-                continue
-            prompt, truncated = build_prompt(tok, row, args.max_len, args.closed_book, force)
-            ids = tok(prompt, return_tensors="pt", add_special_tokens=False).input_ids
+        for row in todo:
+            ids, truncated, budget, cfg = prepare(row)
             n_prompt = ids.shape[1]
-
-            if args.ratio:
-                budget = max(1, math.ceil(n_prompt / args.ratio))
-            elif args.budget != "none":
-                budget = int(args.budget)
-            else:
-                budget = None
-            cfg = LRUConfig(budget=budget, keep_first=args.keep_first, policy=args.policy)
 
             t0 = time.perf_counter()
             try:
-                text, stats, logits = lm.generate(
-                    ids, cfg, max_new_tokens=args.max_new_tokens,
-                    prefill_chunk=args.prefill_chunk, stop_ids=stops,
-                    forced_prefix=None, choice_token_ids=cids, meter=meter)
+                runs = harness.measure(lm, ids, cfg, meter, repeat=args.repeat, **gen_kwargs)
             except torch.cuda.OutOfMemoryError as e:
                 torch.cuda.empty_cache()
                 f.write(json.dumps({"_id": row["_id"], "error": f"OOM: {e}"}) + "\n")
@@ -241,10 +253,12 @@ def main():
                 print(f"  {row['_id']}: OOM, skipped")
                 continue
 
+            text, logits = runs[0]["text"], runs[0]["logits"]
             pred = parse_answer(text, force)
             correct = int(pred == row["answer"].strip().upper())
             n_done += 1
             n_right += correct
+            fields = harness.row_fields(runs)
 
             f.write(json.dumps({
                 "_id": row["_id"],
@@ -255,30 +269,15 @@ def main():
                 "pred": pred, "gold": row["answer"], "correct": correct,
                 "choice_logits": logits,
                 "output": text if args.mode == "generate" else None,
-                "prompt_tokens": stats.prompt_tokens, "new_tokens": stats.new_tokens,
-                "hit_cap": stats.hit_cap,
-                "decode_tok_s": (stats.new_tokens / stats.decode_s) if stats.decode_s else None,
                 "truncated": truncated, "budget": budget,
-                "prefill_s": stats.prefill_s, "decode_s": stats.decode_s,
-                "evict_s": stats.evict_s, "evicted": stats.evicted,
-                "peak_kv_tokens": stats.peak_kv_tokens, "final_kv_mb": stats.final_kv_mb,
-                "peak_gpu_mb": stats.peak_gpu_mb,
-                "mean_staleness": stats.mean_staleness,
-                "never_used_share": stats.never_used_share,
-                "kept_by_position": stats.kept_by_position,
-                "energy_prefill_j": stats.energy_prefill_j,
-                "energy_decode_j": stats.energy_decode_j,
-                "energy_total_j": stats.energy_total_j,
-                "energy_dynamic_j": stats.energy_dynamic_j,
-                "energy_per_token_j": stats.energy_per_token_j,
-                "gpu_idle_w": stats.gpu_idle_w,
-                "wall_s": time.perf_counter() - t0,
+                **fields,
+                "total_s": time.perf_counter() - t0,
                 "run": run_info,
             }) + "\n")
             f.flush()
-            print(f"  {n_done}/{len(rows) - len(skip)} acc={n_right / n_done:.3f} "
-                  f"tok={n_prompt} B={budget} "
-                  f"J={stats.energy_total_j if stats.energy_total_j else 0:.0f}")
+            e = fields["energy_total_j"] or 0
+            print(f"  {n_done}/{len(todo)} acc={n_right / n_done:.3f} "
+                  f"tok={n_prompt} B={budget} J={e:.0f}")
 
     print(f"\ndone: {n_right}/{n_done} correct -> {out}")
 

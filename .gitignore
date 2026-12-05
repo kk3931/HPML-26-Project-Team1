@@ -1,4 +1,7 @@
-.DS_Storeresults/
+.DS_Store
+lru-kv/results/
 .venv/
 __pycache__/
 .pytest_cache/
+wandb/
+lru-kv/results_vm/*/*.tgz

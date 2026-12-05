@@ -1,0 +1,684 @@
+
+=== results/full_math500_pl20_gen2048_sink4.jsonl ===
+Installed 5 packages in 29ms
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Fetching 2 files:   0%|          | 0/2 [00:00<?, ?it/s]Fetching 2 files:  50%|█████     | 1/2 [00:25<00:25, 25.54s/it]Fetching 2 files: 100%|██████████| 2/2 [00:39<00:00, 18.53s/it]Fetching 2 files: 100%|██████████| 2/2 [00:39<00:00, 19.58s/it]
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<03:05,  2.33it/s]Loading weights:  15%|█▍        | 63/434 [00:00<00:02, 136.42it/s]Loading weights:  20%|██        | 87/434 [00:00<00:02, 148.03it/s]Loading weights:  26%|██▌       | 111/434 [00:00<00:01, 166.47it/s]Loading weights:  31%|███       | 135/434 [00:00<00:01, 172.45it/s]Loading weights:  37%|███▋      | 159/434 [00:01<00:01, 184.88it/s]Loading weights:  42%|████▏     | 184/434 [00:01<00:01, 198.73it/s]Loading weights:  48%|████▊     | 207/434 [00:01<00:01, 203.11it/s]Loading weights:  53%|█████▎    | 229/434 [00:01<00:01, 200.23it/s]Loading weights:  58%|█████▊    | 250/434 [00:01<00:00, 200.63it/s]Loading weights:  62%|██████▏   | 271/434 [00:01<00:00, 181.68it/s]Loading weights:  68%|██████▊   | 293/434 [00:01<00:00, 191.22it/s]Loading weights:  73%|███████▎  | 317/434 [00:01<00:00, 200.35it/s]Loading weights:  78%|███████▊  | 339/434 [00:01<00:00, 205.13it/s]Loading weights:  84%|████████▎ | 363/434 [00:02<00:00, 189.61it/s]Loading weights:  89%|████████▉ | 387/434 [00:02<00:00, 186.68it/s]Loading weights:  95%|█████████▍| 411/434 [00:02<00:00, 194.07it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 180.42it/s]
+idle GPU power: 26.9 W
+100 problems to run: {'task': 'math500', 'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'budget': 'none', 'ratio': None, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'max_new_tokens': 2048, 'forced': False, 'closed_book': False, 'per_level': 20, 'warmup': 1, 'repeat': 1, 'weights_mb': 5885.9619140625, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+warm-up: 1 run(s), 1.7 s
+USDT:2026-12-05 04:57:04 2193:2193 SyncActivityProfilerHandler.cpp:52] profiler_start
+USDT:2026-12-05 04:57:52 2193:2193 SyncActivityProfilerHandler.cpp:59] profiler_stop
+
+=== results/full_math500_pl20_gen2048_sink4.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:12<1:28:00, 12.19s/it]Loading weights:  28%|██▊       | 123/434 [00:13<00:23, 13.10it/s]Loading weights:  32%|███▏      | 138/434 [00:14<00:22, 13.34it/s]Loading weights:  34%|███▍      | 147/434 [00:14<00:21, 13.42it/s]Loading weights:  35%|███▌      | 152/434 [00:14<00:20, 13.73it/s]Loading weights:  37%|███▋      | 159/434 [00:15<00:20, 13.18it/s]Loading weights:  39%|███▉      | 171/434 [00:16<00:19, 13.19it/s]Loading weights:  42%|████▏     | 183/434 [00:17<00:18, 13.80it/s]Loading weights:  43%|████▎     | 185/434 [00:17<00:18, 13.23it/s]Loading weights:  45%|████▍     | 195/434 [00:18<00:17, 13.75it/s]Loading weights:  45%|████▌     | 197/434 [00:18<00:18, 13.01it/s]Loading weights:  48%|████▊     | 207/434 [00:19<00:16, 13.71it/s]Loading weights:  48%|████▊     | 209/434 [00:19<00:16, 14.04it/s]Loading weights:  50%|█████     | 219/434 [00:20<00:16, 13.35it/s]Loading weights:  51%|█████     | 221/434 [00:20<00:15, 13.78it/s]Loading weights:  53%|█████▎    | 231/434 [00:20<00:14, 14.24it/s]Loading weights:  54%|█████▎    | 233/434 [00:21<00:15, 13.00it/s]Loading weights:  56%|█████▌    | 243/434 [00:21<00:13, 14.40it/s]Loading weights:  56%|█████▋    | 245/434 [00:21<00:14, 12.67it/s]Loading weights:  59%|█████▉    | 255/434 [00:22<00:13, 13.75it/s]Loading weights:  62%|██████▏   | 267/434 [00:23<00:12, 13.57it/s]Loading weights:  62%|██████▏   | 269/434 [00:23<00:11, 13.81it/s]Loading weights:  64%|██████▍   | 279/434 [00:24<00:10, 14.92it/s]Loading weights:  65%|██████▍   | 281/434 [00:24<00:11, 12.76it/s]Loading weights:  67%|██████▋   | 291/434 [00:25<00:10, 14.15it/s]Loading weights:  68%|██████▊   | 293/434 [00:25<00:10, 13.40it/s]Loading weights:  70%|██████▉   | 303/434 [00:26<00:09, 13.51it/s]Loading weights:  73%|███████▎  | 315/434 [00:26<00:08, 13.76it/s]Loading weights:  73%|███████▎  | 317/434 [00:27<00:08, 13.68it/s]Loading weights:  75%|███████▌  | 327/434 [00:27<00:07, 14.23it/s]Loading weights:  76%|███████▌  | 329/434 [00:28<00:07, 13.17it/s]Loading weights:  78%|███████▊  | 339/434 [00:28<00:06, 13.93it/s]Loading weights:  79%|███████▊  | 341/434 [00:28<00:06, 13.34it/s]Loading weights:  81%|████████  | 351/434 [00:29<00:06, 13.67it/s]Loading weights:  81%|████████▏ | 353/434 [00:29<00:05, 14.08it/s]Loading weights:  84%|████████▎ | 363/434 [00:30<00:05, 13.69it/s]Loading weights:  84%|████████▍ | 365/434 [00:30<00:05, 13.60it/s]Loading weights:  86%|████████▋ | 375/434 [00:31<00:04, 14.24it/s]Loading weights:  87%|████████▋ | 377/434 [00:31<00:04, 13.11it/s]Loading weights:  89%|████████▉ | 387/434 [00:32<00:03, 13.94it/s]Loading weights:  90%|████████▉ | 389/434 [00:32<00:03, 13.31it/s]Loading weights:  92%|█████████▏| 399/434 [00:33<00:02, 13.67it/s]Loading weights:  92%|█████████▏| 401/434 [00:33<00:02, 14.07it/s]Loading weights:  95%|█████████▍| 411/434 [00:33<00:01, 13.70it/s]Loading weights:  95%|█████████▌| 413/434 [00:34<00:01, 13.59it/s]Loading weights:  97%|█████████▋| 423/434 [00:34<00:00, 14.55it/s]Loading weights:  98%|█████████▊| 425/434 [00:34<00:00, 14.72it/s]Loading weights: 100%|██████████| 434/434 [00:34<00:00, 12.45it/s]
+idle GPU power: 31.9 W
+100 problems to run: {'task': 'math500', 'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'budget': 'none', 'ratio': None, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'max_new_tokens': 2048, 'forced': False, 'closed_book': False, 'per_level': 20, 'warmup': 1, 'repeat': 1, 'weights_mb': 5885.9619140625, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+warm-up: 1 run(s), 1.8 s
+USDT:2026-12-05 05:08:21 1543:1543 SyncActivityProfilerHandler.cpp:52] profiler_start
+USDT:2026-12-05 05:08:28 1543:1543 SyncActivityProfilerHandler.cpp:59] profiler_stop
+profile: 118560 kernel launches, 145 syncs, GPU busy 126% -> full_math500_pl20_gen2048_sink4.profile.json
+  1/100 acc=1.000 L2 out=333 cap=0 J=1529 math_verify
+  2/100 acc=1.000 L5 out=719 cap=0 J=3382 math_verify
+  3/100 acc=1.000 L3 out=480 cap=0 J=2245 math_verify
+  4/100 acc=1.000 L3 out=467 cap=0 J=2154 math_verify
+  5/100 acc=1.000 L2 out=483 cap=0 J=2436 math_verify
+  6/100 acc=1.000 L2 out=294 cap=0 J=1347 math_verify
+  7/100 acc=1.000 L3 out=455 cap=0 J=2092 math_verify
+  8/100 acc=1.000 L4 out=671 cap=0 J=3187 math_verify
+  9/100 acc=1.000 L3 out=378 cap=0 J=1726 math_verify
+  10/100 acc=1.000 L5 out=1168 cap=0 J=5834 math_verify
+  11/100 acc=1.000 L3 out=393 cap=0 J=1808 math_verify
+  12/100 acc=0.917 L5 out=1248 cap=0 J=6457 math_verify
+  13/100 acc=0.923 L5 out=469 cap=0 J=2217 math_verify
+  14/100 acc=0.929 L2 out=232 cap=0 J=1149 math_verify
+  15/100 acc=0.867 L1 out=204 cap=0 J=961 math_verify
+  16/100 acc=0.812 L5 out=986 cap=0 J=4946 math_verify
+  17/100 acc=0.824 L1 out=193 cap=0 J=882 math_verify
+  18/100 acc=0.778 L4 out=494 cap=0 J=2435 math_verify
+  19/100 acc=0.789 L1 out=472 cap=0 J=2246 math_verify
+  20/100 acc=0.800 L3 out=1449 cap=0 J=7386 math_verify
+  21/100 acc=0.810 L3 out=173 cap=0 J=812 math_verify
+  22/100 acc=0.773 L3 out=816 cap=0 J=3901 math_verify
+  23/100 acc=0.783 L5 out=562 cap=0 J=2647 math_verify
+  24/100 acc=0.792 L5 out=637 cap=0 J=3008 math_verify
+  25/100 acc=0.760 L5 out=464 cap=0 J=2204 math_verify
+  26/100 acc=0.769 L5 out=1079 cap=0 J=5378 math_verify
+  27/100 acc=0.778 L5 out=702 cap=0 J=3414 math_verify
+  28/100 acc=0.786 L2 out=360 cap=0 J=1701 math_verify
+  29/100 acc=0.793 L2 out=287 cap=0 J=1331 math_verify
+  30/100 acc=0.800 L2 out=376 cap=0 J=1774 math_verify
+  31/100 acc=0.806 L3 out=365 cap=0 J=1694 math_verify
+  32/100 acc=0.812 L4 out=531 cap=0 J=2467 math_verify
+  33/100 acc=0.818 L4 out=382 cap=0 J=1768 math_verify
+/home/veron/hpml/.venv/lib/python3.13/site-packages/zeus/monitor/energy.py:422: UserWarning: The energy consumption of one or more GPUs was measured as zero. This means that the time duration of the measurement window was shorter than the GPU's energy counter update period. Consider turning on the `approx_instant_energy` option in `ZeusMonitor`, which approximates the energy consumption of a short time window as instant power draw x window duration.
+  warnings.warn(
+  34/100 acc=0.794 L4 out=689 cap=0 J=3284 math_verify
+  35/100 acc=0.800 L4 out=815 cap=0 J=3919 math_verify
+  36/100 acc=0.806 L2 out=314 cap=0 J=1444 math_verify
+  37/100 acc=0.784 L2 out=1533 cap=0 J=7889 math_verify
+  38/100 acc=0.789 L3 out=206 cap=0 J=961 math_verify
+  39/100 acc=0.795 L1 out=310 cap=0 J=1382 math_verify
+  40/100 acc=0.800 L3 out=608 cap=0 J=2865 math_verify
+  41/100 acc=0.805 L2 out=272 cap=0 J=1266 math_verify
+  42/100 acc=0.786 L4 out=1491 cap=0 J=7540 math_verify
+  43/100 acc=0.791 L2 out=353 cap=0 J=1604 math_verify
+  44/100 acc=0.773 L5 out=815 cap=0 J=4037 math_verify
+  45/100 acc=0.778 L5 out=590 cap=0 J=2744 math_verify
+  46/100 acc=0.783 L3 out=608 cap=0 J=2837 math_verify
+  47/100 acc=0.787 L2 out=1019 cap=0 J=5044 math_verify
+  48/100 acc=0.792 L5 out=458 cap=0 J=2140 math_verify
+  49/100 acc=0.796 L2 out=252 cap=0 J=1180 math_verify
+  50/100 acc=0.800 L4 out=251 cap=0 J=1167 math_verify
+  51/100 acc=0.784 L5 out=878 cap=0 J=4320 math_verify
+  52/100 acc=0.788 L2 out=686 cap=0 J=3248 math_verify
+  53/100 acc=0.792 L5 out=515 cap=0 J=2390 math_verify
+  54/100 acc=0.796 L2 out=387 cap=0 J=1831 math_verify
+  55/100 acc=0.800 L2 out=294 cap=0 J=1340 math_verify
+  56/100 acc=0.804 L4 out=511 cap=0 J=2415 math_verify
+  57/100 acc=0.807 L3 out=199 cap=0 J=924 math_verify
+  58/100 acc=0.810 L2 out=349 cap=0 J=1609 math_verify
+  59/100 acc=0.814 L1 out=308 cap=0 J=1446 math_verify
+  60/100 acc=0.817 L2 out=429 cap=0 J=1996 math_verify
+  61/100 acc=0.803 L5 out=979 cap=0 J=4877 math_verify
+  62/100 acc=0.806 L3 out=271 cap=0 J=1254 math_verify
+  63/100 acc=0.810 L5 out=746 cap=0 J=3700 math_verify
+  64/100 acc=0.812 L5 out=960 cap=0 J=4868 math_verify
+  65/100 acc=0.800 L4 out=354 cap=0 J=1630 math_verify
+  66/100 acc=0.803 L1 out=281 cap=0 J=1274 math_verify
+  67/100 acc=0.806 L3 out=418 cap=0 J=1946 math_verify
+  68/100 acc=0.809 L4 out=507 cap=0 J=2349 math_verify
+  69/100 acc=0.797 L4 out=850 cap=0 J=4200 math_verify
+  70/100 acc=0.800 L4 out=501 cap=0 J=2337 math_verify
+  71/100 acc=0.803 L2 out=377 cap=0 J=1780 math_verify
+  72/100 acc=0.806 L4 out=499 cap=0 J=2317 math_verify
+  73/100 acc=0.808 L2 out=337 cap=0 J=1563 math_verify
+  74/100 acc=0.811 L4 out=371 cap=0 J=1739 math_verify
+  75/100 acc=0.813 L4 out=587 cap=0 J=2771 math_verify
+  76/100 acc=0.816 L1 out=216 cap=0 J=998 math_verify
+  77/100 acc=0.818 L4 out=936 cap=0 J=4636 math_verify
+  78/100 acc=0.821 L1 out=254 cap=0 J=1175 math_verify
+  79/100 acc=0.810 L5 out=1015 cap=0 J=5046 math_verify
+  80/100 acc=0.812 L3 out=354 cap=0 J=1649 math_verify
+  81/100 acc=0.802 L5 out=448 cap=0 J=2138 math_verify
+  82/100 acc=0.805 L4 out=841 cap=0 J=4117 math_verify
+  83/100 acc=0.807 L4 out=424 cap=0 J=1990 math_verify
+  84/100 acc=0.810 L1 out=266 cap=0 J=1250 math_verify
+  85/100 acc=0.812 L1 out=532 cap=0 J=2497 math_verify
+  86/100 acc=0.802 L4 out=668 cap=0 J=3221 math_verify
+  87/100 acc=0.805 L3 out=237 cap=0 J=1125 math_verify
+  88/100 acc=0.807 L3 out=319 cap=0 J=1460 math_verify
+  89/100 acc=0.809 L1 out=258 cap=0 J=1191 math_verify
+  90/100 acc=0.811 L3 out=894 cap=0 J=4427 math_verify
+  91/100 acc=0.813 L1 out=345 cap=0 J=1566 math_verify
+  92/100 acc=0.815 L3 out=305 cap=0 J=1552 math_verify
+  93/100 acc=0.817 L1 out=293 cap=0 J=1390 math_verify
+  94/100 acc=0.819 L1 out=264 cap=0 J=1202 math_verify
+  95/100 acc=0.811 L1 out=505 cap=0 J=2392 math_verify
+  96/100 acc=0.812 L1 out=255 cap=0 J=1177 math_verify
+  97/100 acc=0.814 L1 out=414 cap=0 J=1900 math_verify
+  98/100 acc=0.816 L1 out=462 cap=0 J=2131 math_verify
+  99/100 acc=0.818 L1 out=235 cap=0 J=1068 math_verify
+  100/100 acc=0.820 L1 out=422 cap=0 J=1921 math_verify
+
+done: 82/100 correct -> results/full_math500_pl20_gen2048_sink4.jsonl
+
+=== results/lru_b512_math500_pl20_gen2048_sink4.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<03:24,  2.12it/s]Loading weights:  15%|█▍        | 63/434 [00:00<00:02, 142.99it/s]Loading weights:  22%|██▏       | 97/434 [00:00<00:01, 168.82it/s]Loading weights:  29%|██▉       | 126/434 [00:00<00:01, 166.58it/s]Loading weights:  35%|███▍      | 150/434 [00:01<00:01, 162.42it/s]Loading weights:  39%|███▉      | 171/434 [00:01<00:01, 171.26it/s]Loading weights:  45%|████▍     | 195/434 [00:01<00:01, 184.03it/s]Loading weights:  50%|█████     | 219/434 [00:01<00:01, 187.32it/s]Loading weights:  56%|█████▌    | 243/434 [00:01<00:01, 181.94it/s]Loading weights:  62%|██████▏   | 267/434 [00:01<00:00, 194.59it/s]Loading weights:  67%|██████▋   | 289/434 [00:01<00:00, 201.12it/s]Loading weights:  72%|███████▏  | 311/434 [00:01<00:00, 194.48it/s]Loading weights:  76%|███████▋  | 332/434 [00:01<00:00, 188.59it/s]Loading weights:  81%|████████  | 352/434 [00:02<00:00, 187.27it/s]Loading weights:  86%|████████▋ | 375/434 [00:02<00:00, 183.61it/s]Loading weights:  91%|█████████ | 394/434 [00:02<00:00, 177.30it/s]Loading weights:  95%|█████████▍| 412/434 [00:02<00:00, 175.35it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 174.42it/s]
+idle GPU power: 32.9 W
+100 problems to run: {'task': 'math500', 'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'budget': '512', 'ratio': None, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'max_new_tokens': 2048, 'forced': False, 'closed_book': False, 'per_level': 20, 'warmup': 1, 'repeat': 1, 'weights_mb': 5885.9619140625, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+warm-up: 1 run(s), 1.8 s
+USDT:2026-12-05 06:26:40 6548:6548 SyncActivityProfilerHandler.cpp:52] profiler_start
+USDT:2026-12-05 06:26:50 6548:6548 SyncActivityProfilerHandler.cpp:59] profiler_stop
+profile: 175584 kernel launches, 10513 syncs, GPU busy 127% -> lru_b512_math500_pl20_gen2048_sink4.profile.json
+  1/100 acc=1.000 L2 out=333 cap=0 J=1523 math_verify
+  2/100 acc=1.000 L5 out=764 cap=0 J=3948 math_verify
+  3/100 acc=1.000 L3 out=480 cap=0 J=2415 math_verify
+  4/100 acc=1.000 L3 out=467 cap=0 J=2118 math_verify
+  5/100 acc=1.000 L2 out=483 cap=0 J=2669 math_verify
+  6/100 acc=1.000 L2 out=294 cap=0 J=1378 math_verify
+  7/100 acc=1.000 L3 out=455 cap=0 J=2170 math_verify
+  8/100 acc=1.000 L4 out=671 cap=0 J=3463 math_verify
+  9/100 acc=1.000 L3 out=378 cap=0 J=1797 math_verify
+  10/100 acc=0.900 L5 out=2048 cap=1 J=11227 math_verify
+  11/100 acc=0.909 L3 out=393 cap=0 J=1820 math_verify
+  12/100 acc=0.833 L5 out=1111 cap=0 J=5870 math_verify
+  13/100 acc=0.846 L5 out=469 cap=0 J=2221 math_verify
+  14/100 acc=0.857 L2 out=232 cap=0 J=1070 math_verify
+  15/100 acc=0.800 L1 out=204 cap=0 J=948 math_verify
+  16/100 acc=0.750 L5 out=1013 cap=0 J=5437 math_verify
+  17/100 acc=0.765 L1 out=193 cap=0 J=897 math_verify
+  18/100 acc=0.722 L4 out=494 cap=0 J=2647 math_verify
+  19/100 acc=0.737 L1 out=471 cap=0 J=2518 math_verify
+  20/100 acc=0.700 L3 out=2048 cap=1 J=11074 math_verify
+  21/100 acc=0.714 L3 out=173 cap=0 J=792 math_verify
+  22/100 acc=0.682 L3 out=787 cap=0 J=4006 math_verify
+  23/100 acc=0.696 L5 out=562 cap=0 J=2932 math_verify
+  24/100 acc=0.708 L5 out=630 cap=0 J=3135 math_verify
+  25/100 acc=0.680 L5 out=464 cap=0 J=2297 math_verify
+  26/100 acc=0.692 L5 out=1078 cap=0 J=5733 math_verify
+  27/100 acc=0.704 L5 out=666 cap=0 J=3269 math_verify
+  28/100 acc=0.714 L2 out=360 cap=0 J=1676 math_verify
+  29/100 acc=0.724 L2 out=287 cap=0 J=1307 math_verify
+  30/100 acc=0.733 L2 out=376 cap=0 J=1741 math_verify
+  31/100 acc=0.742 L3 out=365 cap=0 J=1716 math_verify
+  32/100 acc=0.750 L4 out=531 cap=0 J=2537 math_verify
+  33/100 acc=0.758 L4 out=382 cap=0 J=1780 math_verify
+  34/100 acc=0.735 L4 out=689 cap=0 J=3473 math_verify
+  35/100 acc=0.743 L4 out=812 cap=0 J=4113 math_verify
+  36/100 acc=0.750 L2 out=314 cap=0 J=1490 math_verify
+  37/100 acc=0.730 L2 out=1544 cap=0 J=8210 math_verify
+  38/100 acc=0.737 L3 out=206 cap=0 J=941 math_verify
+  39/100 acc=0.744 L1 out=310 cap=0 J=1440 math_verify
+  40/100 acc=0.750 L3 out=608 cap=0 J=3017 math_verify
+  41/100 acc=0.756 L2 out=272 cap=0 J=1306 math_verify
+  42/100 acc=0.738 L4 out=2048 cap=1 J=11118 math_verify
+  43/100 acc=0.744 L2 out=353 cap=0 J=1684 math_verify
+  44/100 acc=0.727 L5 out=691 cap=0 J=3530 math_verify
+  45/100 acc=0.733 L5 out=590 cap=0 J=2942 math_verify
+  46/100 acc=0.739 L3 out=608 cap=0 J=3033 math_verify
+  47/100 acc=0.745 L2 out=1034 cap=0 J=5417 math_verify
+  48/100 acc=0.750 L5 out=458 cap=0 J=2169 math_verify
+  49/100 acc=0.755 L2 out=252 cap=0 J=1123 math_verify
+  50/100 acc=0.760 L4 out=251 cap=0 J=1172 math_verify
+  51/100 acc=0.745 L5 out=844 cap=0 J=4376 math_verify
+  52/100 acc=0.750 L2 out=686 cap=0 J=3394 math_verify
+  53/100 acc=0.755 L5 out=515 cap=0 J=2499 math_verify
+  54/100 acc=0.759 L2 out=387 cap=0 J=1783 math_verify
+  55/100 acc=0.764 L2 out=294 cap=0 J=1367 math_verify
+/home/veron/hpml/.venv/lib/python3.13/site-packages/zeus/monitor/energy.py:422: UserWarning: The energy consumption of one or more GPUs was measured as zero. This means that the time duration of the measurement window was shorter than the GPU's energy counter update period. Consider turning on the `approx_instant_energy` option in `ZeusMonitor`, which approximates the energy consumption of a short time window as instant power draw x window duration.
+  warnings.warn(
+  56/100 acc=0.768 L4 out=511 cap=0 J=2527 math_verify
+  57/100 acc=0.772 L3 out=199 cap=0 J=901 math_verify
+  58/100 acc=0.776 L2 out=349 cap=0 J=1671 math_verify
+  59/100 acc=0.780 L1 out=308 cap=0 J=1458 math_verify
+  60/100 acc=0.783 L2 out=429 cap=0 J=2050 math_verify
+  61/100 acc=0.770 L5 out=2048 cap=1 J=11072 math_verify
+  62/100 acc=0.774 L3 out=271 cap=0 J=1245 math_verify
+  63/100 acc=0.778 L5 out=761 cap=0 J=3962 math_verify
+  64/100 acc=0.781 L5 out=996 cap=0 J=5251 math_verify
+  65/100 acc=0.769 L4 out=354 cap=0 J=1692 math_verify
+  66/100 acc=0.773 L1 out=281 cap=0 J=1300 math_verify
+  67/100 acc=0.776 L3 out=418 cap=0 J=2012 math_verify
+  68/100 acc=0.779 L4 out=507 cap=0 J=2518 math_verify
+  69/100 acc=0.768 L4 out=1072 cap=0 J=5663 math_verify
+  70/100 acc=0.771 L4 out=501 cap=0 J=2467 math_verify
+  71/100 acc=0.775 L2 out=377 cap=0 J=1767 math_verify
+  72/100 acc=0.778 L4 out=499 cap=0 J=2424 math_verify
+  73/100 acc=0.781 L2 out=337 cap=0 J=1552 math_verify
+  74/100 acc=0.784 L4 out=371 cap=0 J=1756 math_verify
+  75/100 acc=0.787 L4 out=591 cap=0 J=2949 math_verify
+  76/100 acc=0.789 L1 out=216 cap=0 J=976 math_verify
+  77/100 acc=0.792 L4 out=938 cap=0 J=4900 math_verify
+  78/100 acc=0.795 L1 out=254 cap=0 J=1167 math_verify
+  79/100 acc=0.785 L5 out=941 cap=0 J=4847 math_verify
+  80/100 acc=0.787 L3 out=354 cap=0 J=1630 math_verify
+  81/100 acc=0.778 L5 out=448 cap=0 J=2248 math_verify
+  82/100 acc=0.780 L4 out=840 cap=0 J=4335 math_verify
+  83/100 acc=0.783 L4 out=424 cap=0 J=2071 math_verify
+  84/100 acc=0.786 L1 out=266 cap=0 J=1200 math_verify
+  85/100 acc=0.788 L1 out=532 cap=0 J=2634 math_verify
+  86/100 acc=0.779 L4 out=643 cap=0 J=3261 math_verify
+  87/100 acc=0.782 L3 out=237 cap=0 J=1101 math_verify
+  88/100 acc=0.784 L3 out=319 cap=0 J=1561 math_verify
+  89/100 acc=0.787 L1 out=258 cap=0 J=1168 math_verify
+  90/100 acc=0.789 L3 out=950 cap=0 J=4976 math_verify
+  91/100 acc=0.791 L1 out=345 cap=0 J=1570 math_verify
+  92/100 acc=0.793 L3 out=305 cap=0 J=1700 math_verify
+  93/100 acc=0.796 L1 out=293 cap=0 J=1356 math_verify
+  94/100 acc=0.798 L1 out=264 cap=0 J=1251 math_verify
+  95/100 acc=0.789 L1 out=505 cap=0 J=2454 math_verify
+  96/100 acc=0.792 L1 out=255 cap=0 J=1170 math_verify
+  97/100 acc=0.794 L1 out=414 cap=0 J=1980 math_verify
+  98/100 acc=0.796 L1 out=462 cap=0 J=2260 math_verify
+  99/100 acc=0.798 L1 out=235 cap=0 J=1079 math_verify
+  100/100 acc=0.800 L1 out=422 cap=0 J=2015 math_verify
+
+done: 80/100 correct -> results/lru_b512_math500_pl20_gen2048_sink4.jsonl
+
+=== results/recent_b512_math500_pl20_gen2048_sink4.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<03:40,  1.96it/s]Loading weights:  15%|█▍        | 63/434 [00:00<00:02, 124.55it/s]Loading weights:  20%|██        | 88/434 [00:00<00:02, 140.58it/s]Loading weights:  26%|██▌       | 113/434 [00:00<00:01, 163.63it/s]Loading weights:  31%|███▏      | 136/434 [00:01<00:01, 167.46it/s]Loading weights:  37%|███▋      | 159/434 [00:01<00:01, 170.32it/s]Loading weights:  42%|████▏     | 184/434 [00:01<00:01, 187.36it/s]Loading weights:  48%|████▊     | 208/434 [00:01<00:01, 197.70it/s]Loading weights:  53%|█████▎    | 231/434 [00:01<00:01, 173.34it/s]Loading weights:  59%|█████▉    | 256/434 [00:01<00:00, 183.58it/s]Loading weights:  64%|██████▍   | 279/434 [00:01<00:00, 192.46it/s]Loading weights:  70%|██████▉   | 303/434 [00:01<00:00, 196.22it/s]Loading weights:  76%|███████▌  | 328/434 [00:01<00:00, 205.88it/s]Loading weights:  81%|████████  | 351/434 [00:02<00:00, 208.47it/s]Loading weights:  86%|████████▌ | 373/434 [00:02<00:00, 206.49it/s]Loading weights:  91%|█████████ | 394/434 [00:02<00:00, 204.61it/s]Loading weights:  96%|█████████▌| 415/434 [00:02<00:00, 196.47it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 173.44it/s]
+idle GPU power: 33.2 W
+100 problems to run: {'task': 'math500', 'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'budget': '512', 'ratio': None, 'policy': 'recent', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'max_new_tokens': 2048, 'forced': False, 'closed_book': False, 'per_level': 20, 'warmup': 1, 'repeat': 1, 'weights_mb': 5885.9619140625, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+warm-up: 1 run(s), 1.7 s
+USDT:2026-12-05 08:00:49 12068:12068 SyncActivityProfilerHandler.cpp:52] profiler_start
+USDT:2026-12-05 08:00:58 12068:12068 SyncActivityProfilerHandler.cpp:59] profiler_stop
+profile: 172128 kernel launches, 10513 syncs, GPU busy 127% -> recent_b512_math500_pl20_gen2048_sink4.profile.json
+  1/100 acc=1.000 L2 out=333 cap=0 J=1426 math_verify
+  2/100 acc=0.500 L5 out=864 cap=0 J=4239 math_verify
+  3/100 acc=0.667 L3 out=480 cap=0 J=2312 math_verify
+  4/100 acc=0.750 L3 out=467 cap=0 J=2107 math_verify
+  5/100 acc=0.800 L2 out=479 cap=0 J=2534 math_verify
+  6/100 acc=0.833 L2 out=294 cap=0 J=1306 math_verify
+  7/100 acc=0.857 L3 out=455 cap=0 J=2158 math_verify
+  8/100 acc=0.750 L4 out=1058 cap=0 J=5512 math_verify
+  9/100 acc=0.778 L3 out=378 cap=0 J=1724 math_verify
+  10/100 acc=0.700 L5 out=962 cap=0 J=5040 math_verify
+  11/100 acc=0.727 L3 out=393 cap=0 J=1735 math_verify
+/home/veron/hpml/.venv/lib/python3.13/site-packages/zeus/monitor/energy.py:422: UserWarning: The energy consumption of one or more GPUs was measured as zero. This means that the time duration of the measurement window was shorter than the GPU's energy counter update period. Consider turning on the `approx_instant_energy` option in `ZeusMonitor`, which approximates the energy consumption of a short time window as instant power draw x window duration.
+  warnings.warn(
+  12/100 acc=0.667 L5 out=909 cap=0 J=4659 math_verify
+  13/100 acc=0.692 L5 out=469 cap=0 J=2251 math_verify
+  14/100 acc=0.714 L2 out=232 cap=0 J=1074 math_verify
+  15/100 acc=0.667 L1 out=204 cap=0 J=944 math_verify
+  16/100 acc=0.625 L5 out=1005 cap=0 J=5338 math_verify
+  17/100 acc=0.647 L1 out=193 cap=0 J=857 math_verify
+  18/100 acc=0.611 L4 out=460 cap=0 J=2318 math_verify
+  19/100 acc=0.632 L1 out=462 cap=0 J=2321 math_verify
+  20/100 acc=0.600 L3 out=1002 cap=0 J=5151 math_verify
+  21/100 acc=0.619 L3 out=173 cap=0 J=779 math_verify
+  22/100 acc=0.591 L3 out=738 cap=0 J=3624 math_verify
+  23/100 acc=0.565 L5 out=658 cap=0 J=3335 math_verify
+  24/100 acc=0.583 L5 out=618 cap=0 J=2930 math_verify
+  25/100 acc=0.560 L5 out=464 cap=0 J=2119 math_verify
+  26/100 acc=0.538 L5 out=991 cap=0 J=4874 math_verify
+  27/100 acc=0.519 L5 out=693 cap=0 J=3279 math_verify
+  28/100 acc=0.536 L2 out=360 cap=0 J=1608 math_verify
+  29/100 acc=0.552 L2 out=287 cap=0 J=1259 math_verify
+  30/100 acc=0.567 L2 out=376 cap=0 J=1716 math_verify
+  31/100 acc=0.581 L3 out=365 cap=0 J=1702 math_verify
+  32/100 acc=0.594 L4 out=533 cap=0 J=2464 math_verify
+  33/100 acc=0.606 L4 out=382 cap=0 J=1673 math_verify
+  34/100 acc=0.588 L4 out=686 cap=0 J=3445 math_verify
+  35/100 acc=0.600 L4 out=834 cap=0 J=4199 math_verify
+  36/100 acc=0.611 L2 out=314 cap=0 J=1457 math_verify
+  37/100 acc=0.595 L2 out=1085 cap=0 J=5596 math_verify
+  38/100 acc=0.605 L3 out=206 cap=0 J=929 math_verify
+  39/100 acc=0.615 L1 out=310 cap=0 J=1414 math_verify
+  40/100 acc=0.600 L3 out=625 cap=0 J=3069 math_verify
+  41/100 acc=0.610 L2 out=272 cap=0 J=1248 math_verify
+  42/100 acc=0.595 L4 out=1082 cap=0 J=5594 math_verify
+  43/100 acc=0.605 L2 out=353 cap=0 J=1597 math_verify
+  44/100 acc=0.591 L5 out=820 cap=0 J=4186 math_verify
+  45/100 acc=0.600 L5 out=591 cap=0 J=2870 math_verify
+  46/100 acc=0.609 L3 out=622 cap=0 J=3025 math_verify
+  47/100 acc=0.596 L2 out=990 cap=0 J=5050 math_verify
+  48/100 acc=0.604 L5 out=458 cap=0 J=2120 math_verify
+  49/100 acc=0.612 L2 out=252 cap=0 J=1100 math_verify
+  50/100 acc=0.620 L4 out=251 cap=0 J=1141 math_verify
+  51/100 acc=0.608 L5 out=860 cap=0 J=4407 math_verify
+  52/100 acc=0.615 L2 out=658 cap=0 J=3076 math_verify
+  53/100 acc=0.623 L5 out=517 cap=0 J=2306 math_verify
+  54/100 acc=0.630 L2 out=387 cap=0 J=1669 math_verify
+  55/100 acc=0.636 L2 out=294 cap=0 J=1253 math_verify
+  56/100 acc=0.643 L4 out=511 cap=0 J=2393 math_verify
+  57/100 acc=0.649 L3 out=199 cap=0 J=835 math_verify
+  58/100 acc=0.655 L2 out=349 cap=0 J=1543 math_verify
+  59/100 acc=0.661 L1 out=308 cap=0 J=1388 math_verify
+  60/100 acc=0.667 L2 out=429 cap=0 J=2006 math_verify
+  61/100 acc=0.656 L5 out=1059 cap=0 J=5382 math_verify
+  62/100 acc=0.661 L3 out=271 cap=0 J=1212 math_verify
+  63/100 acc=0.651 L5 out=799 cap=0 J=4083 math_verify
+  64/100 acc=0.641 L5 out=909 cap=0 J=4555 math_verify
+  65/100 acc=0.631 L4 out=354 cap=0 J=1579 math_verify
+  66/100 acc=0.636 L1 out=281 cap=0 J=1205 math_verify
+  67/100 acc=0.642 L3 out=418 cap=0 J=1896 math_verify
+  68/100 acc=0.647 L4 out=510 cap=0 J=2439 math_verify
+  69/100 acc=0.638 L4 out=516 cap=0 J=2467 math_verify
+  70/100 acc=0.643 L4 out=501 cap=0 J=2383 math_verify
+  71/100 acc=0.648 L2 out=377 cap=0 J=1697 math_verify
+  72/100 acc=0.653 L4 out=499 cap=0 J=2350 math_verify
+  73/100 acc=0.658 L2 out=337 cap=0 J=1521 math_verify
+  74/100 acc=0.662 L4 out=371 cap=0 J=1697 math_verify
+  75/100 acc=0.667 L4 out=591 cap=0 J=2878 math_verify
+  76/100 acc=0.671 L1 out=216 cap=0 J=970 math_verify
+  77/100 acc=0.662 L4 out=1112 cap=0 J=5780 math_verify
+  78/100 acc=0.667 L1 out=254 cap=0 J=1119 math_verify
+  79/100 acc=0.658 L5 out=912 cap=0 J=4622 math_verify
+  80/100 acc=0.662 L3 out=354 cap=0 J=1609 math_verify
+  81/100 acc=0.654 L5 out=448 cap=0 J=2144 math_verify
+  82/100 acc=0.646 L4 out=797 cap=0 J=3984 math_verify
+  83/100 acc=0.651 L4 out=424 cap=0 J=1932 math_verify
+  84/100 acc=0.655 L1 out=266 cap=0 J=1201 math_verify
+  85/100 acc=0.659 L1 out=537 cap=0 J=2447 math_verify
+  86/100 acc=0.651 L4 out=662 cap=0 J=3112 math_verify
+  87/100 acc=0.655 L3 out=237 cap=0 J=1069 math_verify
+  88/100 acc=0.659 L3 out=319 cap=0 J=1495 math_verify
+  89/100 acc=0.663 L1 out=258 cap=0 J=1176 math_verify
+  90/100 acc=0.656 L3 out=872 cap=0 J=4493 math_verify
+  91/100 acc=0.659 L1 out=345 cap=0 J=1534 math_verify
+  92/100 acc=0.663 L3 out=287 cap=0 J=1508 math_verify
+  93/100 acc=0.667 L1 out=293 cap=0 J=1327 math_verify
+  94/100 acc=0.670 L1 out=264 cap=0 J=1254 math_verify
+  95/100 acc=0.663 L1 out=504 cap=0 J=2386 math_verify
+  96/100 acc=0.667 L1 out=255 cap=0 J=1180 math_verify
+  97/100 acc=0.670 L1 out=414 cap=0 J=1928 math_verify
+  98/100 acc=0.673 L1 out=462 cap=0 J=2173 math_verify
+  99/100 acc=0.677 L1 out=235 cap=0 J=1091 math_verify
+  100/100 acc=0.680 L1 out=422 cap=0 J=1955 math_verify
+
+done: 68/100 correct -> results/recent_b512_math500_pl20_gen2048_sink4.jsonl
+
+=== results/lru_b256_math500_pl20_gen2048_sink4.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<04:16,  1.69it/s]Loading weights:  17%|█▋        | 75/434 [00:00<00:02, 145.04it/s]Loading weights:  27%|██▋       | 119/434 [00:00<00:01, 167.81it/s]Loading weights:  35%|███▌      | 153/434 [00:01<00:01, 165.51it/s]Loading weights:  41%|████▏     | 180/434 [00:01<00:01, 180.17it/s]Loading weights:  47%|████▋     | 206/434 [00:01<00:01, 192.33it/s]Loading weights:  53%|█████▎    | 231/434 [00:01<00:01, 183.41it/s]Loading weights:  58%|█████▊    | 253/434 [00:01<00:00, 191.15it/s]Loading weights:  63%|██████▎   | 275/434 [00:01<00:00, 192.35it/s]Loading weights:  68%|██████▊   | 297/434 [00:01<00:00, 188.51it/s]Loading weights:  73%|███████▎  | 318/434 [00:01<00:00, 188.88it/s]Loading weights:  79%|███████▊  | 341/434 [00:02<00:00, 194.50it/s]Loading weights:  84%|████████▎ | 363/434 [00:02<00:00, 195.88it/s]Loading weights:  89%|████████▉ | 387/434 [00:02<00:00, 190.05it/s]Loading weights:  95%|█████████▍| 411/434 [00:02<00:00, 178.27it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 174.00it/s]
+idle GPU power: 33.5 W
+100 problems to run: {'task': 'math500', 'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'budget': '256', 'ratio': None, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'max_new_tokens': 2048, 'forced': False, 'closed_book': False, 'per_level': 20, 'warmup': 1, 'repeat': 1, 'weights_mb': 5885.9619140625, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+warm-up: 1 run(s), 1.7 s
+USDT:2026-12-05 09:26:36 17280:17280 SyncActivityProfilerHandler.cpp:52] profiler_start
+USDT:2026-12-05 09:26:46 17280:17280 SyncActivityProfilerHandler.cpp:59] profiler_stop
+profile: 175584 kernel launches, 10513 syncs, GPU busy 127% -> lru_b256_math500_pl20_gen2048_sink4.profile.json
+  1/100 acc=1.000 L2 out=333 cap=0 J=1653 math_verify
+  2/100 acc=0.500 L5 out=880 cap=0 J=4708 math_verify
+  3/100 acc=0.667 L3 out=468 cap=0 J=2411 math_verify
+  4/100 acc=0.750 L3 out=548 cap=0 J=2823 math_verify
+  5/100 acc=0.600 L2 out=460 cap=0 J=2548 math_verify
+  6/100 acc=0.667 L2 out=313 cap=0 J=1597 math_verify
+  7/100 acc=0.714 L3 out=462 cap=0 J=2344 math_verify
+  8/100 acc=0.750 L4 out=866 cap=0 J=4612 math_verify
+  9/100 acc=0.778 L3 out=378 cap=0 J=1937 math_verify
+  10/100 acc=0.700 L5 out=662 cap=0 J=3573 math_verify
+  11/100 acc=0.727 L3 out=408 cap=0 J=2035 math_verify
+  12/100 acc=0.667 L5 out=835 cap=0 J=4261 math_verify
+  13/100 acc=0.692 L5 out=541 cap=0 J=2739 math_verify
+  14/100 acc=0.714 L2 out=232 cap=0 J=1279 math_verify
+  15/100 acc=0.667 L1 out=204 cap=0 J=1057 math_verify
+  16/100 acc=0.625 L5 out=683 cap=0 J=3683 math_verify
+  17/100 acc=0.647 L1 out=193 cap=0 J=921 math_verify
+  18/100 acc=0.667 L4 out=618 cap=0 J=3333 math_verify
+  19/100 acc=0.632 L1 out=451 cap=0 J=2422 math_verify
+  20/100 acc=0.650 L3 out=1257 cap=0 J=6721 math_verify
+  21/100 acc=0.667 L3 out=173 cap=0 J=798 math_verify
+  22/100 acc=0.636 L3 out=976 cap=0 J=5171 math_verify
+  23/100 acc=0.652 L5 out=629 cap=0 J=3348 math_verify
+  24/100 acc=0.625 L5 out=553 cap=0 J=2876 math_verify
+  25/100 acc=0.600 L5 out=460 cap=0 J=2448 math_verify
+  26/100 acc=0.577 L5 out=988 cap=0 J=5278 math_verify
+  27/100 acc=0.556 L5 out=706 cap=0 J=3645 math_verify
+  28/100 acc=0.571 L2 out=357 cap=0 J=1862 math_verify
+  29/100 acc=0.586 L2 out=287 cap=0 J=1368 math_verify
+  30/100 acc=0.600 L2 out=374 cap=0 J=1878 math_verify
+/home/veron/hpml/.venv/lib/python3.13/site-packages/zeus/monitor/energy.py:422: UserWarning: The energy consumption of one or more GPUs was measured as zero. This means that the time duration of the measurement window was shorter than the GPU's energy counter update period. Consider turning on the `approx_instant_energy` option in `ZeusMonitor`, which approximates the energy consumption of a short time window as instant power draw x window duration.
+  warnings.warn(
+  31/100 acc=0.613 L3 out=454 cap=0 J=2235 math_verify
+  32/100 acc=0.625 L4 out=532 cap=0 J=2644 math_verify
+  33/100 acc=0.636 L4 out=382 cap=0 J=1841 math_verify
+  34/100 acc=0.618 L4 out=694 cap=0 J=3608 math_verify
+  35/100 acc=0.629 L4 out=727 cap=0 J=3670 math_verify
+  36/100 acc=0.639 L2 out=314 cap=0 J=1582 math_verify
+  37/100 acc=0.622 L2 out=1252 cap=0 J=6603 math_verify
+  38/100 acc=0.632 L3 out=206 cap=0 J=940 math_verify
+  39/100 acc=0.641 L1 out=310 cap=0 J=1505 math_verify
+  40/100 acc=0.625 L3 out=565 cap=0 J=2925 math_verify
+  41/100 acc=0.634 L2 out=274 cap=0 J=1432 math_verify
+  42/100 acc=0.619 L4 out=1449 cap=0 J=7732 math_verify
+  43/100 acc=0.628 L2 out=401 cap=0 J=2050 math_verify
+  44/100 acc=0.614 L5 out=608 cap=0 J=3203 math_verify
+  45/100 acc=0.622 L5 out=498 cap=0 J=2570 math_verify
+  46/100 acc=0.630 L3 out=612 cap=0 J=3183 math_verify
+  47/100 acc=0.638 L2 out=1022 cap=0 J=5432 math_verify
+  48/100 acc=0.646 L5 out=470 cap=0 J=2404 math_verify
+  49/100 acc=0.653 L2 out=252 cap=0 J=1220 math_verify
+  50/100 acc=0.660 L4 out=251 cap=0 J=1237 math_verify
+  51/100 acc=0.647 L5 out=827 cap=0 J=4384 math_verify
+  52/100 acc=0.654 L2 out=661 cap=0 J=3408 math_verify
+  53/100 acc=0.660 L5 out=506 cap=0 J=2604 math_verify
+  54/100 acc=0.667 L2 out=426 cap=0 J=2156 math_verify
+  55/100 acc=0.673 L2 out=301 cap=0 J=1481 math_verify
+  56/100 acc=0.679 L4 out=782 cap=0 J=4048 math_verify
+  57/100 acc=0.684 L3 out=199 cap=0 J=940 math_verify
+  58/100 acc=0.690 L2 out=349 cap=0 J=1760 math_verify
+  59/100 acc=0.695 L1 out=308 cap=0 J=1478 math_verify
+  60/100 acc=0.700 L2 out=407 cap=0 J=2097 math_verify
+  61/100 acc=0.689 L5 out=873 cap=0 J=4569 math_verify
+  62/100 acc=0.694 L3 out=271 cap=0 J=1388 math_verify
+  63/100 acc=0.698 L5 out=710 cap=0 J=3753 math_verify
+  64/100 acc=0.703 L5 out=1525 cap=0 J=8110 math_verify
+  65/100 acc=0.692 L4 out=2048 cap=1 J=10961 math_verify
+  66/100 acc=0.697 L1 out=276 cap=0 J=1369 math_verify
+  67/100 acc=0.701 L3 out=425 cap=0 J=2137 math_verify
+  68/100 acc=0.706 L4 out=518 cap=0 J=2684 math_verify
+  69/100 acc=0.696 L4 out=1273 cap=0 J=6783 math_verify
+  70/100 acc=0.700 L4 out=530 cap=0 J=2705 math_verify
+  71/100 acc=0.704 L2 out=391 cap=0 J=1903 math_verify
+  72/100 acc=0.708 L4 out=499 cap=0 J=2448 math_verify
+  73/100 acc=0.712 L2 out=341 cap=0 J=1700 math_verify
+  74/100 acc=0.716 L4 out=371 cap=0 J=1918 math_verify
+  75/100 acc=0.720 L4 out=518 cap=0 J=2660 math_verify
+  76/100 acc=0.724 L1 out=216 cap=0 J=1024 math_verify
+  77/100 acc=0.714 L4 out=2048 cap=1 J=10597 math_verify
+  78/100 acc=0.718 L1 out=255 cap=0 J=1250 math_verify
+  79/100 acc=0.709 L5 out=1301 cap=0 J=6642 math_verify
+  80/100 acc=0.713 L3 out=370 cap=0 J=1765 math_verify
+  81/100 acc=0.704 L5 out=2048 cap=1 J=10494 math_verify
+  82/100 acc=0.695 L4 out=1067 cap=0 J=5632 math_verify
+  83/100 acc=0.699 L4 out=423 cap=0 J=2123 math_verify
+  84/100 acc=0.702 L1 out=266 cap=0 J=1261 math_verify
+  85/100 acc=0.706 L1 out=532 cap=0 J=2746 math_verify
+  86/100 acc=0.698 L4 out=622 cap=0 J=3202 math_verify
+  87/100 acc=0.701 L3 out=237 cap=0 J=1175 math_verify
+  88/100 acc=0.705 L3 out=318 cap=0 J=1588 math_verify
+  89/100 acc=0.708 L1 out=259 cap=0 J=1259 math_verify
+  90/100 acc=0.700 L3 out=1215 cap=0 J=6217 math_verify
+  91/100 acc=0.703 L1 out=345 cap=0 J=1603 math_verify
+  92/100 acc=0.696 L3 out=337 cap=0 J=1755 math_verify
+  93/100 acc=0.699 L1 out=2048 cap=1 J=10263 math_verify
+  94/100 acc=0.702 L1 out=254 cap=0 J=1205 math_verify
+  95/100 acc=0.705 L1 out=510 cap=0 J=2621 math_verify
+  96/100 acc=0.708 L1 out=255 cap=0 J=1293 math_verify
+  97/100 acc=0.711 L1 out=399 cap=0 J=2032 math_verify
+  98/100 acc=0.714 L1 out=502 cap=0 J=2604 math_verify
+  99/100 acc=0.717 L1 out=235 cap=0 J=1134 math_verify
+  100/100 acc=0.720 L1 out=430 cap=0 J=2179 math_verify
+
+done: 72/100 correct -> results/lru_b256_math500_pl20_gen2048_sink4.jsonl
+
+=== results/recent_b256_math500_pl20_gen2048_sink4.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<03:15,  2.22it/s]Loading weights:  15%|█▍        | 63/434 [00:00<00:02, 136.02it/s]Loading weights:  21%|██        | 89/434 [00:00<00:02, 151.06it/s]Loading weights:  26%|██▌       | 112/434 [00:00<00:01, 169.55it/s]Loading weights:  31%|███       | 135/434 [00:00<00:01, 182.86it/s]Loading weights:  37%|███▋      | 159/434 [00:01<00:01, 179.42it/s]Loading weights:  42%|████▏     | 183/434 [00:01<00:01, 190.48it/s]Loading weights:  48%|████▊     | 207/434 [00:01<00:01, 186.86it/s]Loading weights:  53%|█████▎    | 232/434 [00:01<00:01, 196.82it/s]Loading weights:  59%|█████▉    | 255/434 [00:01<00:00, 195.21it/s]Loading weights:  64%|██████▎   | 276/434 [00:01<00:00, 197.22it/s]Loading weights:  68%|██████▊   | 297/434 [00:01<00:00, 196.74it/s]Loading weights:  73%|███████▎  | 318/434 [00:01<00:00, 189.58it/s]Loading weights:  78%|███████▊  | 340/434 [00:01<00:00, 194.16it/s]Loading weights:  84%|████████▎ | 363/434 [00:02<00:00, 179.22it/s]Loading weights:  89%|████████▉ | 387/434 [00:02<00:00, 171.98it/s]Loading weights:  95%|█████████▌| 413/434 [00:02<00:00, 188.91it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 175.02it/s]
+idle GPU power: 33.6 W
+100 problems to run: {'task': 'math500', 'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'budget': '256', 'ratio': None, 'policy': 'recent', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'max_new_tokens': 2048, 'forced': False, 'closed_book': False, 'per_level': 20, 'warmup': 1, 'repeat': 1, 'weights_mb': 5885.9619140625, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+warm-up: 1 run(s), 1.8 s
+USDT:2026-12-05 11:18:25 24050:24050 SyncActivityProfilerHandler.cpp:52] profiler_start
+USDT:2026-12-05 11:18:35 24050:24050 SyncActivityProfilerHandler.cpp:59] profiler_stop
+profile: 172128 kernel launches, 10513 syncs, GPU busy 127% -> recent_b256_math500_pl20_gen2048_sink4.profile.json
+  1/100 acc=1.000 L2 out=372 cap=0 J=1895 math_verify
+  2/100 acc=0.500 L5 out=892 cap=0 J=4760 math_verify
+  3/100 acc=0.667 L3 out=460 cap=0 J=2332 math_verify
+  4/100 acc=0.750 L3 out=514 cap=0 J=2622 math_verify
+  5/100 acc=0.600 L2 out=484 cap=0 J=2680 math_verify
+  6/100 acc=0.667 L2 out=307 cap=0 J=1530 math_verify
+  7/100 acc=0.571 L3 out=403 cap=0 J=2024 math_verify
+/home/veron/hpml/.venv/lib/python3.13/site-packages/zeus/monitor/energy.py:422: UserWarning: The energy consumption of one or more GPUs was measured as zero. This means that the time duration of the measurement window was shorter than the GPU's energy counter update period. Consider turning on the `approx_instant_energy` option in `ZeusMonitor`, which approximates the energy consumption of a short time window as instant power draw x window duration.
+  warnings.warn(
+  8/100 acc=0.500 L4 out=1474 cap=0 J=7856 math_verify
+  9/100 acc=0.556 L3 out=378 cap=0 J=1895 math_verify
+  10/100 acc=0.500 L5 out=704 cap=0 J=3756 math_verify
+  11/100 acc=0.545 L3 out=349 cap=0 J=1717 math_verify
+  12/100 acc=0.500 L5 out=2048 cap=1 J=10965 math_verify
+  13/100 acc=0.538 L5 out=461 cap=0 J=2374 math_verify
+  14/100 acc=0.571 L2 out=230 cap=0 J=1263 math_verify
+  15/100 acc=0.533 L1 out=204 cap=0 J=1032 math_verify
+  16/100 acc=0.500 L5 out=651 cap=0 J=3494 math_verify
+  17/100 acc=0.529 L1 out=193 cap=0 J=883 math_verify
+  18/100 acc=0.500 L4 out=524 cap=0 J=2843 math_verify
+  19/100 acc=0.474 L1 out=366 cap=0 J=1942 math_verify
+  20/100 acc=0.500 L3 out=803 cap=0 J=4191 math_verify
+  21/100 acc=0.524 L3 out=173 cap=0 J=793 math_verify
+  22/100 acc=0.500 L3 out=810 cap=0 J=4193 math_verify
+  23/100 acc=0.522 L5 out=539 cap=0 J=2823 math_verify
+  24/100 acc=0.500 L5 out=535 cap=0 J=2731 math_verify
+  25/100 acc=0.480 L5 out=458 cap=0 J=2388 math_verify
+  26/100 acc=0.462 L5 out=742 cap=0 J=3897 math_verify
+  27/100 acc=0.444 L5 out=627 cap=0 J=3240 math_verify
+  28/100 acc=0.429 L2 out=345 cap=0 J=1786 math_verify
+  29/100 acc=0.448 L2 out=288 cap=0 J=1392 math_verify
+  30/100 acc=0.467 L2 out=403 cap=0 J=2059 math_verify
+  31/100 acc=0.484 L3 out=345 cap=0 J=1725 math_verify
+  32/100 acc=0.469 L4 out=385 cap=0 J=1884 math_verify
+  33/100 acc=0.485 L4 out=375 cap=0 J=1910 math_verify
+  34/100 acc=0.471 L4 out=693 cap=0 J=3588 math_verify
+  35/100 acc=0.457 L4 out=767 cap=0 J=3959 math_verify
+  36/100 acc=0.472 L2 out=328 cap=0 J=1655 math_verify
+  37/100 acc=0.459 L2 out=1534 cap=0 J=8050 math_verify
+  38/100 acc=0.474 L3 out=206 cap=0 J=966 math_verify
+  39/100 acc=0.487 L1 out=326 cap=0 J=1630 math_verify
+  40/100 acc=0.475 L3 out=454 cap=0 J=2310 math_verify
+  41/100 acc=0.488 L2 out=271 cap=0 J=1387 math_verify
+  42/100 acc=0.476 L4 out=442 cap=0 J=2259 math_verify
+  43/100 acc=0.465 L2 out=339 cap=0 J=1706 math_verify
+  44/100 acc=0.455 L5 out=470 cap=0 J=2429 math_verify
+  45/100 acc=0.467 L5 out=556 cap=0 J=2887 math_verify
+  46/100 acc=0.478 L3 out=544 cap=0 J=2804 math_verify
+  47/100 acc=0.468 L2 out=875 cap=0 J=4571 math_verify
+  48/100 acc=0.458 L5 out=422 cap=0 J=2130 math_verify
+  49/100 acc=0.469 L2 out=252 cap=0 J=1209 math_verify
+  50/100 acc=0.480 L4 out=251 cap=0 J=1239 math_verify
+  51/100 acc=0.471 L5 out=2048 cap=1 J=10939 math_verify
+  52/100 acc=0.462 L2 out=734 cap=0 J=3795 math_verify
+  53/100 acc=0.453 L5 out=463 cap=0 J=2352 math_verify
+  54/100 acc=0.444 L2 out=389 cap=0 J=1958 math_verify
+  55/100 acc=0.455 L2 out=289 cap=0 J=1380 math_verify
+  56/100 acc=0.464 L4 out=408 cap=0 J=2059 math_verify
+  57/100 acc=0.474 L3 out=199 cap=0 J=920 math_verify
+  58/100 acc=0.483 L2 out=349 cap=0 J=1758 math_verify
+  59/100 acc=0.492 L1 out=297 cap=0 J=1437 math_verify
+  60/100 acc=0.483 L2 out=415 cap=0 J=2111 math_verify
+  61/100 acc=0.475 L5 out=1039 cap=0 J=5462 math_verify
+  62/100 acc=0.484 L3 out=271 cap=0 J=1364 math_verify
+  63/100 acc=0.476 L5 out=680 cap=0 J=3584 math_verify
+  64/100 acc=0.469 L5 out=535 cap=0 J=2778 math_verify
+  65/100 acc=0.462 L4 out=1007 cap=0 J=5308 math_verify
+  66/100 acc=0.470 L1 out=269 cap=0 J=1288 math_verify
+  67/100 acc=0.478 L3 out=419 cap=0 J=2110 math_verify
+  68/100 acc=0.471 L4 out=452 cap=0 J=2322 math_verify
+  69/100 acc=0.464 L4 out=532 cap=0 J=2754 math_verify
+  70/100 acc=0.471 L4 out=348 cap=0 J=1773 math_verify
+  71/100 acc=0.479 L2 out=384 cap=0 J=1916 math_verify
+  72/100 acc=0.486 L4 out=468 cap=0 J=2366 math_verify
+  73/100 acc=0.493 L2 out=338 cap=0 J=1689 math_verify
+  74/100 acc=0.500 L4 out=364 cap=0 J=1857 math_verify
+  75/100 acc=0.507 L4 out=609 cap=0 J=3135 math_verify
+  76/100 acc=0.513 L1 out=216 cap=0 J=1010 math_verify
+  77/100 acc=0.506 L4 out=852 cap=0 J=4462 math_verify
+  78/100 acc=0.513 L1 out=251 cap=0 J=1204 math_verify
+  79/100 acc=0.506 L5 out=662 cap=0 J=3412 math_verify
+  80/100 acc=0.512 L3 out=375 cap=0 J=1906 math_verify
+  81/100 acc=0.506 L5 out=456 cap=0 J=2351 math_verify
+  82/100 acc=0.500 L4 out=997 cap=0 J=5242 math_verify
+  83/100 acc=0.506 L4 out=411 cap=0 J=2082 math_verify
+  84/100 acc=0.512 L1 out=266 cap=0 J=1305 math_verify
+  85/100 acc=0.506 L1 out=514 cap=0 J=2615 math_verify
+  86/100 acc=0.500 L4 out=565 cap=0 J=2899 math_verify
+  87/100 acc=0.506 L3 out=236 cap=0 J=1151 math_verify
+  88/100 acc=0.511 L3 out=309 cap=0 J=1530 math_verify
+  89/100 acc=0.517 L1 out=260 cap=0 J=1271 math_verify
+  90/100 acc=0.511 L3 out=659 cap=0 J=3457 math_verify
+  91/100 acc=0.516 L1 out=345 cap=0 J=1737 math_verify
+  92/100 acc=0.511 L3 out=325 cap=0 J=1765 math_verify
+  93/100 acc=0.516 L1 out=298 cap=0 J=1516 math_verify
+  94/100 acc=0.521 L1 out=263 cap=0 J=1307 math_verify
+  95/100 acc=0.516 L1 out=529 cap=0 J=2683 math_verify
+  96/100 acc=0.521 L1 out=255 cap=0 J=1304 math_verify
+  97/100 acc=0.526 L1 out=390 cap=0 J=1956 math_verify
+  98/100 acc=0.520 L1 out=529 cap=0 J=2709 math_verify
+  99/100 acc=0.525 L1 out=235 cap=0 J=1129 math_verify
+  100/100 acc=0.530 L1 out=328 cap=0 J=1633 math_verify
+
+done: 53/100 correct -> results/recent_b256_math500_pl20_gen2048_sink4.jsonl
+
+=== results/full_math500_pl20_gen2048_sink4_rep3x10.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<03:28,  2.07it/s]Loading weights:  15%|█▍        | 63/434 [00:00<00:02, 141.18it/s]Loading weights:  23%|██▎       | 98/434 [00:00<00:02, 160.10it/s]Loading weights:  29%|██▉       | 126/434 [00:00<00:01, 166.73it/s]Loading weights:  35%|███▍      | 150/434 [00:01<00:01, 159.03it/s]Loading weights:  40%|███▉      | 172/434 [00:01<00:01, 168.28it/s]Loading weights:  45%|████▍     | 195/434 [00:01<00:01, 176.48it/s]Loading weights:  50%|█████     | 219/434 [00:01<00:01, 182.45it/s]Loading weights:  56%|█████▌    | 243/434 [00:01<00:00, 192.88it/s]Loading weights:  62%|██████▏   | 267/434 [00:01<00:00, 189.97it/s]Loading weights:  67%|██████▋   | 291/434 [00:01<00:00, 177.02it/s]Loading weights:  73%|███████▎  | 317/434 [00:01<00:00, 192.89it/s]Loading weights:  78%|███████▊  | 339/434 [00:02<00:00, 175.61it/s]Loading weights:  84%|████████▍ | 364/434 [00:02<00:00, 192.86it/s]Loading weights:  89%|████████▉ | 387/434 [00:02<00:00, 177.28it/s]Loading weights:  95%|█████████▌| 413/434 [00:02<00:00, 191.01it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 170.88it/s]
+idle GPU power: 33.7 W
+10 problems to run: {'task': 'math500', 'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'budget': 'none', 'ratio': None, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'max_new_tokens': 2048, 'forced': False, 'closed_book': False, 'per_level': 20, 'warmup': 1, 'repeat': 3, 'weights_mb': 5885.9619140625, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+warm-up: 1 run(s), 1.7 s
+  1/10 acc=1.000 L2 out=333 cap=0 J=1523 math_verify
+  2/10 acc=1.000 L5 out=719 cap=0 J=3320 math_verify
+/home/veron/hpml/.venv/lib/python3.13/site-packages/zeus/monitor/energy.py:422: UserWarning: The energy consumption of one or more GPUs was measured as zero. This means that the time duration of the measurement window was shorter than the GPU's energy counter update period. Consider turning on the `approx_instant_energy` option in `ZeusMonitor`, which approximates the energy consumption of a short time window as instant power draw x window duration.
+  warnings.warn(
+  3/10 acc=1.000 L3 out=480 cap=0 J=2234 math_verify
+  4/10 acc=1.000 L3 out=467 cap=0 J=2149 math_verify
+  5/10 acc=1.000 L2 out=483 cap=0 J=2201 math_verify
+  6/10 acc=1.000 L2 out=294 cap=0 J=1330 math_verify
+  7/10 acc=1.000 L3 out=455 cap=0 J=2095 math_verify
+  8/10 acc=1.000 L4 out=671 cap=0 J=3072 math_verify
+  9/10 acc=1.000 L3 out=378 cap=0 J=1751 math_verify
+  10/10 acc=1.000 L5 out=1168 cap=0 J=5542 math_verify
+
+done: 10/10 correct -> results/full_math500_pl20_gen2048_sink4_rep3x10.jsonl
+
+=== results/lru_b256_math500_pl20_gen2048_sink4_rep3x10.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<03:02,  2.37it/s]Loading weights:  12%|█▏        | 53/434 [00:00<00:02, 132.59it/s]Loading weights:  19%|█▉        | 84/434 [00:00<00:02, 169.61it/s]Loading weights:  26%|██▌       | 112/434 [00:00<00:02, 157.28it/s]Loading weights:  31%|███       | 135/434 [00:00<00:01, 160.97it/s]Loading weights:  37%|███▋      | 159/434 [00:01<00:01, 176.18it/s]Loading weights:  42%|████▏     | 183/434 [00:01<00:01, 189.32it/s]Loading weights:  47%|████▋     | 205/434 [00:01<00:01, 192.79it/s]Loading weights:  52%|█████▏    | 227/434 [00:01<00:01, 193.04it/s]Loading weights:  57%|█████▋    | 248/434 [00:01<00:00, 190.32it/s]Loading weights:  62%|██████▏   | 268/434 [00:01<00:00, 170.60it/s]Loading weights:  68%|██████▊   | 293/434 [00:01<00:00, 186.34it/s]Loading weights:  73%|███████▎  | 316/434 [00:01<00:00, 194.89it/s]Loading weights:  78%|███████▊  | 339/434 [00:02<00:00, 200.91it/s]Loading weights:  83%|████████▎ | 360/434 [00:02<00:00, 199.79it/s]Loading weights:  89%|████████▉ | 387/434 [00:02<00:00, 189.14it/s]Loading weights:  95%|█████████▍| 411/434 [00:02<00:00, 188.16it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 177.96it/s]
+idle GPU power: 32.6 W
+10 problems to run: {'task': 'math500', 'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'budget': '256', 'ratio': None, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'max_new_tokens': 2048, 'forced': False, 'closed_book': False, 'per_level': 20, 'warmup': 1, 'repeat': 3, 'weights_mb': 5885.9619140625, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+warm-up: 1 run(s), 1.8 s
+  1/10 acc=1.000 L2 out=333 cap=0 J=1824 math_verify
+  2/10 acc=0.500 L5 out=880 cap=0 J=5277 math_verify
+  3/10 acc=0.667 L3 out=468 cap=0 J=2650 math_verify
+  4/10 acc=0.750 L3 out=548 cap=0 J=3099 math_verify
+  5/10 acc=0.600 L2 out=460 cap=0 J=2846 math_verify
+/home/veron/hpml/.venv/lib/python3.13/site-packages/zeus/monitor/energy.py:422: UserWarning: The energy consumption of one or more GPUs was measured as zero. This means that the time duration of the measurement window was shorter than the GPU's energy counter update period. Consider turning on the `approx_instant_energy` option in `ZeusMonitor`, which approximates the energy consumption of a short time window as instant power draw x window duration.
+  warnings.warn(
+  6/10 acc=0.667 L2 out=313 cap=0 J=1678 math_verify
+  7/10 acc=0.714 L3 out=462 cap=0 J=2554 math_verify
+  8/10 acc=0.750 L4 out=866 cap=0 J=5090 math_verify
+  9/10 acc=0.778 L3 out=378 cap=0 J=2072 math_verify
+  10/10 acc=0.700 L5 out=662 cap=0 J=4004 math_verify
+
+done: 7/10 correct -> results/lru_b256_math500_pl20_gen2048_sink4_rep3x10.jsonl
+
+=== summary ===
+
+ACCURACY AND ENERGY
+setting                    budget    n err    acc   ±95%    J/ans    prefJ     decJ     dynJ   J/corr   J/tok  avg W reps   E cv
+--------------------------------------------------------------------------------------------------------------------------------
+full                         none  100   0  0.820  0.075   2531.7      5.8   2525.9   1078.1   3087.4   4.014   55.5    1      -
+full                         none   10   0  1.000  0.000   2521.6      6.7   2514.9   1254.2   2521.6   3.732   67.0    3   0.6%
+lru_b256                      256  100   0  0.720  0.088   3064.5      4.9   3059.7    869.4   4256.3   4.390   46.8    1      -
+lru_b256                      256   10   0  0.700  0.284   3109.5      5.9   3103.6   1523.8   4442.2   4.656   63.9    3   0.5%
+lru_b512                      512  100   0  0.800  0.078   2808.7      5.5   2803.2   1006.3   3510.9   4.246   51.3    1      -
+recent_b256                   256  100   0  0.530  0.098   2597.0      4.6   2592.4    752.2   4900.0   4.270   47.4    1      -
+recent_b512                   512  100   0  0.680  0.091   2461.2      5.2   2455.9    805.3   3619.4   4.011   49.3    1      -
+J/corr = total joules / number correct. prefJ/decJ split J/ans into prefill and
+decode. ±95% is the accuracy interval half-width. E cv is the run-to-run spread
+of energy per prompt (std/mean) when --repeat > 1.
+
+ACCURACY BY GROUP (correct/total)
+setting                     L1      L2      L3      L4      L5
+--------------------------------------------------------------
+full                     18/20   19/20   19/20   14/20   12/20
+full                         -     3/3     4/4     1/1     2/2
+lru_b256                 18/20   18/20   16/20   13/20    7/20
+lru_b256                     -     2/3     4/4     1/1     0/2
+lru_b512                 18/20   19/20   18/20   14/20   11/20
+recent_b256              15/20   12/20   15/20    8/20    3/20
+recent_b512              18/20   18/20   16/20   11/20    5/20
+Planted facts: haystack size; early = needles at 0-80% depth, the real test.
+MATH-500: difficulty level 1 (easy) to 5 (hard).
+
+GENERATION AND LENGTHS
+setting                 tok/s    out   p90   max  cap% unpars  prompt  p.max trunc  peakKV   KV MB    evict unused
+------------------------------------------------------------------------------------------------------------------
+full                     11.6    527   979  1533   0.0      0     104    383     0     631    22.2        0      -
+full                     14.5    545  1168  1168   0.0      0     131    383     0     676    23.8        0      -
+lru_b256                  9.1    594  1252  2048   4.0      1     104    383     0     259     9.0    31850  0.015
+lru_b256                 11.1    537   880   880   0.0      0     131    383     0     270     9.0    29650  0.009
+lru_b512                 10.2    557  1013  2048   4.0      4     104    383     0     458    16.1    14683  0.015
+recent_b256               9.2    504   852  2048   2.0      2     104    383     0     259     9.0    25376  0.009
+recent_b512              10.2    509   962  1112   0.0      0     104    383     0     458    16.1    11237  0.009
+out/p90/max: output tokens. cap% hit --max_new_tokens. prompt/p.max: prompt tokens;
+trunc: prompts cut to --max_len. KV MB: cache held at the end.
+
+GPU RESOURCES (NVML, mean over prompts)
+setting                util pf util dec mem% pf mem% dec   W pf  W dec  W max MHz dec  peak MB  weights
+-------------------------------------------------------------------------------------------------------
+full                        38       39      34       35     58     55     77    1293     5956     5886
+full                        41       47      37       44     69     67     94    1519     5947     5886
+lru_b256                    38       39      25       28     48     48     68    1095     5935     5886
+lru_b256                    36       41      28       33     62     64     82    1560     5935     5886
+lru_b512                    38       39      29       33     52     53     83    1245     5940     5886
+recent_b256                 37       39      25       29     48     48     71    1080     5935     5886
+recent_b512                 37       39      28       32     51     50     73    1154     5940     5886
+util = % of time a kernel ran; mem% = % of time the memory controller was busy.
+High util + low mem% = compute/launch-bound; high mem% = memory-bound.
+peak MB = most GPU memory allocated (weights + KV + temporaries).
+
+PROFILE (one untimed prompt per setting; decode time shares)
+setting                 busy  ms/tok sync/tok   launch  attn track evict   mlp   qkv append
+-------------------------------------------------------------------------------------------
+full                     126   132.8      3.0   118560   24%   13%    0%   35%   22%     6%
+lru_b256                 127   177.9    219.0   175584   16%    9%   32%   25%   14%     4%
+lru_b512                 127   183.0    219.0   175584   16%    9%   32%   25%   14%     4%
+recent_b256              127   178.2    219.0   172128   16%    9%   31%   25%   14%     4%
+recent_b512              127   177.7    219.0   172128   16%    9%   31%   25%   14%     4%
+busy = % of wall time the GPU ran kernels. Shares split decode GPU time across
+parts of each layer: attention, LRU tracking, eviction, MLP, projections, cache append.
+Full tables: <file>.profile.txt.

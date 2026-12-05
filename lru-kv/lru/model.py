@@ -13,6 +13,7 @@ from typing import List, Optional
 import torch
 
 from .cache import LRUCache, LRUConfig
+from .profiling import region
 
 
 def _rotate_half(x):
@@ -62,6 +63,7 @@ class LRULM:
         self.d = getattr(cfg, "head_dim", None) or cfg.hidden_size // self.H
         self.scale = self.d ** -0.5
         self.device = next(model.parameters()).device
+        self._phase = "prefill"             # prefixes profiler region names
         if getattr(cfg, "use_sliding_window", False):
             raise ValueError("sliding-window models are not supported")
 
@@ -83,22 +85,25 @@ class LRULM:
         out = torch.empty(b, self.Hkv, g, L, d, device=q.device, dtype=torch.float32)
         used_at = torch.full((b, self.Hkv, n), -1.0, device=q.device)
 
+        ph = self._phase
         for s in range(0, L, self.score_chunk):
             e = min(s + self.score_chunk, L)
-            qb = q[:, :, s:e].float().view(b, self.Hkv, g, e - s, d)
-            qp = q_pos[s:e]
-            logits = torch.einsum("bhgqd,bhnd->bhgqn", qb, kf) * self.scale
-            valid = kv_pos[:, :, None, None, :] <= qp.view(1, 1, 1, e - s, 1)
-            logits = logits.masked_fill(~valid, float("-inf"))
-            probs = torch.softmax(logits, dim=-1)
-            out[:, :, :, s:e] = torch.einsum("bhgqn,bhnd->bhgqd", probs, vf)
+            with region(f"{ph}/attention"):
+                qb = q[:, :, s:e].float().view(b, self.Hkv, g, e - s, d)
+                qp = q_pos[s:e]
+                logits = torch.einsum("bhgqd,bhnd->bhgqn", qb, kf) * self.scale
+                valid = kv_pos[:, :, None, None, :] <= qp.view(1, 1, 1, e - s, 1)
+                logits = logits.masked_fill(~valid, float("-inf"))
+                probs = torch.softmax(logits, dim=-1)
+                out[:, :, :, s:e] = torch.einsum("bhgqn,bhnd->bhgqd", probs, vf)
 
             # "used" = more attention than an even share over the keys it could see
-            t = valid.sum(-1, keepdim=True).clamp(min=1)
-            used = (probs >= (1.0 / t)) & valid
-            when = torch.where(used, qp.view(1, 1, 1, e - s, 1).float(),
-                               torch.full_like(probs, -1.0))
-            used_at = torch.maximum(used_at, when.amax(dim=(2, 3)))
+            with region(f"{ph}/lru_track"):
+                t = valid.sum(-1, keepdim=True).clamp(min=1)
+                used = (probs >= (1.0 / t)) & valid
+                when = torch.where(used, qp.view(1, 1, 1, e - s, 1).float(),
+                                   torch.full_like(probs, -1.0))
+                used_at = torch.maximum(used_at, when.amax(dim=(2, 3)))
 
         return out.reshape(b, H, L, d).to(q.dtype), used_at
 
@@ -110,24 +115,30 @@ class LRULM:
         x = self.base.embed_tokens(input_ids)
         cos, sin = self.base.rotary_emb(x, positions.unsqueeze(0))
 
+        ph = self._phase
         for i, layer in enumerate(self.base.layers):
             attn = layer.self_attn
-            h = layer.input_layernorm(x)
-            q = attn.q_proj(h).view(b, L, self.H, self.d)
-            k = attn.k_proj(h).view(b, L, self.Hkv, self.d)
-            v = attn.v_proj(h).view(b, L, self.Hkv, self.d).transpose(1, 2)
-            if hasattr(attn, "q_norm"):                  # Qwen3
-                q, k = attn.q_norm(q), attn.k_norm(k)
-            q, k = q.transpose(1, 2), k.transpose(1, 2)
-            q, k = _apply_rope(q, k, cos, sin)
+            with region(f"{ph}/qkv"):
+                h = layer.input_layernorm(x)
+                q = attn.q_proj(h).view(b, L, self.H, self.d)
+                k = attn.k_proj(h).view(b, L, self.Hkv, self.d)
+                v = attn.v_proj(h).view(b, L, self.Hkv, self.d).transpose(1, 2)
+                if hasattr(attn, "q_norm"):              # Qwen3
+                    q, k = attn.q_norm(q), attn.k_norm(k)
+                q, k = q.transpose(1, 2), k.transpose(1, 2)
+                q, k = _apply_rope(q, k, cos, sin)
 
-            k_all, v_all = cache.append(i, k, v, positions)
+            with region(f"{ph}/kv_append"):
+                k_all, v_all = cache.append(i, k, v, positions)
             out, used_at = self._attend(q, k_all, v_all, cache.positions(i), positions)
-            cache.touch(i, used_at)
-            cache.maybe_evict(i, current_pos=start_pos + L - 1)
+            with region(f"{ph}/lru_track"):
+                cache.touch(i, used_at)
+            with region(f"{ph}/evict"):
+                cache.maybe_evict(i, current_pos=start_pos + L - 1)
 
-            x = x + attn.o_proj(out.transpose(1, 2).reshape(b, L, self.H * self.d))
-            x = x + layer.mlp(layer.post_attention_layernorm(x))
+            with region(f"{ph}/out_mlp"):
+                x = x + attn.o_proj(out.transpose(1, 2).reshape(b, L, self.H * self.d))
+                x = x + layer.mlp(layer.post_attention_layernorm(x))
 
         x = self.base.norm(x[:, -1:])
         return self.model.lm_head(x).float()[:, -1]
@@ -142,7 +153,7 @@ class LRULM:
                  stop_ids: Optional[List[int]] = None,
                  forced_prefix: Optional[List[int]] = None,
                  choice_token_ids: Optional[List[int]] = None,
-                 meter=None):
+                 meter=None, on_step=None):
         """Greedy decoding.
 
         With choice_token_ids, returns the argmax over those ids right after the
@@ -167,9 +178,11 @@ class LRULM:
             meter.start("prefill")
         total = input_ids.shape[1]
         logits = None
-        for s in range(0, total, prefill_chunk):
-            chunk = input_ids[:, s:s + prefill_chunk]
-            logits = self._forward(chunk, s, cache)
+        self._phase = "prefill"
+        with region("prefill"):
+            for s in range(0, total, prefill_chunk):
+                chunk = input_ids[:, s:s + prefill_chunk]
+                logits = self._forward(chunk, s, cache)
         if self.device.type == "cuda":
             torch.cuda.synchronize()
         stats.prefill_s = time.perf_counter() - t0
@@ -191,15 +204,22 @@ class LRULM:
         out_ids: List[int] = []
         pos = total
         stopped = False
-        for _ in range(max_new_tokens):
-            nxt = int(torch.argmax(logits[0]).item())
-            if stop_ids and nxt in stop_ids:
-                stopped = True
-                break
-            out_ids.append(nxt)
-            step = torch.tensor([[nxt]], device=self.device)
-            logits = self._forward(step, pos, cache)
-            pos += 1
+        self._phase = "decode"
+        if on_step:                         # profiler hook: prefill done
+            on_step()
+        with region("decode"):
+            for _ in range(max_new_tokens):
+                nxt = int(torch.argmax(logits[0]).item())
+                if stop_ids and nxt in stop_ids:
+                    stopped = True
+                    break
+                out_ids.append(nxt)
+                step = torch.tensor([[nxt]], device=self.device)
+                logits = self._forward(step, pos, cache)
+                pos += 1
+                if on_step:                 # profiler hook: one decode step done
+                    on_step()
+        self._phase = "prefill"
         if self.device.type == "cuda":
             torch.cuda.synchronize()
         stats.decode_s = time.perf_counter() - t0
