@@ -28,6 +28,7 @@ from profile_decode import SEED, Setup, cache_config  # noqa: E402
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--impl", required=True)
+    p.add_argument("--model", default="Qwen/Qwen3-0.6B", help="HF model id")
     p.add_argument("--task", required=True, choices=["math", "gpqa"])
     p.add_argument("--mode", required=True)
     p.add_argument("--budget", required=True, help="token budget, or 'control'")
@@ -72,7 +73,7 @@ def main(argv=None):
     results = []
     for q in [int(x) for x in args.questions.split(",")]:
         # per question: the control budget depends on the prompt length
-        setup = Setup(args.task, args.mode, args.budget, q, args.max_new_tokens)
+        setup = Setup(args.task, args.mode, args.budget, q, args.max_new_tokens, args.model)
         torch.manual_seed(SEED)
         ref = setup.generate("baseline", args.max_new_tokens, ignore_eos=False)  # real stopping
         torch.manual_seed(SEED)

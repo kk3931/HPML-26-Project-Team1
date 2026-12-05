@@ -62,7 +62,7 @@ profile_jobs() {
     if [ -f "$PROFILE_ROOT/$impl/${task}_${mode}_$b/summary.json" ]; then
       echo "  skip (done): $impl ${task}_${mode}_$b" >&2; continue
     fi
-    echo "prof_${impl}_${task}_${mode}_$b:$PYTHON profiling/profile_decode.py --impl $impl --task $task --mode $mode --budget $b --out_root $PROFILE_ROOT"
+    echo "prof_${impl}_${task}_${mode}_$b:$PYTHON profiling/profile_decode.py --impl $impl --task $task --mode $mode --budget $b --model $MODEL --out_root $PROFILE_ROOT"
   done; done; done
 }
 
@@ -78,7 +78,7 @@ step_equiv() {
   echo "== equivalence $IMPL vs baseline"
   local jobs=()
   for task in $TASKS; do for mode in $MODES; do for b in $BUDGET control; do
-    jobs+=("eq_${task}_${mode}_$b:$PYTHON profiling/check_equivalence.py --impl $IMPL --task $task --mode $mode --budget $b --questions 0,1 --out_root $PROFILE_ROOT")
+    jobs+=("eq_${task}_${mode}_$b:$PYTHON profiling/check_equivalence.py --impl $IMPL --task $task --mode $mode --budget $b --questions 0,1 --model $MODEL --out_root $PROFILE_ROOT")
   done; done; done
   run_parallel "${jobs[@]}"
 }
