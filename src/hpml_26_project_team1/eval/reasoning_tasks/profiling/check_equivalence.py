@@ -34,6 +34,7 @@ def parse_args(argv=None):
     p.add_argument("--budget", required=True, help="token budget, or 'control'")
     p.add_argument("--questions", default="0,1", help="comma list of question indices")
     p.add_argument("--max_new_tokens", type=int, default=1536)
+    p.add_argument("--rollouts", type=int, default=None, help="rollouts per question (default: the task's 8)")
     p.add_argument("--out_root", default=HERE)
     return p.parse_args(argv)
 
@@ -73,7 +74,7 @@ def main(argv=None):
     results = []
     for q in [int(x) for x in args.questions.split(",")]:
         # per question: the control budget depends on the prompt length
-        setup = Setup(args.task, args.mode, args.budget, q, args.max_new_tokens, args.model)
+        setup = Setup(args.task, args.mode, args.budget, q, args.max_new_tokens, args.model, args.rollouts)
         torch.manual_seed(SEED)
         ref = setup.generate("baseline", args.max_new_tokens, ignore_eos=False)  # real stopping
         torch.manual_seed(SEED)
