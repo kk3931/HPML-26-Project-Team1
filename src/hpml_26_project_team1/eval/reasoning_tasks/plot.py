@@ -108,12 +108,13 @@ def kv_stats(per_question_path, budget, residual=RESIDUAL):
 
 
 def rollout_stats(per_question_path, max_tokens):
-    """How the rollouts of a batch (the rollouts of one question) use their slots, or None
+    """How the rollouts of a batch (the rollouts of one question) use the batch, or None
     without energy records (the prompt length is prefill_tokens / rollouts).
 
-    A batch decodes until its longest rollout ends, so a finished rollout keeps its slot as
-    padding. A rollout is capped when it generated max_tokens minus its prompt length, so it was
-    cut off without a final answer."""
+    A batch runs until its longest rollout ends. Finished rollouts leave the batch within a few
+    steps, so row-steps after a rollout's end are empty (not computed), and the tail of a batch
+    runs few rows. A rollout is capped when it generated max_tokens minus its prompt length, so
+    it was cut off without a final answer."""
     slot_steps = tokens = capped = capped_tokens = finished = finished_correct = rollouts = 0
     batches = 0
     with open(per_question_path) as f:
@@ -136,8 +137,8 @@ def rollout_stats(per_question_path, max_tokens):
                     finished += 1
                     finished_correct += ok
     return {
-        "slot_utilization_pct": 100 * tokens / slot_steps,
-        "padded_tokens_per_batch": (slot_steps - tokens) / batches,
+        "row_step_utilization_pct": 100 * tokens / slot_steps,
+        "empty_row_steps_per_batch": (slot_steps - tokens) / batches,
         "useful_tokens_per_step": tokens / (slot_steps / (rollouts / batches)),
         "capped_rollouts_pct": 100 * capped / rollouts,
         "capped_token_share_pct": 100 * capped_tokens / tokens,
@@ -344,7 +345,7 @@ def rollout_getter(key):
 
 
 ROLLOUT_USE = [
-    ("Batch slots used by tokens (%)", rollout_getter("slot_utilization_pct"), False),
+    ("Row-steps used by tokens (%)", rollout_getter("row_step_utilization_pct"), False),
     ("Rollouts cut off at max_tokens (%)", rollout_getter("capped_rollouts_pct"), False),
     ("Tokens in cut-off rollouts (%)", rollout_getter("capped_token_share_pct"), False),
     ("Accuracy of rollouts that finished (%)", rollout_getter("finished_rollout_acc_pct"), False),

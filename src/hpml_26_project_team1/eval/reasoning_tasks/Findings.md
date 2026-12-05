@@ -544,3 +544,68 @@ The GPQA controls use 0.294 / 0.315 J/token and 7,993 / 7,651 J per correct answ
   claims in finding 11 should be read against this table.
 - **Best operating point on math:** VASE-DKV at budget 2048 (-22% J per correct answer for -2
   accuracy points) or 1024 (-24% for -6 points).
+
+## 14. Eviction raises the share of rollouts that hit the token cap
+
+Full sweep (finding 13), batch 8, `max_tokens` 8192. A rollout is cut off when it generates up to
+the cap; it has no final answer and is almost always wrong (5.5% correct on math, 1.8% on GPQA,
+control). The control is the same method with a budget of 8192, so nothing is evicted; each budget
+row is a separate run with its own samples.
+
+| Task | Method, budget | Cut off, control | Cut off, eviction |
+|---|---|---|---|
+| Math | VASE-DKV 2048 / 1024 / 512 | 23.5% | 24.3% / 30.6% / 48.0% |
+| Math | VASE-ATTNV 2048 / 1024 / 512 | 23.8% | 26.7% / 40.8% / 68.2% |
+| GPQA | VASE-DKV 2048 / 1024 / 512 | 27.5% | 41.0% / 61.4% / 82.8% |
+| GPQA | VASE-ATTNV 2048 / 1024 / 512 | 28.9% | 49.2% / 79.9% / 92.7% |
+
+- Two independent no-eviction runs agree within 0.3 points on math and 1.4 on GPQA, so these
+  rises are not sampling noise.
+- Rollouts that do finish are shorter under eviction (math VASE-ATTNV: 2,916 to 2,150 tokens at
+  1024). That is selection: only short rollouts escape the cap.
+- Cut-off rollouts cluster in hard questions: 47% of control batches (math, VASE-ATTNV) contain at
+  least one, not the 88% expected if rollouts were cut off independently.
+- Per question, a question with no cut-off rollout in one control run shows one in a second
+  control run 13-18% of the time. Only shares clearly above that (math VASE-ATTNV 1024: 37%;
+  GPQA at 1024: 75-82%) show eviction making a new question spill; math VASE-DKV 2048 (17%) does
+  not.
+
+## 15. Batch 32 halves energy per token and doubles eviction's saving (10-question pilot)
+
+`results/bs32_pilot/`: the 10-question pilot (`results/postreboot`) repeated with 32 rollouts per
+question decoded as one batch (`--rollouts 32`), `cudagraph`, no dense. Batch 64 does not fit a
+40 GB card (the 8192-token control needs ~0.9 GB of KV cache per rollout); batch 32 peaked at
+33-34 GB. `cudagraph` matches the baseline loop at batch 32 (teacher-forced logits identical;
+math and GPQA configs checked). Energy is as measured, one trial, one GPU per config (~6% spread).
+
+J/token at batch 8 against batch 32, same 10 questions:
+
+| Task | Method | Budget | Batch 8 | Batch 32 | Change |
+|---|---|---|---|---|---|
+| Math | VASE-DKV | control | 0.262 | 0.147 | -44% |
+| | | 1024 | 0.221 | 0.098 | -56% |
+| | VASE-ATTNV | control | 0.259 | 0.153 | -41% |
+| | | 1024 | 0.216 | 0.103 | -52% |
+| GPQA | VASE-DKV | control | 0.280 | 0.168 | -40% |
+| | | 1024 | 0.213 | 0.096 | -55% |
+| | VASE-ATTNV | control | 0.278 | 0.184 | -34% |
+| | | 1024 | 0.234 | 0.086 | -63% |
+
+J/token saving of eviction against its own control:
+
+| Task | Method | Budget | Batch 8 | Batch 32 |
+|---|---|---|---|---|
+| Math | VASE-DKV | 2048 / 1024 / 512 | -20% / -16% / -32% | -20% / -33% / -43% |
+| | VASE-ATTNV | 2048 / 1024 / 512 | -2% / -17% / -29% | -12% / -33% / -35% |
+| GPQA | VASE-DKV | 2048 / 1024 / 512 | -21% / -24% / -45% | -34% / -43% / -63% |
+| | VASE-ATTNV | 2048 / 1024 / 512 | -7% / -16% / -36% | -32% / -53% / -60% |
+
+- A batch-8 step is mostly fixed cost (launches, weight reads, idle power), shared by 8 rows. A
+  batch-32 step shares it across 32 rows, so J/token falls 34-63%; power rises from ~150 to
+  ~210 W.
+- Reading the cache is a larger share of a batch-32 step (step time 9 ms at a short cache to
+  29-38 ms at ~7-8k entries), so eviction saves more per token.
+- Ten questions leave about 10 points of accuracy noise, so budgets are not ranked here.
+- Design limit: the harness decodes the rollouts of one question as a batch, with the same
+  prompt and cache length in every row; it does not refill finished rows, which a serving
+  engine would.

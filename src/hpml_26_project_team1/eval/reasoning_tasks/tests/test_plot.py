@@ -232,8 +232,8 @@ def test_rollout_stats_counts_padding_and_capped_rollouts(tmp_path):
 
     stats = rollout_stats(path, max_tokens=100)
 
-    assert stats["slot_utilization_pct"] == pytest.approx(100 * 130 / 270)
-    assert stats["padded_tokens_per_batch"] == pytest.approx(140)
+    assert stats["row_step_utilization_pct"] == pytest.approx(100 * 130 / 270)
+    assert stats["empty_row_steps_per_batch"] == pytest.approx(140)
     assert stats["useful_tokens_per_step"] == pytest.approx(130 / 90)
     assert stats["capped_rollouts_pct"] == pytest.approx(100 / 3)
     assert stats["capped_token_share_pct"] == pytest.approx(100 * 90 / 130)

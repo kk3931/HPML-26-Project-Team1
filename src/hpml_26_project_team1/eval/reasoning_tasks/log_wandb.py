@@ -106,7 +106,7 @@ def run_spec(record, results_root, session=None):
                     "accuracy": sum(row["correct"]) / len(row["correct"]),
                     "generated_tokens": sum(row["generate_len"]),
                     "max_generate_len": max(row["generate_len"]),
-                    "padded_tokens": len(row["generate_len"]) * max(row["generate_len"]) - sum(row["generate_len"]),
+                    "empty_row_steps": len(row["generate_len"]) * max(row["generate_len"]) - sum(row["generate_len"]),
                 }
                 if e:
                     step.update({
