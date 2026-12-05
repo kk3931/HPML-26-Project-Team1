@@ -79,6 +79,38 @@ Leave out `--config` to run the full sweep in `sweeps/full.toml`.
   - scissorhands-kv measures its peak cache and its idle power in every job. For VaSE, peak and % evicted are computed from answer lengths and the budget (`plot.kv_stats`). VaSE's dynamic energy uses each GPU's idle power, which the orchestrator measures once (`idle_seconds`) before the first job and saves in `gpu_idle.json`.
   - Only VaSE runs of this branch record the cache statistics. Older outputs leave those columns empty.
 
+### On a Google Cloud VM (Spot A100)
+
+The scripts in `deploy/` run the sweep on one GCP VM and restart it when Spot reclaims it. Run them from the repo root in Git Bash or another bash shell. `scissorhands-kv/deploy/` keeps the older single-harness T4 scripts.
+
+1. **Quota.** In IAM & Admin > Quotas, request these in the VM's region: `PREEMPTIBLE_NVIDIA_A100_GPUS` ≥ GPUs, and globally `GPUS_ALL_REGIONS` ≥ GPUs and `CPUS_ALL_REGIONS` ≥ 12 per A100. A new project has none.
+2. **Create the VM.** `./deploy/gcp_create_vm.sh` makes a Spot `a2-highgpu-1g` (1 × A100 40GB) in `us-central1-a`.
+   - `GPUS=8` makes an `a2-highgpu-8g`.
+   - `GPU_TYPE=a100-80gb` or `GPU_TYPE=l4` picks the other supported GPUs.
+   - `SPOT=0` makes an on-demand VM.
+   - `DRY_RUN=1` prints the command without creating anything.
+   - T4 and V100 aren't offered: VaSE needs Ampere or newer.
+   - The VM bills until it is stopped or deleted.
+3. **Set it up.** `VM=<name> ./deploy/gcp_push_and_setup.sh` copies the repo to `~/hpml` and runs `deploy/vm_setup.sh` there:
+   - builds the uv env, including flash-attn (30–60 minutes the first time)
+   - checks the GPU, flash-attn and Zeus
+   - runs `orchestrate.py --prepare` for `CONFIG` (default `sweeps/qwen3_0.6b.toml`)
+   - runs the offline tests
+
+   Rerun it after code changes. It keeps the VM's results and env.
+4. **Smoke pass, then the sweep.** These run on your machine:
+   ```bash
+   VM=<name> ARGS="--n_examples 2 --results_root sweep_results/smoke" ./deploy/gcp_watchdog.sh
+   VM=<name> ./deploy/gcp_watchdog.sh
+   ```
+   - The watchdog starts `deploy/vm_run_sweep.sh` in tmux on the VM. That script runs `orchestrate.py` on all of the VM's GPUs; the config's `gpus` list applies only to the lab machine, and `GPUS=0,1` overrides it.
+   - After a Spot reclaim, the watchdog restarts the VM and the sweep. Finished jobs are skipped.
+   - When the sweep is done, it copies `sweep_results/` back here and stops the VM.
+   - Rerun it if it stops. If the watchdog is gone, `vm_autostop.sh` on the VM shuts it down 30 minutes after the sweep ends.
+5. **By hand.** `./deploy/gcp_fetch_and_stop.sh [--delete]` copies the results back and stops the VM. With `--delete` it deletes the VM, but only if the copy succeeded.
+
+On one A100 the Qwen3-0.6B sweep is about 424 GPU-hours, roughly 18 days. On `a2-highgpu-8g` it is roughly 2.5 days. Use the smoke pass's times per question to check this before committing to the full run.
+
 Each harness keeps its own protocol, so compare methods within a harness first:
 - **scissorhands-kv:** one greedy answer per question. On LongBench v2 and planted, the model writes a free-text answer, thinking included, as VaSE's does. The answer is the last "The correct answer is (X)" in it. To read the A–D logits in one step instead, set `long_doc_mode = "choice"`, which is much faster.
 - **VaSE:** 8–16 sampled rollouts per question on the reasoning tasks, and 1 on the long-document tasks. Answers are graded from `\boxed{}`.
