@@ -1,0 +1,32 @@
+# The full combined sweep: both harnesses, every task, every method, every budget, full datasets.
+# Run it with: uv run python orchestrate.py            (this file is the default --config)
+# Copy this file to make a smaller sweep, or narrow one with --filter / --n_examples.
+
+results_root = "sweep_results/full"
+# GPU 0 is left out: on the 8-GPU box it drew ~20% more energy than the others for the same work
+# (reasoning_tasks/Findings.md, finding 8), which would bias the energy of whatever ran there.
+gpus = [1, 2, 3, 4, 5, 6, 7]
+retries = 1             # a failed job runs again this many times (both harnesses resume where they stopped)
+n_examples = 0          # first N questions per task; 0 = all
+idle_seconds = 10      # Zeus idle-power reading per GPU before the first job (VaSE's dynamic energy); 0 = skip
+
+harnesses = ["scissorhands", "vase"]
+models = ["Qwen/Qwen3-14B", "Qwen/Qwen3-4B", "Qwen/Qwen3-0.6B"]
+tasks = ["longbench_v2", "planted", "math500", "gsm8k", "gpqa", "aime25", "aime26", "hmmt"]
+budgets = [512, 1024, 2048, 4096]   # KV tokens kept per head (per layer); both harnesses
+dtype = "bfloat16"
+
+max_new_tokens = 8192           # reasoning tasks: generated tokens (VaSE: prompt + generated)
+long_doc_prompt_tokens = 32000  # longbench_v2 / planted: longer prompts keep their first and last halves
+
+[scissorhands]
+methods = ["full", "scissorhands", "random", "recent"]   # full = the full-cache reference
+long_doc_mode = "generate"      # free text, thinking included, like VaSE (up to long_doc_max_tokens - long_doc_prompt_tokens new tokens); "choice" reads the A-D logits in one step
+planted_file = "data/planted_qwen3.jsonl"                 # under scissorhands-kv/, made by --prepare
+
+[vase]
+methods = ["dense", "range_sink_sample_attn", "cur_resample_gauss", "cur_fixed_gauss", "attn_rkv", "attn"]
+control = true                  # each eviction method also at budget = max_tokens (no eviction)
+impl = "cudagraph"
+zeus = true
+long_doc_max_tokens = 40960     # prompt (<= 32000) + thinking and answer; Qwen3's context is 40,960

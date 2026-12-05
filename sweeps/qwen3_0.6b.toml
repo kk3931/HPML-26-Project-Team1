@@ -1,0 +1,37 @@
+# The trimmed sweep: one model (Qwen3-0.6B) and four tasks that don't overlap, every method and budget.
+#     uv run python orchestrate.py --config sweeps/qwen3_0.6b.toml --dry_run
+# 156 jobs, roughly 400 GPU-hours (~2.4 days on 7 GPUs; an estimate from one calibration run).
+#
+# Left out of sweeps/full.toml's tasks, as overlapping ones kept here:
+#   gsm8k         easier math word problems than math500, short answers that often fit the larger budgets
+#   aime25        same competition and format as aime26 (aime26 is newer, so less likely in training data)
+#   hmmt          another hard competition-math set, like aime26
+#   longbench_v2  long-document recall like planted, but the full cache barely beats guessing on it
+# Caveat: a 0.6B model may score near zero on gpqa and aime26, where eviction then has little to lose.
+
+results_root = "sweep_results/qwen3_0.6b"
+gpus = [1, 2, 3, 4, 5, 6, 7]   # GPU 0 reads ~20% high on energy (reasoning_tasks/Findings.md, finding 8)
+retries = 1
+n_examples = 0                 # 0 = all questions
+idle_seconds = 10      # Zeus idle-power reading per GPU before the first job (VaSE's dynamic energy); 0 = skip
+
+harnesses = ["scissorhands", "vase"]
+models = ["Qwen/Qwen3-0.6B"]
+tasks = ["planted", "math500", "gpqa", "aime26"]
+budgets = [512, 1024, 2048, 4096]
+dtype = "bfloat16"
+
+max_new_tokens = 8192
+long_doc_prompt_tokens = 32000
+
+[scissorhands]
+methods = ["full", "scissorhands", "random", "recent"]
+long_doc_mode = "generate"      # free text, thinking included, like VaSE (up to long_doc_max_tokens - long_doc_prompt_tokens new tokens); "choice" reads the A-D logits in one step
+planted_file = "data/planted_qwen3.jsonl"
+
+[vase]
+methods = ["dense", "range_sink_sample_attn", "cur_resample_gauss", "cur_fixed_gauss", "attn_rkv", "attn"]
+control = true
+impl = "cudagraph"
+zeus = true
+long_doc_max_tokens = 40960

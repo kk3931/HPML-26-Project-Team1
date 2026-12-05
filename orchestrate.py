@@ -1,0 +1,500 @@
+#!/usr/bin/env python3
+"""Run every scissorhands-kv and VaSE job of a sweep, as one run, on a pool of GPUs.
+
+The sweep is the product of a config's models x tasks x (each harness's methods x budgets), plus each
+harness's no-eviction reference. Every job is one process on one GPU (CUDA_VISIBLE_DEVICES), running
+the harness's own entry point in the repo's uv env:
+
+    scissorhands  scissorhands-kv/eval_reasoning.py or eval_longbench_v2.py, one results .jsonl per job
+    vase          reasoning_tasks/vase.py for one (task, method, budget), which writes metrics.json
+
+The longest jobs start first. A job that fails is retried (both harnesses resume where they stopped)
+up to `retries` times, then left failed; the sweep carries on. Rerunning the same command skips the
+jobs that are complete, so a stopped sweep is resumed by starting it again. At the end (or with
+--aggregate) combine_results.py writes combined.csv and combined.md under the results root.
+
+usage (in tmux, on the GPU machine, from the repo root):
+    uv run python orchestrate.py --prepare                      # models, datasets, exported tasks
+    uv run python orchestrate.py --dry_run                      # the job table and a time estimate
+    uv run python orchestrate.py --filter model=Qwen3-0.6B --n_examples 2 --results_root sweep_results/smoke
+    uv run python orchestrate.py                                # the whole sweep (sweeps/full.toml)
+    uv run python orchestrate.py --aggregate                    # only rebuild the combined table
+"""
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+import tomllib
+from collections import deque
+from typing import Optional
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+SH_DIR = os.path.join(ROOT, "scissorhands-kv")
+VASE_DIR = os.path.join(ROOT, "src", "hpml_26_project_team1", "eval", "reasoning_tasks")
+DEFAULT_CONFIG = os.path.join(ROOT, "sweeps", "full.toml")
+
+# Questions per task: the done check's target and the cap on --n_examples.
+TASK_SIZE = {"math500": 500, "gsm8k": 1319, "gpqa": 198, "aime25": 30, "aime26": 30, "hmmt": 60,
+             "longbench_v2": 503, "planted": 120}
+LONG_DOC = ("longbench_v2", "planted")
+# VaSE's name for a task (its data/ folder), where it differs.
+VASE_TASK = {"math500": "math"}
+# Rollouts per question in VaSE (parallel_run_hf.choose_task_config); scissorhands answers once.
+VASE_ROLLOUTS = {"math500": 8, "gsm8k": 8, "gpqa": 8, "aime25": 16, "aime26": 16, "hmmt": 16,
+                 "longbench_v2": 1, "planted": 1}
+VASE_EVICTION = ("range_sink_sample_attn", "cur_resample_gauss", "cur_fixed_gauss", "attn_rkv", "attn")
+SH_POLICIES = ("scissorhands", "random", "recent")
+
+# Rough cost model, only for ordering jobs and the --dry_run estimate. Calibration: VaSE with
+# cudagraph took ~6 h for Qwen3-0.6B on all of MATH-500 (8 rollouts, 8192 tokens) on one A100.
+HOURS_PER_QUESTION = 6.0 / 500
+LENGTH_FACTOR = {"math500": 1.0, "gsm8k": 0.3, "gpqa": 1.3, "aime25": 2.0, "aime26": 2.0, "hmmt": 2.0,
+                 "longbench_v2": 1.5, "planted": 1.0}
+
+
+def model_factor(model):
+    m = re.search(r"(?<![\d.])(\d+(?:\.\d+)?)b\b", model.lower())  # "Qwen3-14B" -> 14 (not 4)
+    if not m:
+        return 3.0
+    return {0.6: 1.0, 1.7: 1.5, 4: 2.5, 8: 4.0, 14: 6.0, 32: 12.0}.get(float(m.group(1)), 3.0)
+
+
+@dataclasses.dataclass
+class Job:
+    id: str
+    harness: str              # scissorhands | vase
+    model: str
+    task: str                 # canonical name (TASK_SIZE)
+    method: str
+    budget: str               # a number, or full (scissorhands) / dense / control (vase)
+    cmd: list
+    cwd: str
+    out: str                  # scissorhands: results .jsonl; vase: the method's output dir
+    n_questions: int
+    est_hours: float
+    baseline: bool = False
+
+    def done(self) -> bool:
+        return sh_done(self.out, self.n_questions) if self.harness == "scissorhands" else \
+            vase_done(self.out, VASE_TASK.get(self.task, self.task), self.budget)
+
+
+# ------------------------------------------------------------------ config and job list
+def load_config(path, overrides=None):
+    with open(path, "rb") as f:
+        cfg = tomllib.load(f)
+    for k, v in (overrides or {}).items():
+        if v is not None:
+            cfg[k] = v
+    unknown = set(cfg["tasks"]) - set(TASK_SIZE)
+    if unknown:
+        raise SystemExit(f"unknown tasks in config: {sorted(unknown)}; choose from {sorted(TASK_SIZE)}")
+    bad = set(cfg["vase"]["methods"]) - {"dense", *VASE_EVICTION}
+    bad |= set(cfg["scissorhands"]["methods"]) - {"full", *SH_POLICIES}
+    if bad:
+        raise SystemExit(f"unknown methods in config: {sorted(bad)}")
+    return cfg
+
+
+def model_name(model):
+    return os.path.basename(model.rstrip("/"))
+
+
+def n_questions(cfg, task):
+    n = cfg.get("n_examples") or 0
+    return min(n, TASK_SIZE[task]) if n > 0 else TASK_SIZE[task]
+
+
+def sh_jobs(cfg, model, task):
+    sc, root = cfg["scissorhands"], os.path.abspath(cfg["results_root"])
+    nq = n_questions(cfg, task)
+    if task in LONG_DOC:
+        base = [sys.executable, "eval_longbench_v2.py", "--model", model, "--dtype", cfg["dtype"],
+                "--max_len", str(cfg["long_doc_prompt_tokens"]), "--mode", sc["long_doc_mode"]]
+        if sc["long_doc_mode"] == "generate":
+            # the room VaSE leaves for thinking and the answer after its longest prompts
+            base += ["--max_new_tokens", str(cfg["vase"]["long_doc_max_tokens"] - cfg["long_doc_prompt_tokens"])]
+        if task == "planted":
+            base += ["--data_file", os.path.normpath(os.path.join(SH_DIR, sc["planted_file"]))]
+        # choice mode reads the answer after one forced step: the cost is the prefill
+        hours = HOURS_PER_QUESTION * nq * (0.1 if sc["long_doc_mode"] == "choice" else LENGTH_FACTOR[task])
+    else:
+        base = [sys.executable, "eval_reasoning.py", "--task", task, "--model", model, "--dtype", cfg["dtype"],
+                "--max_new_tokens", str(cfg["max_new_tokens"])]
+        hours = HOURS_PER_QUESTION * nq * LENGTH_FACTOR[task]
+    if cfg.get("n_examples"):
+        base += ["--limit", str(nq)]
+    hours *= model_factor(model)
+    jobs = []
+    for method in sc["methods"]:
+        budgets = ["full"] if method == "full" else [str(b) for b in cfg["budgets"]]
+        for b in budgets:
+            out = os.path.join(root, "scissorhands", model_name(model), task, f"{method}_b{b}.jsonl")
+            cmd = base + ["--budget", "none" if b == "full" else b,
+                          "--policy", "scissorhands" if method == "full" else method, "--out", out]
+            jobs.append(Job(f"scissorhands__{model_name(model)}__{task}__{method}__{b}", "scissorhands", model,
+                            task, method, b, cmd, SH_DIR, out, nq, hours, baseline=method == "full"))
+    return jobs
+
+
+def vase_max_tokens(cfg, task):
+    """VaSE's --max_tokens counts prompt + generated tokens."""
+    return cfg["vase"]["long_doc_max_tokens"] if task in LONG_DOC else cfg["max_new_tokens"]
+
+
+def vase_jobs(cfg, model, task):
+    vc, root = cfg["vase"], os.path.abspath(cfg["results_root"])
+    vtask, nq, max_tokens = VASE_TASK.get(task, task), n_questions(cfg, task), vase_max_tokens(cfg, task)
+    hours = HOURS_PER_QUESTION * nq * LENGTH_FACTOR[task] * VASE_ROLLOUTS[task] / 8 * model_factor(model)
+    base = [sys.executable, "vase.py", "--model", model, "--tasks", vtask, "--max_tokens", str(max_tokens),
+            "--impl", vc["impl"], "--output_root", os.path.join(root, "vase")]
+    if cfg.get("n_examples"):
+        base += ["--n_examples", str(nq)]
+    if vc.get("zeus", True):
+        base.append("--zeus")
+    jobs = []
+    for method in vc["methods"]:
+        out = os.path.join(root, "vase", vtask, model_name(model), f"max_tokens_{max_tokens}", f"n_{nq}",
+                           vc["impl"], method)
+        if method == "dense":
+            jobs.append(Job(f"vase__{model_name(model)}__{task}__dense__dense", "vase", model, task, method,
+                            "dense", base + ["--methods", "dense"], VASE_DIR, out, nq, hours, baseline=True))
+            continue
+        # control: budget = max_tokens, so nothing is ever evicted, on the eviction code path
+        budgets = [str(b) for b in cfg["budgets"]] + (["control"] if vc.get("control", True) else [])
+        for b in budgets:
+            value = str(max_tokens) if b == "control" else b
+            jobs.append(Job(f"vase__{model_name(model)}__{task}__{method}__{b}", "vase", model, task, method,
+                            value, base + ["--methods", method, "--budgets", value], VASE_DIR, out, nq, hours))
+    return jobs
+
+
+def build_jobs(cfg):
+    jobs = []
+    for model in cfg["models"]:
+        for task in cfg["tasks"]:
+            if "scissorhands" in cfg["harnesses"]:
+                jobs += sh_jobs(cfg, model, task)
+            if "vase" in cfg["harnesses"]:
+                jobs += vase_jobs(cfg, model, task)
+    ids = [j.id for j in jobs]
+    assert len(ids) == len(set(ids)), "duplicate job ids"
+    # Longest first, so the sweep doesn't end on one long job; the references first among equals.
+    return sorted(jobs, key=lambda j: (-j.est_hours, not j.baseline, j.id))
+
+
+def apply_filter(jobs, spec):
+    """spec: comma list of key=value (harness, model, task, method, budget); values may be a|b."""
+    if not spec:
+        return jobs
+    conds = []
+    for part in spec.split(","):
+        key, _, val = part.partition("=")
+        if key not in ("harness", "model", "task", "method", "budget") or not val:
+            raise SystemExit(f"bad --filter term {part!r}: use harness|model|task|method|budget=value")
+        conds.append((key, set(val.split("|"))))
+
+    def ok(j):
+        for key, vals in conds:
+            v = getattr(j, key)
+            if v not in vals and not (key == "model" and model_name(v) in vals):
+                return False
+        return True
+    return [j for j in jobs if ok(j)]
+
+
+# ------------------------------------------------------------------ done checks
+def sh_done(path, expected):
+    """Every question has a usable row (scissorhands drops and retries error rows on resume)."""
+    if not os.path.exists(path):
+        return False
+    ids = set()
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not r.get("error"):
+                ids.add(r.get("_id"))
+    return len(ids) >= expected
+
+
+def vase_done(method_dir, vtask, budget):
+    """summary_results.py wrote metrics.json for this config (it runs after every rollout finished)."""
+    if not os.path.isdir(method_dir):
+        return False
+    for d in os.listdir(method_dir):
+        if not d.startswith(f"{vtask}_bs"):
+            continue
+        cfg = d[len(vtask) + 3:].split("_", 1)[-1]  # after "{task}_bs{bs}_"
+        if (budget == "dense" and cfg == "dense") or cfg.startswith(f"budget={budget}_"):
+            if os.path.exists(os.path.join(method_dir, d, "metrics.json")):
+                return True
+    return False
+
+
+# ------------------------------------------------------------------ scheduler
+class Sweep:
+    """Run jobs on a pool of GPUs, one job per GPU, retrying failures; append each attempt to state.jsonl."""
+
+    def __init__(self, jobs, gpus, root, retries, poll_s=5.0, env=None):
+        self.queue = deque(jobs)
+        self.free = deque(gpus)
+        self.root = root
+        self.retries = retries
+        self.poll_s = poll_s
+        self.env = env if env is not None else os.environ
+        self.running = {}            # Popen -> (job, gpu, start, attempt)
+        self.attempts = {}
+        self.failed, self.finished = [], []
+        os.makedirs(os.path.join(root, "logs"), exist_ok=True)
+        self.state_path = os.path.join(root, "state.jsonl")
+
+    def record(self, **row):
+        with open(self.state_path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+
+    def start(self, job, gpu):
+        attempt = self.attempts.get(job.id, 0) + 1
+        self.attempts[job.id] = attempt
+        env = {**self.env, "CUDA_VISIBLE_DEVICES": str(gpu), "PYTHONUNBUFFERED": "1",
+               "TOKENIZERS_PARALLELISM": "false"}
+        log = open(os.path.join(self.root, "logs", f"{job.id}.log"), "a", encoding="utf-8")
+        log.write(f"\n===== attempt {attempt} on GPU {gpu} at {time.strftime('%Y-%m-%d %H:%M:%S')}\n"
+                  f"$ (cd {job.cwd} && {subprocess.list2cmdline(job.cmd)})\n")
+        log.flush()
+        kw = {"start_new_session": True} if os.name == "posix" else {}
+        proc = subprocess.Popen(job.cmd, cwd=job.cwd, env=env, stdout=log, stderr=subprocess.STDOUT, **kw)
+        log.close()
+        self.running[proc] = (job, gpu, time.time(), attempt)
+        print(f"[start] {job.id} on GPU {gpu} (attempt {attempt})", flush=True)
+
+    def reap(self):
+        for proc in [p for p in self.running if p.poll() is not None]:
+            job, gpu, start, attempt = self.running.pop(proc)
+            self.free.append(gpu)
+            ok = proc.returncode == 0 and job.done()
+            self.record(job=job.id, gpu=gpu, attempt=attempt, rc=proc.returncode, done=ok,
+                        start=start, end=time.time(), out=job.out)
+            mins = (time.time() - start) / 60
+            if ok:
+                self.finished.append(job)
+                print(f"[done]  {job.id} on GPU {gpu} in {mins:.1f} min", flush=True)
+            elif attempt <= self.retries:
+                print(f"[retry] {job.id} (rc {proc.returncode}, incomplete) after {mins:.1f} min", flush=True)
+                self.queue.append(job)
+            else:
+                self.failed.append(job)
+                print(f"[FAIL]  {job.id} (rc {proc.returncode}) after {attempt} attempts; "
+                      f"log: logs/{job.id}.log", flush=True)
+
+    def run(self):
+        while self.queue or self.running:
+            self.reap()
+            while self.queue and self.free:
+                self.start(self.queue.popleft(), self.free.popleft())
+            if self.running:
+                time.sleep(self.poll_s)
+        return self.finished, self.failed
+
+    def stop(self):
+        for proc in list(self.running):
+            try:
+                if os.name == "posix":
+                    os.killpg(proc.pid, signal.SIGTERM)  # vase.py's eval_hf.py children too
+                else:
+                    proc.terminate()
+            except (ProcessLookupError, PermissionError):
+                pass
+
+
+# ------------------------------------------------------------------ idle power
+IDLE_CODE = ("import json, sys\nfrom scissorhands.energy import EnergyMeter\n"
+             "m = EnergyMeter(enabled=True, idle_seconds=float(sys.argv[1]))\n"
+             "print(json.dumps({'idle_w': m.idle_w}))\n")
+
+
+def measure_idle(gpus, root, seconds, py=None):
+    """Idle power of each GPU, measured with Zeus before any job runs, into gpu_idle.json.
+
+    combine_results.py subtracts idle W x time from VaSE's energy to get its dynamic energy (VaSE
+    has no idle measurement). scissorhands-kv measures idle itself at the start of every job, with
+    the same EnergyMeter. GPUs already in the file are not measured again (a resumed sweep would
+    measure them warm)."""
+    path = os.path.join(root, "gpu_idle.json")
+    idle = {}
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            idle = json.load(f)
+    todo = [g for g in gpus if str(g) not in idle]
+    if not todo or seconds <= 0:
+        return idle
+    print(f"measuring idle power of GPUs {todo} for {seconds:g} s", flush=True)
+    procs = {g: subprocess.Popen([py or sys.executable, "-c", IDLE_CODE, str(seconds)], cwd=SH_DIR,
+                                 env={**os.environ, "CUDA_VISIBLE_DEVICES": str(g)},
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+             for g in todo}
+    for g, p in procs.items():
+        out, err = p.communicate()
+        try:
+            w = json.loads(out.strip().splitlines()[-1])["idle_w"]
+        except (IndexError, ValueError, KeyError):
+            w = None
+        if w is None:
+            print(f"  GPU {g}: idle power unavailable (Zeus/NVML); VaSE dynamic energy will be blank\n"
+                  f"  {err.strip()[-300:]}", flush=True)
+            continue
+        idle[str(g)] = {"idle_w": w, "seconds": seconds, "measured": time.strftime("%Y-%m-%d %H:%M:%S")}
+        print(f"  GPU {g}: {w:.1f} W", flush=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(idle, f, indent=2)
+    return idle
+
+
+# ------------------------------------------------------------------ lock, prepare, aggregate
+def acquire_lock(root):
+    """One orchestrator per results root: two would start the same jobs twice."""
+    path = os.path.join(root, "orchestrate.lock")
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        with open(path) as f:
+            pid = int(f.read().strip() or 0)
+        if pid and pid_alive(pid):
+            raise SystemExit(f"another orchestrator (pid {pid}) is using {root}")
+        os.remove(path)
+        return acquire_lock(root)
+    with os.fdopen(fd, "w") as f:
+        f.write(str(os.getpid()))
+    return path
+
+
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except (PermissionError, OSError):
+        return True
+    return True
+
+
+def prepare(cfg):
+    """Download the models and datasets, build the planted set and export the VaSE tasks."""
+    py = sys.executable
+    sc = cfg["scissorhands"]
+    planted = os.path.normpath(os.path.join(SH_DIR, sc["planted_file"]))
+    steps = []
+    code = ("import sys\nfrom huggingface_hub import snapshot_download\nfrom datasets import load_dataset\n"
+            "for m in sys.argv[1:]:\n    print('model', m, flush=True); snapshot_download(m)\n"
+            "load_dataset('THUDM/LongBench-v2', split='train')\n"
+            "load_dataset('HuggingFaceH4/MATH-500', split='test')\n"
+            "load_dataset('openai/gsm8k', 'main', split='test')\n")
+    steps.append(([py, "-c", code, *cfg["models"]], ROOT))
+    if "planted" in cfg["tasks"] and not os.path.exists(planted):
+        steps.append(([py, "make_planted.py", "--tokenizer", cfg["models"][0], "--out", planted], SH_DIR))
+    shared = [t for t in ("gsm8k", "longbench_v2", "planted") if t in cfg["tasks"]]
+    if "vase" in cfg["harnesses"] and shared:
+        steps.append(([py, os.path.join("scripts", "export_tasks.py"), "--tasks", ",".join(shared),
+                       "--tokenizer", cfg["models"][0], "--max_prompt_tokens", str(cfg["long_doc_prompt_tokens"]),
+                       "--planted", planted], VASE_DIR))
+    for cmd, cwd in steps:
+        print(f"$ (cd {cwd} && {subprocess.list2cmdline(cmd[:3] if cmd[1] == '-c' else cmd)} ...)", flush=True)
+        subprocess.run(cmd, cwd=cwd, check=True)
+
+
+def aggregate(root):
+    rc = subprocess.run([sys.executable, os.path.join(ROOT, "combine_results.py"), root]).returncode
+    vase_root = os.path.join(root, "vase")
+    if os.path.isdir(vase_root):  # VaSE's own figures; best effort
+        r = subprocess.run([sys.executable, "plot.py", "--results", vase_root], cwd=VASE_DIR)
+        if r.returncode:
+            print(f"plot.py failed (rc {r.returncode}); the combined table is unaffected", flush=True)
+    return rc
+
+
+# ------------------------------------------------------------------ main
+def print_table(jobs, gpus):
+    print(f"{'job':<70} {'est h':>6}  done")
+    for j in jobs:
+        print(f"{j.id:<70} {j.est_hours:6.1f}  {'yes' if j.done() else ''}")
+    todo = [j for j in jobs if not j.done()]
+    total = sum(j.est_hours for j in todo)
+    by = {}
+    for j in jobs:
+        by[j.harness] = by.get(j.harness, 0) + 1
+    print(f"\n{len(jobs)} jobs ({', '.join(f'{k} {v}' for k, v in sorted(by.items()))}); "
+          f"{len(jobs) - len(todo)} done, {len(todo)} to run")
+    print(f"rough estimate: {total:,.0f} GPU-hours, ~{total / max(1, len(gpus)) / 24:,.1f} days on "
+          f"{len(gpus)} GPUs (calibrated on one A100 run; treat as an order of magnitude)")
+
+
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--config", default=DEFAULT_CONFIG)
+    ap.add_argument("--results_root", default=None, help="override the config's results_root")
+    ap.add_argument("--gpus", default=None, help="comma list of GPU indices, overriding the config's")
+    ap.add_argument("--n_examples", type=int, default=None, help="first N questions per task (0 = all)")
+    ap.add_argument("--filter", default=None,
+                    help="e.g. harness=vase,model=Qwen3-0.6B,task=math500|gsm8k,budget=512")
+    ap.add_argument("--retries", type=int, default=None)
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--dry_run", action="store_true", help="print the job table and estimate, run nothing")
+    g.add_argument("--prepare", action="store_true", help="download models/datasets and export tasks, then exit")
+    g.add_argument("--aggregate", action="store_true", help="only rebuild the combined table")
+    ap.add_argument("--no_aggregate", action="store_true", help="skip the combined table after the sweep")
+    return ap.parse_args(argv)
+
+
+def main(argv=None):
+    a = parse_args(argv)
+    gpus = [int(g) for g in a.gpus.split(",")] if a.gpus else None
+    cfg = load_config(a.config, {"results_root": a.results_root, "gpus": gpus, "n_examples": a.n_examples,
+                                 "retries": a.retries})
+    root = os.path.abspath(cfg["results_root"])
+    if a.prepare:
+        return prepare(cfg)
+    if a.aggregate:
+        return aggregate(root)
+    jobs = apply_filter(build_jobs(cfg), a.filter)
+    if a.dry_run:
+        print_table(jobs, cfg["gpus"])
+        return 0
+    os.makedirs(root, exist_ok=True)
+    lock = acquire_lock(root)
+    try:
+        todo = [j for j in jobs if not j.done()]
+        print(f"{len(jobs)} jobs, {len(jobs) - len(todo)} already done, {len(todo)} to run "
+              f"on GPUs {cfg['gpus']}; results in {root}", flush=True)
+        with open(os.path.join(root, "sweep_config.json"), "w", encoding="utf-8") as f:
+            json.dump({"config": cfg, "filter": a.filter, "started": time.strftime("%Y-%m-%d %H:%M:%S")}, f, indent=2)
+        if todo:
+            measure_idle(cfg["gpus"], root, cfg.get("idle_seconds", 10))
+        sweep = Sweep(todo, cfg["gpus"], root, cfg["retries"])
+        signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
+        try:
+            finished, failed = sweep.run()
+        except KeyboardInterrupt:
+            print("\nstopping: terminating running jobs (rerun the same command to resume)", flush=True)
+            sweep.stop()
+            raise SystemExit(130)
+        print(f"\nsweep over: {len(finished)} done, {len(failed)} failed", flush=True)
+        for j in failed:
+            print(f"  failed: {j.id}  (logs/{j.id}.log)")
+        if not a.no_aggregate:
+            aggregate(root)
+        return 1 if failed else 0
+    finally:
+        os.remove(lock)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

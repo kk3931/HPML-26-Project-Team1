@@ -17,6 +17,11 @@ def choose_task_config(model_size):
             "math":          {"bs": 8,  "total_run": 8,  "n_examples": 500},
             "gpqa":          {"bs": 8,  "total_run": 8,  "n_examples": 198},
             "livecodebench": {"bs": 8,  "total_run": 8,  "n_examples": 383},
+            # Shared with scissorhands-kv (written by scripts/export_tasks.py). The long-document
+            # tasks get one rollout: their prompts run to 32k tokens.
+            "gsm8k":         {"bs": 8,  "total_run": 8,  "n_examples": 1319},
+            "longbench_v2":  {"bs": 1,  "total_run": 1,  "n_examples": 503},
+            "planted":       {"bs": 1,  "total_run": 1,  "n_examples": 120},
         }
     else:
         raise ValueError(f"Not support model_size: {model_size}")

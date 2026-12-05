@@ -108,6 +108,7 @@ def infer(args):
 
     tokenizer = AutoTokenizer.from_pretrained(model_name_or_path)
     prompt_batch = []
+    needles = []  # per question: prompt positions of a planted fact (needle_code), else None
     for example in tqdm(examples, total=len(examples)):
         # parse question and answer
         question = parse_question(example, args.data_name)
@@ -118,7 +119,7 @@ def infer(args):
         else:
             cur_prompt = question_format.format(question=question)
         if args.surround_with_messages:
-            if args.data_name in ["aime24", "aime25", "aime26", "hmmt", "math", "olympiadbench"]:
+            if args.data_name in ["aime24", "aime25", "aime26", "hmmt", "math", "olympiadbench", "gsm8k"]:
                 messages = [
                     {
                         "role": "user",
@@ -126,11 +127,18 @@ def infer(args):
                     }
                 ]
             else:
-                # for gpqa, livecodebench
+                # for gpqa, livecodebench, longbench_v2, planted (their questions carry the answer format)
                 messages = [
                     {"role": "user", "content": cur_prompt}
                 ]
             cur_prompt = get_conversation_prompt_by_messages(tokenizer=tokenizer, messages=messages)
+            needle = needle_positions(tokenizer, messages, cur_prompt["input_ids"][0].tolist(),
+                                      example.get("needle_code"))
+            if example.get("needle_code") and needle is None:
+                print(f"warning: planted fact not located in question {len(prompt_batch)}; needle_seen will be empty")
+            needles.append(needle)
+        else:
+            needles.append(None)
         prompt_batch.append(cur_prompt)
 
     
@@ -146,6 +154,8 @@ def infer(args):
     if start_i >= len(examples):
         print(f"Already completed. Exit.")
         exit()
+    cache_stats, batch_cache = load_cache_stats(args.output_dir, args.run_id, args.batch_size, start_i,
+                                                other_info_filename)
 
     forward_kwargs = {}
     if args.sparsity_method == "eviction":
@@ -154,7 +164,7 @@ def infer(args):
         wrap_evict_attn_forward(model_name_or_path)
 
     model = AutoModelForCausalLM.from_pretrained(model_name_or_path,
-                                        torch_dtype=torch.bfloat16,
+                                        dtype=torch.bfloat16,
                                         device_map=device,
                                         attn_implementation=args.attention_implementation,
                                         )
@@ -185,6 +195,10 @@ def infer(args):
         # writes below, which record it). Inside it: prefill/decode (from batch_exist_generate)
         # and postprocess (token counting + detokenization).
         phase_energy = {}
+        stats_out = {}
+        on_gpu = torch.cuda.is_available() and str(device).startswith("cuda")
+        if on_gpu:
+            torch.cuda.reset_peak_memory_stats(device)  # allocator counters only: no GPU sync
         if monitor: monitor.begin("batch")
         begin = time.time()
         if args.use_batch_exist:
@@ -197,6 +211,8 @@ def infer(args):
                 verbose=args.verbose,
                 monitor=monitor,
                 energy_out=phase_energy,
+                cache_stats_out=stats_out,
+                needle_positions=needles[i],
                 **impl_options(args.impl, evict_cache=args.sparsity_method == "eviction"),
                 **forward_kwargs,
             )
@@ -211,6 +227,8 @@ def infer(args):
             )
 
         end = time.time()
+        # most GPU memory allocated during this batch's generation (weights + KV cache + activations)
+        peak_gpu_mb = torch.cuda.max_memory_allocated(device) / 2**20 if on_gpu else None
         batch_time = end - begin
         batch_times.append(batch_time)
         print("get output in batch: ", i, "time (min):", round(batch_time / 60), "output:", outputs.shape, outputs.device, flush=True)
@@ -232,6 +250,11 @@ def infer(args):
                   " | ".join(f"{p} {e[p]['gpu_energy_j']:.0f} J" for p in ("prefill", "decode", "postprocess") if p in e),
                   flush=True)
         print("finish batch: ", i, flush=True)
+        # cache statistics (the same as scissorhands-kv's; see generation_utils.batch_exist_generate)
+        for j in range(batch_size):
+            cache_stats[j].append(stats_out.get("rows", {}).get(j))
+        batch_cache.append({**{k: stats_out.get(k) for k in ("eviction_s", "needle_seen_prefill")},
+                            "peak_gpu_mb": peak_gpu_mb})
 
         # Write after each batch
         for j in range(batch_size):
@@ -243,6 +266,8 @@ def infer(args):
             other_info = {
                 "generate_lens": generate_lens[j],
                 "batch_times": batch_times,
+                "cache_stats": cache_stats[j],   # per question: this rollout's cache at its end
+                "batch_cache": batch_cache,      # per batch: eviction time, needle after prefill, peak GPU MB
             }
             if monitor:
                 other_info["batch_energy"] = batch_energy

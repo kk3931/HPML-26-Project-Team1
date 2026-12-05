@@ -35,7 +35,9 @@ from parallel_run_hf import choose_task_config  # noqa: E402
 from impls import IMPLS  # noqa: E402
 
 # VaSE's per-task budgets (myscripts/{task}/eval_*.sh), used when --budgets is not given.
-VASE_BUDGETS = {"math": 1024, "gpqa": 2048, "livecodebench": 2048, "aime25": 4096, "aime26": 4096, "hmmt": 4096}
+VASE_BUDGETS = {"math": 1024, "gpqa": 2048, "livecodebench": 2048, "aime25": 4096, "aime26": 4096, "hmmt": 4096,
+                # tasks shared with scissorhands-kv (scripts/export_tasks.py); not in VaSE's scripts
+                "gsm8k": 1024, "longbench_v2": 2048, "planted": 2048}
 
 # Eviction modes (modified/transformers/cache_utils.py) and the VaSE settings each one uses.
 # Paper names (repo_walkthrough.md, tables/results.md): range_sink_sample_attn = VASE-ATTNV,

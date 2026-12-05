@@ -56,6 +56,9 @@ class GenStats:
     # Share of (layer, KV head) pairs whose answer pass attended over every `watch_positions` token
     # (e.g. a planted needle's answer code); None if no positions were given.
     needle_seen: Optional[float] = None
+    # The same for the pass that produced the last token (generate mode: after decoding, under the
+    # evictions decoding made); equal to needle_seen in choice mode, where nothing is decoded.
+    needle_seen_end: Optional[float] = None
     choice_logits: Optional[List[float]] = None  # A/B/C/D logits in choice mode
     # Zeus energy (Joules); None when energy measurement is off/unavailable
     energy_prefill_j: Optional[float] = None
@@ -231,4 +234,6 @@ class ScissorhandsLM:
         stats.compress_s = cache.compress_s
         stats.evict_tie_share = cache.tie_share()
         stats.kept_by_position = cache.kept_by_position(total)
+        if watch_positions:
+            stats.needle_seen_end = cache.seen_share(watch_positions)
         return out_ids, choice, stats

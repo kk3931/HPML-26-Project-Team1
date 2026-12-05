@@ -11,3 +11,80 @@ source .venv/bin/activate                         # activate venv
 ```
 
 Add dependencies with `uv add <package>`, and commit `pyproject.toml` and `uv.lock`.
+
+This one env runs both projects: `scissorhands-kv/` and the VaSE harness in
+`src/hpml_26_project_team1/eval/reasoning_tasks/` (its `requirements.txt` is kept only for reference).
+On Linux, `flash-attn` is built against the installed torch the first time you run `uv sync`. That
+needs the CUDA toolkit (`nvcc`) and takes a while. Build it once on the GPU machine.
+
+## One sweep over both projects: `orchestrate.py`
+
+`orchestrate.py` runs every job of both harnesses as one sweep on a pool of GPUs. Each job runs on one
+GPU, and the longest jobs start first. The sweep is defined in `sweeps/full.toml`:
+
+- **Models:** Qwen3-0.6B, 4B and 14B.
+- **Tasks:** `longbench_v2`, `planted` (needle in a haystack), `math500`, `gsm8k`, `gpqa`, `aime25`, `aime26`, `hmmt`.
+- **KV budgets:** 512, 1024, 2048 and 4096 tokens per head.
+- **scissorhands-kv methods:** full cache, and the scissorhands, random and recent policies.
+- **VaSE methods:** dense, and VASE-ATTNV, VASE-DKV, CurDKV, R-KV and SnapKV, each also run at a no-eviction control budget.
+
+That is 936 jobs. The `--dry_run` estimate is about 7,300 GPU-hours, roughly 44 days on 7 GPUs.
+
+**The sweep we run is `sweeps/qwen3_0.6b.toml`.** It uses one model, Qwen3-0.6B, and four tasks that
+don't overlap: `planted`, `math500`, `gpqa` and `aime26`. It keeps every method and budget. That is 156
+jobs, about 400 GPU-hours, roughly 2.4 days on 7 GPUs. The config file says why the other four tasks
+were left out.
+
+Run these from the repo root on the GPU machine, inside tmux:
+
+```bash
+C=sweeps/qwen3_0.6b.toml
+uv run python orchestrate.py --config $C --prepare    # download the model and datasets, build the planted set, export VaSE's tasks
+uv run python orchestrate.py --config $C --dry_run    # job table, what's already done, time estimate
+uv run python orchestrate.py --config $C --n_examples 2 --results_root sweep_results/smoke  # smoke test
+uv run python orchestrate.py --config $C              # the sweep -> sweep_results/qwen3_0.6b/
+uv run python orchestrate.py --config $C --aggregate  # rebuild combined.csv / combined.md only
+```
+
+Leave out `--config` to run the full sweep in `sweeps/full.toml`.
+
+- **Filters:** `--filter` takes `harness=`, `model=`, `task=`, `method=` and `budget=`. Separate terms with commas, and alternative values with `|`, e.g. `task=math500|gsm8k`.
+- **GPUs:** `--gpus 1,2,3` overrides the config. GPU 0 is left out by default because it reads high on energy (VaSE `Findings.md`, finding 8).
+- **Resume:** to resume a stopped sweep, run the same command again. Finished jobs are skipped, and both harnesses resume half-done jobs.
+- **Failures:** a failed job is retried `retries` times (default 1). After that it is reported and the sweep moves on.
+- **Logs and state:** each job's output goes to `logs/<job>.log` under the results root. `state.jsonl` records every attempt: GPU, return code and times.
+- **Combined table:** at the end, `combine_results.py` writes `combined.csv` and `combined.md`. They have one row per (model, task, harness, method, budget), and both harnesses fill the same columns:
+  - Accuracy, and its standard error over questions (`accuracy_se`; a question's score is the mean of its answers).
+  - GPU energy: total J per answer; dynamic J per answer and per correct answer (dynamic = total minus idle power × time); dynamic prefill and decode J per answer; idle power.
+  - Time per answer and generated tokens.
+  - KV cache: tokens seen (prompt + generated), peak tokens held per head, and % evicted.
+  - `peak_gpu_mb`: the most GPU memory allocated while generating (weights, KV cache and activations), measured in both harnesses. scissorhands-kv holds one answer at a time and VaSE a batch of rollouts, so compare it within a harness.
+  - Eviction: time spent evicting per answer (all layers).
+  - Planted needle: `needle_seen_end`, the share of (layer, KV head) pairs whose cache still held the planted fact when the answer's last token was produced.
+  - `kept_by_position`: the share of each tenth of the sequence still cached at the end, as 10 values (a JSON list in the csv; `combined.md` shows the first and last tenth).
+  - `truncated_pct`: the share of answers cut off at the generation limit, with no final answer. Eviction can make a model ramble, which costs energy and accuracy.
+  - Comparison with the harness's no-eviction baseline (scissorhands-kv: full, VaSE: dense) for the same model and task, question by question:
+    - `acc_delta`: accuracy minus the baseline's, over the questions both answered.
+    - `acc_delta_se`: its paired standard error. Both configs answer the same questions, so it is much smaller than the two `accuracy_se` values combined. A drop larger than about twice this is unlikely to be noise.
+    - `dyn_energy_saved_pct`: 100 × (1 − dynamic J per answer ÷ the baseline's), on the same questions.
+    - `dyn_energy_saved_se`: its standard error from the per-question energies (a paired ratio estimate). It covers question-to-question variation, not run-to-run or GPU-to-GPU variation.
+    - `same_questions_as_baseline`: False when one side lacks questions the other answered (for example, out-of-memory errors). The plain accuracy and energy columns then cover different questions, and `combined.md` marks the row with *.
+  - Bookkeeping: errors, GPU index and source file.
+- **Left out on purpose:**
+  - Columns that follow from the ones above: J per correct answer (J per answer ÷ accuracy), J per generated token, average power (J per answer ÷ s per answer), compression ratio (tokens seen ÷ peak), peak KV MB (peak × the model's KV bytes per token), J per prompt or decode token.
+  - Low-value columns: eviction count (set by answer length and budget), the needle after prefill (always 1.0 in VaSE, which never evicts during prefill), total prefill and decode energy (dynamic shows the method's effect), and the protocol text (in `combined.md`'s header).
+  - The per-harness outputs still hold these: scissorhands-kv's per-question rows and VaSE's `metrics.json`.
+- **Measured vs computed:**
+  - Both harnesses measure eviction time, needle retention and `kept_by_position` in the cache itself. VaSE's `EvictCache` records each cached token's position and times eviction with CUDA events, read once after the measured decode, so the energy windows are unchanged.
+  - scissorhands-kv measures its peak cache and its idle power in every job. For VaSE, peak and % evicted are computed from answer lengths and the budget (`plot.kv_stats`). VaSE's dynamic energy uses each GPU's idle power, which the orchestrator measures once (`idle_seconds`) before the first job and saves in `gpu_idle.json`.
+  - Only VaSE runs of this branch record the cache statistics. Older outputs leave those columns empty.
+
+Each harness keeps its own protocol, so compare methods within a harness first:
+- **scissorhands-kv:** one greedy answer per question. On LongBench v2 and planted, the model writes a free-text answer, thinking included, as VaSE's does. The answer is the last "The correct answer is (X)" in it. To read the A–D logits in one step instead, set `long_doc_mode = "choice"`, which is much faster.
+- **VaSE:** 8–16 sampled rollouts per question on the reasoning tasks, and 1 on the long-document tasks. Answers are graded from `\boxed{}`.
+
+The tasks one harness lacked come from the other harness:
+- scissorhands-kv reads VaSE's GPQA, AIME and HMMT files.
+- VaSE gets GSM8K, LongBench v2 and planted from `reasoning_tasks/scripts/export_tasks.py`, which `--prepare` runs.
+
+Tests run without a GPU: `uv run pytest` (scissorhands-kv, VaSE and the orchestrator).

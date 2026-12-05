@@ -1,3 +1,5 @@
+# Superseded: these packages are now in the repo's root pyproject.toml (uv sync from the repo root).
+# Kept for reference: the versions VaSE was first run with in a Python 3.11 conda env.
 torch==2.4.1
 transformers==5.0.0
 accelerate==1.15.0

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Evaluate Scissorhands on compute-heavy reasoning tasks: MATH-500 and GSM8K.
+Evaluate Scissorhands on compute-heavy reasoning tasks: MATH-500 and GSM8K, plus GPQA (4-option, graded by
+letter), AIME25, AIME26 and HMMT from the VaSE harness's data files.
 
 LongBench v2 mostly tests whether eviction keeps the right part of a long *prompt*. Here the prompt is a
 short problem (~100-300 tokens) and the model writes a long chain of thought (300-2000 tokens), so the
@@ -39,10 +40,18 @@ from scissorhands.grading import extract_answer, is_equiv
 from scissorhands.model import ScissorhandsLM
 
 SYSTEM = "Please reason step by step, and put your final answer within \\boxed{}."
-# (HF dataset, config, split), and the max_new_tokens each task needs by default
+# The VaSE harness's committed task files (GPQA with its options and answer-format line already in the
+# question; AIME and HMMT as problem/answer), so both harnesses ask the same questions.
+VASE_DATA = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src",
+                                          "hpml_26_project_team1", "eval", "reasoning_tasks", "data"))
+# (HF dataset, config, split) or a local .jsonl path, and the max_new_tokens each task needs by default
 TASKS = {
     "math500": (("HuggingFaceH4/MATH-500", None, "test"), 2048),
     "gsm8k": (("openai/gsm8k", "main", "test"), 1024),
+    "gpqa": (os.path.join(VASE_DATA, "gpqa", "test.jsonl"), 8192),
+    "aime25": (os.path.join(VASE_DATA, "aime25", "test.jsonl"), 8192),
+    "aime26": (os.path.join(VASE_DATA, "aime26", "test.jsonl"), 8192),
+    "hmmt": (os.path.join(VASE_DATA, "hmmt", "test.jsonl"), 8192),
 }
 
 
@@ -55,6 +64,22 @@ def normalize_example(ex, i, task):
     _id = ex.get("unique_id") or ex.get("_id") or ex.get("id")
     return {"_id": str(_id if _id is not None else f"{task}-{i}"), "problem": problem.strip(),
             "answer": str(answer).strip(), "subject": ex.get("subject"), "level": ex.get("level")}
+
+
+def task_file(a):
+    """The local .jsonl the questions come from (--data_file, or a task kept as a file), else None."""
+    if a.data_file:
+        return a.data_file
+    src = TASKS[a.task][0]
+    return src if isinstance(src, str) else None
+
+
+def load_task(a):
+    path = task_file(a)
+    if path:
+        return load_dataset("json", data_files=path, split="train")
+    name, config, split = TASKS[a.task][0]
+    return load_dataset(name, config, split=split, **({"revision": a.dataset_revision} if a.dataset_revision else {}))
 
 
 def encode(tok, problem):
@@ -86,12 +111,13 @@ def run_settings(a, model, ds):
     keys = ("task", "model", "dtype", "load_in_4bit", "budget", "ratio", "history_window", "recent_window",
             "drop_frac", "layer_schedule", "score_chunk", "policy", "keep_first", "normalize_scores",
             "max_new_tokens")
-    data = {"data_file": os.path.basename(a.data_file), "data_sha256": file_sha256(a.data_file)} if a.data_file else {}
+    path = task_file(a)
+    data = {"data_file": os.path.basename(path), "data_sha256": file_sha256(path)} if path else {}
     if a.ratio_ref:
         data["ratio_ref"] = os.path.basename(a.ratio_ref)
     return {**{k: getattr(a, k) for k in keys}, **data,
             "model_revision": getattr(model.config, "_commit_hash", None) or a.model_revision,
-            "dataset_revision": None if a.data_file else dataset_revision(ds, a.dataset_revision),
+            "dataset_revision": None if path else dataset_revision(ds, a.dataset_revision),
             "gpu_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
             "cuda_alloc_conf": os.environ.get("PYTORCH_CUDA_ALLOC_CONF")}
 
@@ -124,7 +150,8 @@ def parse_args(argv=None):
     ap.add_argument("--policy", default="scissorhands", choices=POLICIES)
     ap.add_argument("--keep_first", type=int, default=0, help="never evict the first N tokens (attention sinks)")
     ap.add_argument("--normalize_scores", action="store_true")
-    ap.add_argument("--max_new_tokens", type=int, default=None, help="default: 2048 for math500, 1024 for gsm8k")
+    ap.add_argument("--max_new_tokens", type=int, default=None,
+                    help="default: 2048 for math500, 1024 for gsm8k, 8192 for gpqa, aime25, aime26 and hmmt")
     ap.add_argument("--limit", type=int, default=None, help="only the first N problems")
     ap.add_argument("--no_energy", action="store_true")
     ap.add_argument("--energy_idle_s", type=float, default=5.0)
@@ -172,11 +199,7 @@ def main(argv=None):
             stop_ids.add(tid)
     stop_ids.discard(None)
 
-    if a.data_file:
-        ds = load_dataset("json", data_files=a.data_file, split="train")
-    else:
-        (name, config, split), _ = TASKS[a.task]
-        ds = load_dataset(name, config, split=split, **({"revision": a.dataset_revision} if a.dataset_revision else {}))
+    ds = load_task(a)
     run = run_settings(a, model, ds)
     sha = git_sha()
     done = set()

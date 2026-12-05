@@ -98,7 +98,7 @@ def test_n_examples_passed_through_only_when_set():
     (["--budgets", "1000"], "multiple of residual_length"),
     (["--budgets", "64"], "multiple of residual_length"),
     (["--budgets", "512", "--n_large", "448"], "n_large"),
-    (["--tasks", "gsm8k"], "unknown task"),
+    (["--tasks", "svamp"], "unknown task"),  # gsm8k is a task now (shared with scissorhands-kv)
     (["--methods", "h2o"], "unknown method"),
 ])
 def test_invalid_configs_fail_before_running(argv, message):

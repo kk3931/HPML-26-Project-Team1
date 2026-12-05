@@ -1,0 +1,437 @@
+#!/usr/bin/env python3
+"""One table for a sweep's results from both harnesses: combined.csv and combined.md in the results root.
+
+    uv run python combine_results.py sweep_results/full
+
+Reads what orchestrate.py's jobs write:
+    scissorhands/{model}/{task}/{method}_b{budget}.jsonl            one row per question
+    vase/{task}/{model}/max_tokens_{N}/n_{Q}/{impl}/{method}/{task}_bs{bs}_{config}/metrics.json (+ config.json)
+
+One row per (harness, model, task, method, budget). The harnesses keep their own protocols, so compare
+methods within a harness first; the `protocol` column says how they differ. Energy is GPU energy from
+Zeus; "per answer" divides by answers generated (VaSE generates several rollouts per question, batched,
+so its time and energy per answer are shares of a batch).
+"""
+import csv
+import glob
+import json
+import os
+import re
+import sys
+
+VASE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "src", "hpml_26_project_team1", "eval",
+                        "reasoning_tasks")
+sys.path.insert(0, VASE_DIR)
+from plot import RESIDUAL, kv_stats  # noqa: E402  (VaSE's cache arithmetic)
+
+# The same columns, with the same definitions, for both harnesses. Energy is GPU energy from Zeus;
+# "dyn_" is dynamic energy, total minus idle power x time. Compression is per KV head (per layer):
+#   tokens_seen_per_answer   prompt + generated tokens: what a full cache would hold at the end
+#   peak_kv_tokens_per_head  the most tokens a head held at once
+#   evicted_pct              share of the tokens written to the cache that eviction removed
+# scissorhands-kv measures its cache and its idle power (per job); for VaSE they are computed from
+# answer lengths and the budget (plot.kv_stats), and idle power is orchestrate.py's gpu_idle.json.
+# Phases: prefill (the prompt's forward pass and the first token) and decode (the rest):
+#   dyn_prefill_j_per_answer, dyn_decode_j_per_answer   a phase's dynamic energy per answer
+#   accuracy_se          standard error of accuracy over questions (a question's score is the mean of
+#                        its answers), so the uncertainty from the question sample
+# Cache, measured in both harnesses (scissorhands-kv's cache.py, VaSE's EvictCache):
+#   eviction_s_per_answer  time spent evicting per answer, all layers
+#   needle_seen_end        planted: share of (layer, KV head) pairs whose cache held the fact when the
+#                          answer's last token was produced
+#   kept_by_position       share of each tenth of the sequence still cached at the end, over the
+#                          answers that evicted (10 values, JSON list in the csv)
+# Columns that follow from these are left out: J per correct answer (J/answer / accuracy), J per
+# generated token (J/answer / generated tokens), power (J/answer / s/answer), compression ratio
+# (tokens seen / peak tokens held), peak KV MB (peak tokens x the model's KV bytes per token). Also left
+# out as low value: eviction count (set by answer length and budget; evicted_pct says the same), the
+# planted fact after prefill (always 1 in VaSE, which never evicts in prefill), total energy by phase
+# (dynamic shows the method's effect), and the protocol text (in combined.md's header).
+COLUMNS = ["model", "task", "harness", "method", "budget", "n_questions", "answers_per_question",
+           "accuracy", "accuracy_se",
+           "j_per_answer", "dyn_j_per_answer", "dyn_j_per_correct",
+           "dyn_prefill_j_per_answer", "dyn_decode_j_per_answer", "idle_w",
+           "s_per_answer", "avg_generated_tokens",
+           "tokens_seen_per_answer", "peak_kv_tokens_per_head", "evicted_pct", "peak_gpu_mb",
+           "eviction_s_per_answer", "needle_seen_end", "kept_by_position", "truncated_pct",
+           "acc_delta", "acc_delta_se", "dyn_energy_saved_pct", "dyn_energy_saved_se",
+           "same_questions_as_baseline",
+           "errors", "gpu_index", "source"]
+# Comparison with the harness's no-eviction baseline (same model and task), question by question over
+# the questions both answered (a question's score is the mean of its answers):
+#   acc_delta                   accuracy minus the baseline's, in points of accuracy share (0.02 = 2 points)
+#   acc_delta_se                its paired standard error: sd of the per-question differences / sqrt(n), much
+#                               smaller than the two accuracy_se combined, since both answer the same questions
+#   dyn_energy_saved_pct        100 x (1 - this config's dynamic J per answer / the baseline's)
+#   dyn_energy_saved_se         its standard error from the per-question energies (ratio estimator, paired
+#                               on the same questions); covers question-to-question variation, not
+#                               run-to-run or GPU-to-GPU variation
+# peak_gpu_mb: the most GPU memory allocated while generating (weights + KV cache + activations), measured;
+# scissorhands-kv holds one answer at a time, VaSE a batch of rollouts, so compare within a harness.
+#   same_questions_as_baseline  False if either side lacks questions the other answered (errors, limits),
+#                               so the plain accuracy and energy columns cover different questions
+# truncated_pct: answers cut off at the generation limit (no final answer; eviction can make a model ramble).
+BASELINE = {"scissorhands": "full", "vase": "dense"}
+PROTOCOL = {
+    "scissorhands": "1 greedy answer per question; scissorhands-kv attention loop; grader scissorhands/grading.py"
+                    "; long-document tasks: the last 'The correct answer is (X)' of a free-text answer "
+                    "(or the A-D logits, with long_doc_mode = choice)",
+    "vase": "sampled rollouts per question (Qwen3 generation defaults), batched; flash-attn; "
+            "grader Utils/grader.py on \\boxed{}",
+}
+TASK_FROM_VASE = {"math": "math500"}
+METHOD_ORDER = ["full", "scissorhands", "random", "recent", "dense", "range_sink_sample_attn",
+                "cur_resample_gauss", "cur_fixed_gauss", "attn_rkv", "attn"]
+
+
+def mean(xs):
+    xs = [x for x in xs if x is not None]
+    return sum(xs) / len(xs) if xs else None
+
+
+def ratio(a, b):
+    return a / b if a is not None and b else None
+
+
+def std_error(scores):
+    """Standard error of the mean of per-question scores (None for fewer than two questions)."""
+    n = len(scores)
+    if n < 2:
+        return None
+    m = sum(scores) / n
+    return (sum((x - m) ** 2 for x in scores) / (n - 1) / n) ** 0.5
+
+
+def dyn(j, idle_w, s):
+    return j - idle_w * s if j is not None and idle_w is not None and s is not None else None
+
+
+def phase_columns(answers, prefill_j, decode_j, prefill_s, decode_s, idle_w):
+    return {"dyn_prefill_j_per_answer": ratio(dyn(prefill_j, idle_w, prefill_s), answers),
+            "dyn_decode_j_per_answer": ratio(dyn(decode_j, idle_w, decode_s), answers)}
+
+
+def mean_kept(lists):
+    lists = [k for k in lists if k]
+    return [round(sum(col) / len(lists), 4) for col in zip(*lists)] if lists else None
+
+
+def gpu_by_output(root):
+    """{output path: GPU index} from orchestrate.py's state.jsonl (the last successful attempt)."""
+    out = {}
+    path = os.path.join(root, "state.jsonl")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if r.get("done"):
+                    out[os.path.normcase(os.path.abspath(r["out"]))] = r.get("gpu")
+    return out
+
+
+def scissorhands_rows(root, gpus):
+    rows = []
+    for path in sorted(glob.glob(os.path.join(root, "scissorhands", "*", "*", "*_b*.jsonl"))):
+        model = os.path.basename(os.path.dirname(os.path.dirname(path)))
+        task = os.path.basename(os.path.dirname(path))
+        method, budget = re.fullmatch(r"(.+)_b([^_]+)\.jsonl", os.path.basename(path)).groups()
+        good, errors = {}, 0
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if r.get("error"):
+                    errors += 1
+                else:
+                    good[r["_id"]] = r  # a resumed file keeps the last row per question
+        rs = list(good.values())
+        if not rs:
+            continue
+        total_j, dyn_j = total_or_none(rs, "energy_total_j"), total_or_none(rs, "energy_dynamic_j")
+        n_correct = sum(bool(r.get("judge")) for r in rs)
+        new_tokens = sum(r.get("new_tokens") or 0 for r in rs)
+        seen = sum((r.get("prompt_tokens") or 0) + (r.get("new_tokens") or 0) for r in rs)
+        peak = sum(r.get("peak_kv_tokens_per_head") or 0 for r in rs)
+        kept = sum(r.get("final_kv_tokens_per_head") or 0 for r in rs)
+        idle_w = mean([r.get("gpu_idle_w") for r in rs])
+        rows.append({
+            "model": model, "task": task, "harness": "scissorhands", "method": method, "budget": budget,
+            "n_questions": len(rs), "answers_per_question": 1, "accuracy": n_correct / len(rs),
+            "accuracy_se": std_error([float(bool(r.get("judge"))) for r in rs]),
+            **energy_columns(total_j, dyn_j, len(rs), n_correct),
+            "idle_w": idle_w,
+            **phase_columns(len(rs), total_or_none(rs, "energy_prefill_j"), total_or_none(rs, "energy_decode_j"),
+                            total_or_none(rs, "prefill_s"), total_or_none(rs, "decode_s"), idle_w),
+            "s_per_answer": mean([(r.get("prefill_s") or 0) + (r.get("decode_s") or 0) for r in rs]),
+            "avg_generated_tokens": new_tokens / len(rs),
+            **kv_columns(seen / len(rs), peak / len(rs) if peak else None,
+                         100 * (seen - kept) / seen if seen and kept else None),
+            "eviction_s_per_answer": mean([r.get("compress_s") for r in rs]),
+            "needle_seen_end": mean([r.get("needle_seen_end") for r in rs]),
+            "kept_by_position": mean_kept([r.get("kept_by_position") for r in rs]),
+            "peak_gpu_mb": max((r["peak_gpu_mb"] for r in rs if r.get("peak_gpu_mb") is not None), default=None),
+            "truncated_pct": 100 * mean([float(r["hit_max_tokens"]) if r.get("hit_max_tokens") is not None
+                                         else None for r in rs]) if any(r.get("hit_max_tokens") is not None
+                                                                        for r in rs) else None,
+            "_scores": {r["_id"]: float(bool(r.get("judge"))) for r in rs},
+            "_dyn": {r["_id"]: r.get("energy_dynamic_j") for r in rs},
+            "errors": errors, "gpu_index": gpus.get(os.path.normcase(os.path.abspath(path))),
+            "source": os.path.relpath(path, root),
+        })
+    return rows
+
+
+def total_or_none(rows, key):
+    vals = [r.get(key) for r in rows]
+    return sum(vals) if vals and all(v is not None for v in vals) else None
+
+
+def energy_columns(total_j, dyn_j, answers, n_correct):
+    return {"j_per_answer": ratio(total_j, answers), "dyn_j_per_answer": ratio(dyn_j, answers),
+            "dyn_j_per_correct": ratio(dyn_j, n_correct)}
+
+
+def kv_columns(seen, peak, evicted_pct):
+    """The compression columns from mean tokens seen and mean peak tokens held per answer."""
+    return {"tokens_seen_per_answer": seen, "peak_kv_tokens_per_head": peak, "evicted_pct": evicted_pct}
+
+
+def vase_tokens_seen(per_question_path):
+    """Mean prompt + generated tokens per rollout (the prompt length is prefill_tokens / rollouts, so
+    this needs runs with --zeus, as plot.kv_stats does); None without energy records."""
+    total = n = 0
+    with open(per_question_path, encoding="utf-8") as f:
+        for line in f:
+            row = json.loads(line)
+            e = row.get("energy")
+            if not e:
+                return None
+            prompt = e["prefill_tokens"] // len(row["generate_len"])
+            total += sum(prompt + g for g in row["generate_len"])
+            n += len(row["generate_len"])
+    return total / n if n else None
+
+
+def vase_per_question(per_question_path, max_tokens=None, idle_w=None):
+    """From per_question.jsonl:
+      scores     {question: mean correctness over all its rollouts}
+      dyn        {question: dynamic J per answer} (None without energy records or idle power)
+      truncated  % of rollouts that reached max_tokens (prompt + generated; None without energy
+                 records, which give the prompt length as prefill_tokens / rollouts)
+      phases     totals over all batches {prefill_j, decode_j, prefill_s, decode_s}; None without
+                 energy records"""
+    by_q, tot = {}, {"prefill_j": 0.0, "decode_j": 0.0, "prefill_s": 0.0, "decode_s": 0.0}
+    dyn_q, n_q = {}, {}
+    cut = n_ans = 0
+    has_energy = True
+    with open(per_question_path, encoding="utf-8") as f:
+        for line in f:
+            row = json.loads(line)
+            q, k = row["question"], len(row["generate_len"])
+            by_q.setdefault(q, []).extend(float(c) for c in row["correct"])
+            e = row.get("energy")
+            if not e or "prefill" not in e:
+                has_energy = False
+                continue
+            if max_tokens:
+                prompt = e["prefill_tokens"] // k
+                cut += sum(prompt + g >= max_tokens for g in row["generate_len"])
+                n_ans += k
+            if idle_w is not None and "gpu_energy_j" in e and "time_s" in e:
+                dyn_q[q] = dyn_q.get(q, 0.0) + e["gpu_energy_j"] - idle_w * e["time_s"]
+                n_q[q] = n_q.get(q, 0) + k
+            for p in ("prefill", "decode"):
+                tot[p + "_j"] += e.get(p, {}).get("gpu_energy_j", 0.0)
+                tot[p + "_s"] += e.get(p, {}).get("time_s", 0.0)
+    if not has_energy:
+        tot.update(prefill_j=None, decode_j=None, prefill_s=None, decode_s=None)
+    scores = {q: sum(v) / len(v) for q, v in sorted(by_q.items())}
+    dyn = {q: dyn_q[q] / n_q[q] if has_energy and q in dyn_q else None for q in scores}
+    truncated = 100 * cut / n_ans if has_energy and n_ans else None
+    return scores, dyn, truncated, tot
+
+
+def load_idle(root):
+    path = os.path.join(root, "gpu_idle.json")
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        return {k: v.get("idle_w") for k, v in json.load(f).items()}
+
+
+def vase_rows(root):
+    rows, idle = [], load_idle(root)
+    pattern = os.path.join(root, "vase", "*", "*", "max_tokens_*", "n_*", "*", "*", "*", "metrics.json")
+    for path in sorted(glob.glob(pattern)):
+        cfg_dir = os.path.dirname(path)
+        parts = os.path.relpath(cfg_dir, os.path.join(root, "vase")).split(os.sep)
+        vtask, model, max_tokens, _, _impl, method, name = parts
+        max_tokens = int(max_tokens.rsplit("_", 1)[1])  # max_tokens_8192
+        m = re.search(r"_budget=(\d+)", name)
+        budget = "dense" if m is None else ("control" if int(m.group(1)) >= max_tokens else m.group(1))
+        with open(path, encoding="utf-8") as f:
+            met = json.load(f)
+        gpu, residual = None, RESIDUAL
+        if os.path.exists(os.path.join(cfg_dir, "config.json")):
+            with open(os.path.join(cfg_dir, "config.json"), encoding="utf-8") as f:
+                config = json.load(f)
+            gpu = config.get("provenance", {}).get("gpu_index")
+            cli = config.get("params", {}).get("cli_params", [])
+            if "--residual_length" in cli:
+                residual = int(cli[cli.index("--residual_length") + 1])
+        n, runs = met["n_examples"], met["total_run"]
+        answers = n * runs
+        n_correct = round(met["acc_mean"] * answers)
+        e = met.get("energy") or {}
+        total_j = e.get("total_energy_j")
+        idle_w = idle.get(str(gpu)) if gpu is not None else None
+        dyn_j = total_j - idle_w * e["time_s"] if total_j is not None and idle_w is not None and e.get("time_s") else None
+        evicted = peak = seen = None
+        scores, qdyn, truncated, ph = {}, {}, None, {}
+        pq = os.path.join(cfg_dir, "per_question.jsonl")
+        if os.path.exists(pq):
+            evicted, peak = kv_stats(pq, None if m is None else int(m.group(1)), residual)
+            seen = vase_tokens_seen(pq)
+            scores, qdyn, truncated, ph = vase_per_question(pq, max_tokens, idle_w)
+        cache = met.get("cache") or {}
+        rows.append({
+            "model": model, "task": TASK_FROM_VASE.get(vtask, vtask), "harness": "vase", "method": method,
+            "budget": budget, "n_questions": n, "answers_per_question": runs, "accuracy": met["acc_mean"],
+            "accuracy_se": std_error(list(scores.values())),
+            **energy_columns(total_j, dyn_j, answers, n_correct), "idle_w": idle_w,
+            **phase_columns(answers, ph.get("prefill_j"), ph.get("decode_j"), ph.get("prefill_s"),
+                            ph.get("decode_s"), idle_w),
+            "s_per_answer": ratio(met.get("total_time_s"), answers),
+            "avg_generated_tokens": met.get("avg_generate_len"),
+            **kv_columns(seen, peak, evicted),
+            **{k: cache.get(k) for k in ("eviction_s_per_answer", "needle_seen_end", "kept_by_position",
+                                         "peak_gpu_mb")},
+            "truncated_pct": truncated, "_scores": scores, "_dyn": qdyn,
+            "errors": 0,
+            "gpu_index": gpu, "source": os.path.relpath(path, root),
+        })
+    return rows
+
+
+def add_baseline_columns(rows):
+    """Fill the comparison columns from each row's per-question scores and dynamic energy (the
+    private _scores and _dyn, which are dropped here)."""
+    data = [(r.pop("_scores", {}), r.pop("_dyn", {})) for r in rows]
+    base = {(r["model"], r["task"], r["harness"]): i for i, r in enumerate(rows)
+            if r["method"] == BASELINE[r["harness"]]}
+    for r, (scores, dyn) in zip(rows, data):
+        r.update(acc_delta=None, acc_delta_se=None, dyn_energy_saved_pct=None, dyn_energy_saved_se=None,
+                 same_questions_as_baseline=None)
+        i = base.get((r["model"], r["task"], r["harness"]))
+        if i is None:
+            continue
+        b_scores, b_dyn = data[i]
+        common = sorted(set(scores) & set(b_scores), key=str)
+        r["same_questions_as_baseline"] = set(scores) == set(b_scores)
+        if not common:
+            continue
+        d = [scores[q] - b_scores[q] for q in common]
+        r["acc_delta"] = sum(d) / len(d)
+        r["acc_delta_se"] = std_error(d)
+        mine, theirs = [dyn.get(q) for q in common], [b_dyn.get(q) for q in common]
+        if None not in mine and None not in theirs and sum(theirs):
+            ratio_ = sum(mine) / sum(theirs)
+            r["dyn_energy_saved_pct"] = 100 * (1 - ratio_)
+            n = len(common)
+            if n >= 2:
+                # ratio estimator: SE(R) = sqrt(sum (m - R b)^2 / (n (n - 1))) / mean(b)
+                resid = sum((m - ratio_ * b) ** 2 for m, b in zip(mine, theirs))
+                r["dyn_energy_saved_se"] = 100 * (resid / (n * (n - 1))) ** 0.5 / abs(sum(theirs) / n)
+
+
+def sort_key(r):
+    b = r["budget"]
+    return (r["model"], r["task"], r["harness"],
+            METHOD_ORDER.index(r["method"]) if r["method"] in METHOD_ORDER else 99,
+            int(b) if str(b).isdigit() else (-1 if b in ("full", "dense") else 10**9))
+
+
+def fmt(v, digits=3):
+    if v is None:
+        return ""
+    if isinstance(v, float):
+        return f"{v:.{digits}g}" if abs(v) < 1000 else f"{v:,.0f}"
+    return str(v)
+
+
+def write_md(rows, path):
+    lines = ["# Combined sweep results", "",
+             "Accuracy, GPU energy and KV compression per (model, task); compare methods within a harness first "
+             f"(protocols: scissorhands: {PROTOCOL['scissorhands']}. vase: {PROTOCOL['vase']}).", "",
+             "dyn = dynamic energy, total minus idle power x time. tokens seen = prompt + generated tokens; peak "
+             "= the most KV tokens a head held; evicted % = share of the tokens written to the cache that "
+             "eviction removed. scissorhands-kv measures peak and idle power; for VaSE peak and evicted % are "
+             "computed from answer lengths and the budget, with idle power measured per GPU at the start of the "
+             "sweep. needle end = share of (layer, KV head) pairs holding the planted fact at the last token.", "",
+             "Δacc vs base = accuracy minus the no-eviction baseline's (scissorhands: full, vase: dense), in points, "
+             "over the questions both answered, with its paired standard error; * = the two configs answered "
+             "different question sets, so their plain accuracy and energy columns are not like for like. dyn "
+             "energy saved % = 1 - dynamic J per answer / the baseline's, on the same questions, ± its standard "
+             "error over questions. peak GPU MB = the most GPU memory allocated while generating (VaSE holds a "
+             "batch of rollouts, scissorhands-kv one answer). truncated % = "
+             "answers cut off at the generation limit.", ""]
+    head = ["harness", "method", "budget", "n", "ans/q", "acc ± se", "Δacc vs base ± se", "dyn energy saved % ± se",
+            "truncated %", "J/answer", "dyn J/answer", "dyn J/correct",
+            "dyn prefill J/ans", "dyn decode J/ans", "idle W", "s/answer", "gen tokens", "tokens seen", "peak KV/head",
+            "evicted %", "peak GPU MB", "evict s/ans", "needle end", "kept 1st/last tenth", "errors", "GPU"]
+    key = None
+    for r in rows:
+        if (r["model"], r["task"]) != key:
+            key = (r["model"], r["task"])
+            lines += ["", f"## {r['model']} / {r['task']}", "", "| " + " | ".join(head) + " |",
+                      "|" + "---|" * len(head)]
+        acc = f"{100 * r['accuracy']:.1f}%" if r["accuracy"] is not None else ""
+        if acc and r.get("accuracy_se") is not None:
+            acc += f" ± {100 * r['accuracy_se']:.1f}"
+        k = r.get("kept_by_position")
+        kept = f"{k[0]:.2f} / {k[-1]:.2f}" if k else ""
+        delta = ""
+        if r.get("acc_delta") is not None:
+            delta = f"{100 * r['acc_delta']:+.1f}"
+            if r.get("acc_delta_se") is not None:
+                delta += f" ± {100 * r['acc_delta_se']:.1f}"
+            if r.get("same_questions_as_baseline") is False:
+                delta += " *"
+        saved = fmt(r["dyn_energy_saved_pct"])
+        if saved and r.get("dyn_energy_saved_se") is not None:
+            saved += f" ± {r['dyn_energy_saved_se']:.1f}"
+        cells = [r["harness"], r["method"], r["budget"], r["n_questions"], r["answers_per_question"], acc,
+                 delta, saved, fmt(r["truncated_pct"]), fmt(r["j_per_answer"]), fmt(r["dyn_j_per_answer"]), fmt(r["dyn_j_per_correct"]),
+                 fmt(r["dyn_prefill_j_per_answer"]), fmt(r["dyn_decode_j_per_answer"]), fmt(r["idle_w"]),
+                 fmt(r["s_per_answer"]), fmt(r["avg_generated_tokens"], 4), fmt(r["tokens_seen_per_answer"], 4),
+                 fmt(r["peak_kv_tokens_per_head"], 4), fmt(r["evicted_pct"]), fmt(r["peak_gpu_mb"]),
+                 fmt(r["eviction_s_per_answer"]), fmt(r["needle_seen_end"]), kept,
+                 r["errors"], fmt(r["gpu_index"])]
+        lines.append("| " + " | ".join(str(c) for c in cells) + " |")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def combine(root):
+    root = os.path.abspath(root)
+    rows = sorted(scissorhands_rows(root, gpu_by_output(root)) + vase_rows(root), key=sort_key)
+    add_baseline_columns(rows)
+    with open(os.path.join(root, "combined.csv"), "w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=COLUMNS)
+        w.writeheader()
+        w.writerows({**r, "kept_by_position": json.dumps(r["kept_by_position"])
+                     if r.get("kept_by_position") is not None else None} for r in rows)
+    write_md(rows, os.path.join(root, "combined.md"))
+    print(f"{len(rows)} configs -> {os.path.join(root, 'combined.csv')} and combined.md")
+    return rows
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    combine(sys.argv[1])

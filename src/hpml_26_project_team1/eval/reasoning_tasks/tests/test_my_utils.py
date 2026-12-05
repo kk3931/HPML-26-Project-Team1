@@ -5,7 +5,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from my_utils import get_ckpt_start_i  # noqa: E402
+from my_utils import get_ckpt_start_i, load_cache_stats, needle_positions  # noqa: E402
 
 
 def energy(j):
@@ -176,3 +176,46 @@ def test_git_dirty_reports_new_untracked_code(tmp_path):
     (repo / "new_method.py").write_text("x = 1\n")
 
     assert dirty_flag(tmp_path, repo) is True
+
+
+# ---------------------------------------------------------------- cache statistics
+def test_load_cache_stats_restores_per_run_and_per_batch(tmp_path):
+    write_run_group(str(tmp_path), 0, 2, 2)
+    for j in range(2):
+        path = tmp_path / f"run_{j}" / "other_info.json"
+        info = json.load(open(path))
+        info["cache_stats"] = [{"evictions": 10 * j + b} for b in range(2)]
+        info["batch_cache"] = [{"eviction_s": float(b)} for b in range(2)]
+        json.dump(info, open(path, "w"))
+    cache, batch = load_cache_stats(str(tmp_path), 0, 2, 2)
+    assert cache == [[{"evictions": 0}, {"evictions": 1}], [{"evictions": 10}, {"evictions": 11}]]
+    assert batch == [{"eviction_s": 0.0}, {"eviction_s": 1.0}]
+
+
+def test_load_cache_stats_of_older_checkpoint_fills_unknowns(tmp_path):
+    write_run_group(str(tmp_path), 0, 2, 3)
+    assert load_cache_stats(str(tmp_path), 0, 2, 3) == ([[None] * 3, [None] * 3], [None] * 3)
+    assert load_cache_stats(str(tmp_path / "fresh"), 0, 2, 0) == ([[], []], [])
+
+
+class CharTokenizer:
+    """One token per character, so offsets are easy to check."""
+
+    def apply_chat_template(self, messages, add_generation_prompt=True, tokenize=False):
+        return "<user>" + messages[0]["content"] + "<assistant>"
+
+    def __call__(self, text, add_special_tokens=False, return_offsets_mapping=True):
+        return {"input_ids": [ord(c) for c in text], "offset_mapping": [(i, i + 1) for i in range(len(text))]}
+
+
+def test_needle_positions_finds_the_code_inside_the_document():
+    tok = CharTokenizer()
+    # the code also appears in the choices, after </text>: only the document's copy counts
+    msgs = [{"role": "user", "content": "<text>\nfiller ZX9 more\n</text>\n(A) ZX9"}]
+    ids = tok(tok.apply_chat_template(msgs))["input_ids"]
+    text = tok.apply_chat_template(msgs)
+    pos = needle_positions(tok, msgs, ids, "ZX9")
+    assert "".join(text[p] for p in pos) == "ZX9" and pos[0] == text.index("ZX9")
+    assert needle_positions(tok, msgs, ids, None) is None
+    assert needle_positions(tok, msgs, ids, "QQQ") is None
+    assert needle_positions(tok, msgs, ids[:-1], "ZX9") is None   # ids don't match the template text

@@ -173,6 +173,39 @@ def get_ckpt_start_i(output_dir, run_id, batch_size,
     return start_i, generate_lens, batch_times, batch_energy
 
 
+def needle_positions(tokenizer, messages, input_ids, code):
+    """Token positions of a planted fact's code inside the prompt's <text> document, or None (no
+    code, or the chat template's text doesn't tokenize back to input_ids). As scissorhands-kv's
+    eval_longbench_v2.needle_positions: the code appears in the document only in the fact."""
+    if not code:
+        return None
+    text = tokenizer.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
+    enc = tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
+    if list(enc["input_ids"]) != [int(t) for t in input_ids]:
+        return None
+    c = text.find(code, text.find("<text>"), text.rfind("</text>"))
+    if c < 0:
+        return None
+    pos = [i for i, (s, e) in enumerate(enc["offset_mapping"]) if s < c + len(code) and e > c]
+    return pos or None
+
+
+def load_cache_stats(output_dir, run_id, batch_size, start_i, other_info_filename="other_info.json"):
+    """(cache_stats per run, batch_cache) restored for a resumed run, as eval_hf.py writes them:
+    cache_stats[j] has one entry per question for run_{run_id+j}; batch_cache one per batch.
+    Checkpoints written before these were recorded get None for their questions."""
+    cache_stats = [[] for _ in range(batch_size)]
+    batch_cache = []
+    if start_i > 0:
+        for j in range(batch_size):
+            with open(os.path.join(output_dir, f"run_{run_id + j}", other_info_filename)) as f:
+                info = json.load(f)
+            cache_stats[j] = list(info.get("cache_stats") or [None] * start_i)
+            if j == 0:
+                batch_cache = list(info.get("batch_cache") or [None] * start_i)
+    return cache_stats, batch_cache
+
+
 def write_run_config(config_dir, params, code_dir=None):
     """Write config_dir/config.json: the generation parameters plus provenance.
 

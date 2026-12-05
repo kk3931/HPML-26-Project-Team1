@@ -111,12 +111,14 @@ def question_positions(tok, ex, ids):
 
 
 def extract_answer(response: str):
+    """The last "The correct answer is (X)": a thinking model (Qwen3) may try answers while it reasons
+    before stating its final one. Models that answer once give the same letter either way."""
     response = response.replace("*", "")
-    m = re.search(r"The correct answer is \(([A-D])\)", response)
-    if m:
-        return m.group(1)
-    m = re.search(r"The correct answer is ([A-D])", response)
-    return m.group(1) if m else None
+    for pattern in (r"The correct answer is \(([A-D])\)", r"The correct answer is ([A-D])\b"):
+        found = re.findall(pattern, response)
+        if found:
+            return found[-1]
+    return None
 
 
 def shuffled_choices(ex):
@@ -408,6 +410,7 @@ def main():
                 "difficulty": ex["difficulty"], "length": ex["length"],
                 "answer": ex["answer"], "pred": pred, "judge": pred == ex["answer"],
                 "response": response, "error": err, "budget": B, "prompt_tokens": T, "truncated": truncated,
+                "hit_max_tokens": bool(st) and a.mode != "choice" and st.new_tokens >= a.max_new_tokens,
                 **({"protected_tokens": len(protect)} if a.protect_question else {}),
                 **({"choice_order": ex["choice_order"]} if a.shuffle_choices else {}),
                 **{k: ex[k] for k in PLANTED_FIELDS if ex.get(k) is not None},

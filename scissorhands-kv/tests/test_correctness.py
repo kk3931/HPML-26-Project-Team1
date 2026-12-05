@@ -319,6 +319,21 @@ def test_kept_by_position_is_in_the_row_stats():
     assert st.kept_by_position is None and st.evict_tie_share is None
 
 
+def test_needle_seen_is_reported_after_prefill_and_at_the_end():
+    _, lm = tiny("qwen2-kv2")
+    # full cache: the needle stays in every head through decoding
+    _, _, st = lm.generate(prompt(200), ScissorhandsConfig(budget=None), max_new_tokens=4, prefill_chunk=32,
+                           watch_positions=[10, 11])
+    assert st.needle_seen == 1.0 and st.needle_seen_end == 1.0
+    # budget: decoding keeps evicting, so the end share is never above the share after prefill
+    # (an evicted token never comes back)
+    _, _, st = lm.generate(prompt(400), ScissorhandsConfig(budget=64, history_window=48), max_new_tokens=80,
+                           prefill_chunk=32, watch_positions=[10, 11])
+    assert 0 <= st.needle_seen_end <= st.needle_seen <= 1
+    _, _, st = lm.generate(prompt(100), ScissorhandsConfig(budget=None), max_new_tokens=2, prefill_chunk=32)
+    assert st.needle_seen is None and st.needle_seen_end is None
+
+
 # ---------------------------------------------------------------- choice mode
 def test_choice_logits_have_four_values_and_the_highest_is_the_answer():
     _, lm = tiny("qwen2-kv2")

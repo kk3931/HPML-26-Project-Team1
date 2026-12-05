@@ -221,7 +221,7 @@ if __name__ == "__main__":
             raise NotImplementedError(f'{args.sparsity_method} is not implemented')
 
         model = AutoModelForCausalLM.from_pretrained(args.model_name,
-            torch_dtype=torch.bfloat16, device_map="auto", 
+            dtype=torch.bfloat16, device_map="auto", 
             attn_implementation=args.attention_implementation)
 
         run_eval(
