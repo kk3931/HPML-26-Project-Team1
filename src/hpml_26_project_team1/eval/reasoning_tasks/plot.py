@@ -107,6 +107,44 @@ def kv_stats(per_question_path, budget, residual=RESIDUAL):
     return 100 * removed / created, peak / rollouts
 
 
+def rollout_stats(per_question_path, max_tokens):
+    """How the rollouts of a batch (the rollouts of one question) use their slots, or None
+    without energy records (the prompt length is prefill_tokens / rollouts).
+
+    A batch decodes until its longest rollout ends, so a finished rollout keeps its slot as
+    padding. A rollout is capped when it generated max_tokens minus its prompt length, so it was
+    cut off without a final answer."""
+    slot_steps = tokens = capped = capped_tokens = finished = finished_correct = rollouts = 0
+    batches = 0
+    with open(per_question_path) as f:
+        for line in f:
+            row = json.loads(line)
+            e = row.get("energy")
+            if not e:
+                return None
+            lens, correct = row["generate_len"], row["correct"]
+            cap = max_tokens - e["prefill_tokens"] // len(lens)
+            batches += 1
+            slot_steps += len(lens) * max(lens)
+            tokens += sum(lens)
+            for n, ok in zip(lens, correct):
+                rollouts += 1
+                if n >= cap:
+                    capped += 1
+                    capped_tokens += n
+                else:
+                    finished += 1
+                    finished_correct += ok
+    return {
+        "slot_utilization_pct": 100 * tokens / slot_steps,
+        "padded_tokens_per_batch": (slot_steps - tokens) / batches,
+        "useful_tokens_per_step": tokens / (slot_steps / (rollouts / batches)),
+        "capped_rollouts_pct": 100 * capped / rollouts,
+        "capped_token_share_pct": 100 * capped_tokens / tokens,
+        "finished_rollout_acc_pct": 100 * finished_correct / finished if finished else None,
+    }
+
+
 def load_results(roots):
     """One record per finished config under each root (a str or a list of trial folders)."""
     records, skipped = [], 0
@@ -143,6 +181,7 @@ def _load_root(root, trial, records):
         records.append({
             "trial": trial,
             "eviction_ratio": ratio,
+            "rollouts": rollout_stats(pq, params["max_tokens"]) if os.path.exists(pq) else None,
             "cache_mb": peak_entries * bytes_per_token / 1e6 if peak_entries and bytes_per_token else None,
             "tokens": metrics.get("avg_generate_len"),
             "time_per_question_s": metrics["total_time_s"] / metrics["n_examples"] if "total_time_s" in metrics else None,

@@ -5,7 +5,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from plot import accuracy_se, curve, kv_stats, load_results, main  # noqa: E402
+from plot import accuracy_se, curve, kv_stats, load_results, main, rollout_stats  # noqa: E402
 
 
 def write_config(root, method, budget=None, max_tokens=4096, task="math", acc=0.5, energy=True,
@@ -221,3 +221,28 @@ def test_question_counts_get_separate_figures(tmp_path):
 
     names = sorted(os.listdir(tmp_path / "fig"))
     assert {n.split("__")[2] for n in names} == {"n_2", "n_5"}
+
+
+def test_rollout_stats_counts_padding_and_capped_rollouts(tmp_path):
+    path = str(tmp_path / "per_question.jsonl")
+    with open(path, "w") as f:
+        # prompt 10, cap 100 - 10 = 90: rollouts of 90 (capped, wrong), 30 and 10 (finished)
+        f.write(json.dumps({"question": 0, "correct": [False, True, False], "generate_len": [90, 30, 10],
+                            "energy": {"prefill_tokens": 30}}) + "\n")
+
+    stats = rollout_stats(path, max_tokens=100)
+
+    assert stats["slot_utilization_pct"] == pytest.approx(100 * 130 / 270)
+    assert stats["padded_tokens_per_batch"] == pytest.approx(140)
+    assert stats["useful_tokens_per_step"] == pytest.approx(130 / 90)
+    assert stats["capped_rollouts_pct"] == pytest.approx(100 / 3)
+    assert stats["capped_token_share_pct"] == pytest.approx(100 * 90 / 130)
+    assert stats["finished_rollout_acc_pct"] == pytest.approx(50)
+
+
+def test_rollout_stats_needs_energy_records(tmp_path):
+    path = str(tmp_path / "per_question.jsonl")
+    with open(path, "w") as f:
+        f.write(json.dumps({"question": 0, "correct": [True], "generate_len": [50], "energy": None}) + "\n")
+
+    assert rollout_stats(path, max_tokens=100) is None
