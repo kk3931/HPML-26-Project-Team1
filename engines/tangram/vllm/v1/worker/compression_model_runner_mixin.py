@@ -466,6 +466,7 @@ class CompressionModelRunnerMixin:
                     eff_phys[static_layer_ids],
                     this_step,
                     cache_view,
+                    is_decode=True,
                 )
             self.compressor.prepare_keep_decision(
                 req_id=req_id,
@@ -473,6 +474,7 @@ class CompressionModelRunnerMixin:
                     prev_seq_lens_static),
                 chunk_len=chunk_len,
                 cache_view=cache_view,
+                is_decode=req_md.is_decode,
                 params=ChunkParams(
                     keep_ratio=req_md.compression_keep_ratio,
                     budget_tokens=req_md.budget_tokens,
@@ -649,6 +651,7 @@ class CompressionModelRunnerMixin:
                 eff_phys[self.compression_static_layer_ids],
                 int(scheduler_output.num_scheduled_tokens[req_id]),
                 cache_view,
+                is_decode=req_md.is_decode,
             )
 
     def _end_compression_step(self) -> None:

@@ -100,6 +100,9 @@ class _RequestCompressState:
     #: for block-pool consistency.
     cached_kept_lengths_cpu: np.ndarray | None = None
     pending_queries: dict[int, list[QueryChunk]] = field(default_factory=dict)
+    #: [L, G] last physical cache-slot endpoint whose H2O query coverage was
+    #: accumulated. Set only for H2O; None preserves every other scorer path.
+    h2o_query_coverage_cpu: np.ndarray | None = None
 
 
 class KVCompressor:
@@ -312,8 +315,18 @@ class KVCompressor:
             self.workspace, row, self.member_to_cluster, self.cluster_members,
             self.slot_score_source)
         store.reset()
+        query_coverage = None
+        if self.scorers and all(
+            getattr(scorer, "name", None) == "h2o"
+            for scorer in self.scorers
+        ):
+            query_coverage = np.zeros(
+                (self.num_layers, self.num_head_groups_per_layer),
+                dtype=np.int64)
         self.req_state[req_id] = _RequestCompressState(
-            row=row, score_store=store)
+            row=row,
+            score_store=store,
+            h2o_query_coverage_cpu=query_coverage)
 
     def end_request(self, req_id: str) -> None:
         # Idempotent for shutdown paths; releasing is what stops a row leak.
@@ -426,14 +439,17 @@ class KVCompressor:
         prev_lens_cpu: np.ndarray,
         chunk_len: int,
         cache_view: KVCacheView,
+        *,
+        is_decode: bool = False,
     ) -> None:
-        """Accumulate decode attention before an interval's keep decision."""
+        """Accumulate captured H2O queries after the live KV is written."""
         state = self.req_state.get(req_id)
         if state is None:
             raise RuntimeError(
                 f"KVCompressor.accumulate_pending_queries: '{req_id}' not "
                 "begin_request'd.")
-        if not state.pending_queries:
+        if (not state.pending_queries
+                and state.h2o_query_coverage_cpu is None):
             return
         prev_lens = np.asarray(prev_lens_cpu, dtype=np.int64)
         inputs = ChunkScoreInputs(
@@ -443,6 +459,8 @@ class KVCompressor:
             chunk_len=chunk_len,
             cache_view=cache_view,
             pending_queries=state.pending_queries,
+            h2o_query_coverage=state.h2o_query_coverage_cpu,
+            is_decode=is_decode,
         )
         state.score_store.accumulate_pending(inputs)
 
@@ -461,6 +479,8 @@ class KVCompressor:
         chunk_len: int,
         params: ChunkParams,
         cache_view: KVCacheView | None = None,
+        *,
+        is_decode: bool = False,
     ) -> KeepDecision:
         """Run the keep decision for one chunk.
 
@@ -524,6 +544,8 @@ class KVCompressor:
                 chunk_len=chunk_len,
                 cache_view=cache_view,
                 pending_queries=req.pending_queries,
+                h2o_query_coverage=req.h2o_query_coverage_cpu,
+                is_decode=is_decode,
             ),
             geometry,
         )
@@ -773,6 +795,8 @@ class KVCompressor:
             torch.from_numpy(new_locked.astype(np.int64)))
         self.workspace.valid_lengths[row].copy_(
             torch.from_numpy(kept_lengths.astype(np.int64)))
+        if state.h2o_query_coverage_cpu is not None:
+            state.h2o_query_coverage_cpu[...] = kept_lengths
         state.has_committed = True
 
     def attach_scorers(

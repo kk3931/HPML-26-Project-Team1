@@ -137,6 +137,13 @@ class ChunkScoreInputs:
     #: Query pieces since the previous H2O accumulation boundary.
     pending_queries: dict[int, list[QueryChunk]] = dataclass_field(
         default_factory=dict)
+    #: Optional [num_layers, num_groups] endpoint through which the current
+    #: H2O request has accumulated query contributions. Mutated by H2O only.
+    h2o_query_coverage: np.ndarray | None = None
+    #: Whether this input advances decode rather than prefill. Decode always
+    #: requires complete query coverage; prefill requires it only for an
+    #: observation window of zero.
+    is_decode: bool = False
 
 
 @dataclass(frozen=True)
@@ -348,10 +355,75 @@ class H2OAccumulatedScores(SlotScoreSource):
             is_decode=True,
         )]
 
+    @staticmethod
+    def _validate_query_coverage(
+        target: SlotFillTarget,
+        inputs: ChunkScoreInputs,
+    ) -> np.ndarray:
+        coverage = inputs.h2o_query_coverage
+        if coverage is None:
+            raise RuntimeError("H2O query coverage was not initialized")
+        expected_shape = (target.num_layers, target.num_groups)
+        if coverage.shape != expected_shape:
+            raise RuntimeError(
+                "H2O query coverage shape "
+                f"{coverage.shape} != expected {expected_shape}")
+        live_lens = inputs.prev_lens_cpu + inputs.chunk_len
+        next_coverage = coverage.copy()
+        for static_idx in range(target.num_layers):
+            pending = inputs.pending_queries.get(static_idx, ())
+            for group_idx in range(target.num_groups):
+                covered = int(coverage[static_idx, group_idx])
+                live_end = int(live_lens[static_idx, group_idx])
+                cursor = covered
+                if covered > live_end:
+                    raise RuntimeError(
+                        f"H2O query coverage for layer {static_idx}, group "
+                        f"{group_idx} ends at {covered}, beyond live cache "
+                        f"length {live_end}")
+                for chunk_index, chunk in enumerate(pending):
+                    query_len = int(chunk.query.shape[0])
+                    if query_len == 0:
+                        continue
+                    if chunk.is_decode != inputs.is_decode:
+                        raise RuntimeError(
+                            f"H2O query phase mismatch for layer {static_idx}, "
+                            f"chunk {chunk_index}: captured "
+                            f"{'decode' if chunk.is_decode else 'prefill'} "
+                            f"during {'decode' if inputs.is_decode else 'prefill'}")
+                    start = int(chunk.prefix_lens[static_idx, group_idx])
+                    if start != cursor:
+                        raise RuntimeError(
+                            f"H2O query coverage for layer {static_idx}, group "
+                            f"{group_idx} starts at {start}, expected {cursor}; "
+                            "a query range is missing or captured twice")
+                    cursor += query_len
+                    if cursor > live_end:
+                        raise RuntimeError(
+                            f"H2O query coverage for layer {static_idx}, group "
+                            f"{group_idx} extends to {cursor}, beyond live cache "
+                            f"length {live_end}")
+                if cursor != live_end:
+                    raise RuntimeError(
+                        f"H2O query coverage for layer {static_idx}, group "
+                        f"{group_idx} reached {cursor}, expected {live_end}; "
+                        "captured queries do not cover every written cache slot")
+                next_coverage[static_idx, group_idx] = cursor
+        return next_coverage
+
     def accumulate_pending(
         self, target: SlotFillTarget, inputs: ChunkScoreInputs,
     ) -> None:
+        full_coverage_required = (
+            inputs.h2o_query_coverage is not None
+            and (inputs.is_decode or self.scorer.observation_window == 0)
+        )
+        next_coverage = None
+        if full_coverage_required:
+            next_coverage = self._validate_query_coverage(target, inputs)
         if not inputs.pending_queries:
+            if next_coverage is not None:
+                inputs.h2o_query_coverage[...] = next_coverage
             return
         view = inputs.cache_view
         if view is None:
@@ -403,6 +475,8 @@ class H2OAccumulatedScores(SlotScoreSource):
                             target.flat[rows, :num_positions] + contributions)
                 if num_positions < target.flat.shape[-1]:
                     target.flat[rows, num_positions:] = target.neg_inf
+        if next_coverage is not None:
+            inputs.h2o_query_coverage[...] = next_coverage
         inputs.pending_queries.clear()
 
 
