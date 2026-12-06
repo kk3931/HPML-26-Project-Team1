@@ -4,6 +4,20 @@ os.environ["VLLM_ATTENTION_BACKEND"] = "FLASH_ATTN"
 os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"
 
 from vllm import LLM, SamplingParams
+from vllm.engine import arg_utils
+from vllm.ray import lazy_utils
+from vllm.utils import system_utils
+
+
+def _ray_is_not_active() -> bool:
+    return False
+
+
+lazy_utils.is_ray_initialized = _ray_is_not_active
+lazy_utils.is_in_ray_actor = _ray_is_not_active
+arg_utils.is_ray_initialized = _ray_is_not_active
+arg_utils.is_in_ray_actor = _ray_is_not_active
+system_utils.is_in_ray_actor = _ray_is_not_active
 
 MODEL = "Qwen/Qwen3-4B-Instruct-2507"
 PROMPT_TOKENS = 8192

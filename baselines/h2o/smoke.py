@@ -1,3 +1,5 @@
+import argparse
+
 import torch
 
 from common import (
@@ -11,6 +13,12 @@ from common import (
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--h2o-observation-window", type=int, default=32)
+    args = parser.parse_args()
+    if args.h2o_observation_window < 0:
+        parser.error("--h2o-observation-window must be non-negative")
+
     gpu_name = torch.cuda.get_device_name(0)
     if "L4" not in gpu_name:
         raise RuntimeError(f"Expected an NVIDIA L4, found {gpu_name!r}")
@@ -79,7 +87,10 @@ def main() -> None:
 
     KVCacheManager.free_blocks_by_ids = observe_physical_reclamation
 
-    llm = build_llm(h2o_budget_tokens=2048)
+    llm = build_llm(
+        h2o_budget_tokens=2048,
+        h2o_observation_window=args.h2o_observation_window,
+    )
     config = llm.llm_engine.vllm_config.cache_config
     assert config.page_group_size == 4
     assert config.head_group_cluster_map is None
@@ -88,10 +99,14 @@ def main() -> None:
     assert config.compression_chunk_size == 2048
     assert config.compression_evict_current_chunk
     assert config.compression_h2o_eviction_interval == 32
+    scorer_options = config.compression_scorer_options
+    assert scorer_options["observation_window"] == str(args.h2o_observation_window)
     assert llm.llm_engine.vllm_config.parallel_config.tensor_parallel_size == 1
 
     prompt_ids = make_prompt_token_ids(llm)
+    torch.cuda.reset_peak_memory_stats()
     completion = generate(llm, prompt_ids, OUTPUT_TOKENS)
+    peak_allocated_bytes = torch.cuda.max_memory_allocated()
     if len(completion.token_ids) != OUTPUT_TOKENS:
         raise AssertionError(
             f"Expected {OUTPUT_TOKENS} generated tokens, got "
@@ -110,8 +125,10 @@ def main() -> None:
     print(f"MODEL={MODEL}")
     print(f"GPU={gpu_name}")
     print("ATTENTION_BACKEND=FLASH_ATTN")
+    print(f"H2O_OBSERVATION_WINDOW={args.h2o_observation_window}")
     print(f"PROMPT_TOKENS={PROMPT_TOKENS}")
     print(f"GENERATED_TOKENS={len(completion.token_ids)}")
+    print(f"PEAK_ALLOCATED_GPU_MEMORY_BYTES={peak_allocated_bytes}")
     print(f"DECODE_SCORE_UPDATE_STEPS={observed['decode_score_updates']}")
     print(f"PREFILL_EVICTION_BOUNDARIES={observed['prefill_evictions']}")
     print(f"DECODE_EVICTION_BOUNDARIES={observed['decode_evictions']}")
