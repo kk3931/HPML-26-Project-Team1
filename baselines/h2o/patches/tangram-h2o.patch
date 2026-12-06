@@ -1,0 +1,1791 @@
+diff --git a/tests/config/test_compression_config.py b/tests/config/test_compression_config.py
+index 286f18e96..8d6582a2d 100644
+--- a/tests/config/test_compression_config.py
++++ b/tests/config/test_compression_config.py
+@@ -113,6 +113,60 @@ def test_unknown_scorer_is_rejected():
+         CacheConfig(compression_ratio=0.3, compression_scorer="nonesuch")
+ 
+ 
++def test_h2o_requires_a_fixed_budget_and_positive_decode_interval():
++    with pytest.raises(ValueError, match="requires compression_budget_tokens"):
++        CacheConfig(compression_ratio=0.3, compression_scorer="h2o")
++    with pytest.raises(ValueError, match="compression_h2o_eviction_interval"):
++        CacheConfig(
++            compression_budget_tokens=4096,
++            compression_scorer="h2o",
++            compression_h2o_eviction_interval=0,
++        )
++
++
++def test_h2o_accepts_only_the_supported_ragged_grouping():
++    valid = CacheConfig(
++        compression_budget_tokens=2048,
++        compression_evict_current_chunk=True,
++        compression_budget_scope="uniform",
++        compression_scorer="h2o",
++        page_group_size=4,
++    )
++    assert valid.page_group_size == 4
++    explicit_identity = CacheConfig(
++        compression_budget_tokens=2048,
++        compression_evict_current_chunk=True,
++        compression_budget_scope="uniform",
++        compression_scorer="h2o",
++        head_group_cluster_map="identity",
++        page_group_size=4,
++    )
++    assert explicit_identity.head_group_cluster_map == "identity"
++
++    with pytest.raises(ValueError, match="page_group_size=4"):
++        CacheConfig(
++            compression_budget_tokens=4096,
++            compression_budget_scope="uniform",
++            compression_scorer="h2o",
++            page_group_size=2,
++        )
++    with pytest.raises(ValueError, match="scope='uniform'"):
++        CacheConfig(
++            compression_budget_tokens=4096,
++            compression_budget_scope="layer",
++            compression_scorer="h2o",
++            page_group_size=4,
++        )
++    with pytest.raises(ValueError, match="head_group_cluster_map must be unset"):
++        CacheConfig(
++            compression_budget_tokens=4096,
++            compression_budget_scope="uniform",
++            compression_scorer="h2o",
++            head_group_cluster_map="custom.npz",
++            page_group_size=4,
++        )
++
++
+ def test_unknown_budget_scope_is_rejected():
+     with pytest.raises(ValueError, match="compression_budget_scope must be one of"):
+         CacheConfig(compression_ratio=0.3, compression_budget_scope="nonesuch")
+diff --git a/tests/v1/attention/test_h2o_scorer.py b/tests/v1/attention/test_h2o_scorer.py
+new file mode 100644
+index 000000000..da811a1df
+--- /dev/null
++++ b/tests/v1/attention/test_h2o_scorer.py
+@@ -0,0 +1,590 @@
++import math
++
++import numpy as np
++import pytest
++import torch
++
++from vllm.v1.attention.compression.eviction_writeback import (
++    SlotCompactionTarget,
++    compact_slot_scores,
++)
++from vllm.v1.attention.compression.h2o import H2OScorer
++from vllm.v1.attention.compression.qk_scorer_base import QueryChunk
++from vllm.v1.attention.compression.slot_scores import (
++    ChunkScoreInputs,
++    H2OAccumulatedScores,
++    KVCacheView,
++    SlotFillTarget,
++)
++
++
++def test_h2o_independently_matches_causal_gqa_for_page_group_size_four():
++    num_kv_heads = 8
++    num_q_per_kv = 2
++    query = torch.arange(16, dtype=torch.float32).reshape(1, 16, 1)
++    query = query.expand(2, -1, -1).contiguous()
++    keys = torch.tensor([[[0.0], [1.0]]] * num_kv_heads)
++    scorer = H2OScorer(
++        num_kv_heads=num_kv_heads,
++        head_size=1,
++        num_q_per_kv=num_q_per_kv,
++        observation_window=2,
++    )
++
++    def expected_group(group_index):
++        expected = []
++        first_query_head = group_index * 4 * num_q_per_kv
++        for kv_offset in range(4):
++            q_heads = (
++                first_query_head + kv_offset * num_q_per_kv,
++                first_query_head + kv_offset * num_q_per_kv + 1,
++            )
++            # At query position 0, the causal mask leaves only key 0. At
++            # position 1, the independent scalar softmax is over logits [0, q].
++            key1_probabilities = [
++                1.0 / (1.0 + math.exp(-float(query[1, q_head, 0])))
++                for q_head in q_heads
++            ]
++            key1_mass = sum(key1_probabilities) / num_q_per_kv
++            expected.append([2.0 - key1_mass, key1_mass])
++        return torch.tensor(expected, dtype=torch.float32)
++
++    for group_index in range(2):
++        start = group_index * 4
++        actual = scorer.score_cached_queries(
++            query,
++            keys[start:start + 4],
++            prefix_len=0,
++            kv_head_start=start,
++            is_decode=False,
++        )
++        torch.testing.assert_close(
++            actual, expected_group(group_index), atol=1e-6, rtol=0)
++
++
++def test_h2o_accumulates_normalized_gqa_attention_and_tracks_compaction():
++    scorer = H2OScorer(
++        num_kv_heads=1, head_size=2, num_q_per_kv=2,
++        observation_window=2)
++    query = torch.tensor([
++        [[1.0, 0.0], [0.0, 1.0]],
++        [[1.0, 0.0], [1.0, 1.0]],
++        [[0.0, 1.0], [1.0, 0.0]],
++    ])
++    keys = torch.tensor([
++        [[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]],
++    ])
++    cache = torch.zeros(2, 1, 1, 4, 2)
++    cache[0, 0, 0, :3] = keys[0]
++    view = KVCacheView(
++        layer_kv_caches=[cache],
++        block_table_gpu=torch.zeros(1, 1, 1, dtype=torch.int32),
++        row_idx=0,
++        compressed_layer_ids=np.array([0]),
++        num_groups=1,
++        block_size=4,
++    )
++    buffer = torch.full((1, 1, 4), float("-inf"))
++    cluster_members = np.array([[0]], dtype=np.int64)
++    target = SlotFillTarget(
++        buffer=buffer,
++        flat=buffer.view(1, 4),
++        member_to_cluster=torch.tensor([0]),
++        cluster_members_cpu=cluster_members,
++        num_layers=1,
++        num_kv_heads=1,
++        num_groups=1,
++        neg_inf=float("-inf"),
++    )
++    pending = {0: [QueryChunk(
++        query=query,
++        prefix_lens=torch.zeros(1, 1, dtype=torch.long),
++        is_decode=False,
++    )]}
++    source = H2OAccumulatedScores(scorer)
++    source.fill(target, ChunkScoreInputs(
++        pending=torch.empty(1, 1, 0),
++        prev_lens_cpu=np.zeros((1, 1), dtype=np.int64),
++        prev_lens_device=torch.zeros(1, 1, dtype=torch.long),
++        chunk_len=3,
++        cache_view=view,
++        pending_queries=pending,
++    ))
++
++    expected = scorer.score_cached_queries(
++        query, keys, prefix_len=0, kv_head_start=0, is_decode=False)
++    torch.testing.assert_close(buffer[0, 0, :3], expected[0])
++    torch.testing.assert_close(expected.sum(), torch.tensor(2.0))
++    assert torch.isneginf(buffer[0, 0, 3])
++    assert not pending
++
++    decode_query = torch.tensor([[[1.0, 1.0], [0.0, 1.0]]])
++    decode_keys = torch.cat([keys, torch.tensor([[[0.0, 1.0]]])], dim=1)
++    cache[0, 0, 0, 3] = decode_keys[0, 3]
++    decode_pending = {0: [QueryChunk(
++        query=decode_query,
++        prefix_lens=torch.tensor([[3]]),
++        is_decode=True,
++    )]}
++    source.accumulate_pending(target, ChunkScoreInputs(
++        pending=torch.empty(1, 1, 0),
++        prev_lens_cpu=np.array([[3]], dtype=np.int64),
++        prev_lens_device=torch.tensor([[3]]),
++        chunk_len=1,
++        cache_view=view,
++        pending_queries=decode_pending,
++    ))
++    decode_expected = scorer.score_cached_queries(
++        decode_query, decode_keys, prefix_len=3, kv_head_start=0,
++        is_decode=True)
++    accumulated = expected[0] + decode_expected[0, :3]
++    torch.testing.assert_close(buffer[0, 0, :3], accumulated)
++    torch.testing.assert_close(buffer[0, 0, 3], decode_expected[0, 3])
++    torch.testing.assert_close(decode_expected.sum(), torch.tensor(1.0))
++
++    compact_slot_scores(
++        SlotCompactionTarget(
++            flat=buffer.view(1, 4),
++            cluster_members_cpu=cluster_members,
++            neg_inf=float("-inf"),
++        ),
++        cluster_id=0,
++        keep_positions=torch.tensor([[0, 2, 3]]),
++        kept_length=3,
++    )
++    torch.testing.assert_close(
++        buffer[0, 0, :3],
++        torch.stack([accumulated[0], accumulated[2], decode_expected[0, 3]]))
++    assert torch.isneginf(buffer[0, 0, 3])
++
++
++def _full_prefill_reference(scorer, query, keys, prefix_len):
++    qlen = query.shape[0]
++    scores = torch.zeros(keys.shape[0], keys.shape[1], dtype=torch.float32)
++    q = query.reshape(
++        qlen, scorer.num_kv_heads, scorer.num_q_per_kv,
++        scorer.head_size).float()
++    key_positions = torch.arange(keys.shape[1])
++    for query_index in range(qlen):
++        causal = key_positions <= prefix_len + query_index
++        for kv_index in range(keys.shape[0]):
++            probabilities = []
++            for query_group in range(scorer.num_q_per_kv):
++                logits = torch.einsum(
++                    "d,nd->n", q[query_index, kv_index, query_group],
++                    keys[kv_index].float()) / math.sqrt(scorer.head_size)
++                logits.masked_fill_(
++                    ~causal, torch.finfo(logits.dtype).min)
++                probabilities.append(torch.softmax(logits, dim=-1))
++            scores[kv_index] += torch.stack(probabilities).mean(dim=0)
++    return scores
++
++
++def test_h2o_full_prefill_batched_scoring_matches_full_matrix_reference():
++    generator = torch.Generator().manual_seed(1234)
++    scorer = H2OScorer(
++        num_kv_heads=2, head_size=4, num_q_per_kv=3,
++        observation_window=0, query_batch_size=4)
++    query = torch.randn(19, 6, 4, generator=generator)
++    keys = torch.randn(2, 24, 4, generator=generator)
++
++    expected = _full_prefill_reference(scorer, query, keys, 5)
++    actual = scorer.score_cached_queries(
++        query, keys, prefix_len=5, kv_head_start=0, is_decode=False)
++
++    torch.testing.assert_close(actual, expected, atol=2e-6, rtol=2e-6)
++    assert int(actual.sum()) == 19 * 2
++
++
++def test_h2o_receive_query_retains_all_or_trailing_split_prefill_queries():
++    from types import SimpleNamespace
++
++    from vllm.v1.attention.compression.compressor import (
++        KVCompressor,
++        _RequestCompressState,
++    )
++
++    split_lengths = (513, 777, 758)
++    for window, expected_total, expected_prefix in (
++        (0, 2048, 0),
++        (32, 32, 2016),
++    ):
++        scorer = H2OScorer(
++            num_kv_heads=1, head_size=1, observation_window=window)
++        state = _RequestCompressState(
++            row=0, score_store=SimpleNamespace())
++        compressor = SimpleNamespace(scorers=[scorer], req_state={"req": state})
++        start = 0
++        for length in split_lengths:
++            KVCompressor.receive_query(
++                compressor, "req", 0, torch.ones(length, 1, 1),
++                torch.full((1, 1), start, dtype=torch.long), False)
++            start += length
++        pending = state.pending_queries[0]
++        assert sum(piece.query.shape[0] for piece in pending) == expected_total
++        assert int(pending[0].prefix_lens[0, 0]) == expected_prefix
++
++
++@pytest.mark.parametrize(("is_decode", "observation_window"), [
++    (False, 0),
++    (True, 32),
++])
++def test_h2o_rejects_missing_layer_query_capture(
++        is_decode, observation_window):
++    scorer = H2OScorer(
++        num_kv_heads=1, head_size=2, num_q_per_kv=1,
++        observation_window=observation_window)
++    caches = []
++    for _ in range(2):
++        cache = torch.zeros(2, 1, 1, 3, 2)
++        cache[0, 0, 0, :3] = torch.tensor([
++            [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
++        caches.append(cache)
++    view = KVCacheView(
++        layer_kv_caches=caches,
++        block_table_gpu=torch.zeros(1, 2, 1, dtype=torch.int32),
++        row_idx=0,
++        compressed_layer_ids=np.array([0, 1]),
++        num_groups=1,
++        block_size=3,
++    )
++    buffer = torch.full((2, 1, 3), float("-inf"))
++    target = SlotFillTarget(
++        buffer=buffer,
++        flat=buffer.view(2, 3),
++        member_to_cluster=torch.tensor([0, 1]),
++        cluster_members_cpu=np.array([[0], [1]], dtype=np.int64),
++        num_layers=2,
++        num_kv_heads=1,
++        num_groups=1,
++        neg_inf=float("-inf"),
++    )
++    pending = {0: [QueryChunk(
++        query=torch.tensor([
++            [[1.0, 0.0]], [[0.0, 1.0]], [[1.0, 1.0]]]),
++        prefix_lens=torch.zeros(2, 1, dtype=torch.long),
++        is_decode=is_decode,
++    )]}
++    coverage = np.zeros((2, 1), dtype=np.int64)
++
++    with pytest.raises(RuntimeError, match="query coverage for layer 1"):
++        H2OAccumulatedScores(scorer).fill(target, ChunkScoreInputs(
++            pending=torch.empty(2, 1, 0),
++            prev_lens_cpu=np.zeros((2, 1), dtype=np.int64),
++            prev_lens_device=torch.zeros(2, 1, dtype=torch.long),
++            chunk_len=3,
++            cache_view=view,
++            pending_queries=pending,
++            h2o_query_coverage=coverage,
++            is_decode=is_decode,
++        ))
++    assert np.array_equal(coverage, np.zeros((2, 1), dtype=np.int64))
++    assert torch.isneginf(buffer).all()
++
++
++def test_h2o_split_full_prefill_survives_compaction_and_later_queries():
++    generator = torch.Generator().manual_seed(4321)
++    query = torch.randn(11, 1, 3, generator=generator)
++    keys = torch.randn(1, 11, 3, generator=generator)
++    scorer = H2OScorer(
++        num_kv_heads=1, head_size=3, num_q_per_kv=1,
++        observation_window=0, query_batch_size=2)
++    cache = torch.zeros(2, 1, 1, 12, 3)
++    cache[0, 0, 0, :11] = keys[0]
++    view = KVCacheView(
++        layer_kv_caches=[cache],
++        block_table_gpu=torch.zeros(1, 1, 1, dtype=torch.int32),
++        row_idx=0,
++        compressed_layer_ids=np.array([0]),
++        num_groups=1,
++        block_size=12,
++    )
++    buffer = torch.full((1, 1, 12), float("-inf"))
++    target = SlotFillTarget(
++        buffer=buffer,
++        flat=buffer.view(1, 12),
++        member_to_cluster=torch.tensor([0]),
++        cluster_members_cpu=np.array([[0]], dtype=np.int64),
++        num_layers=1,
++        num_kv_heads=1,
++        num_groups=1,
++        neg_inf=float("-inf"),
++    )
++    split = {0: [
++        QueryChunk(query[:4], torch.zeros(1, 1, dtype=torch.long), False),
++        QueryChunk(query[4:9], torch.full((1, 1), 4, dtype=torch.long), False),
++        QueryChunk(query[9:], torch.full((1, 1), 9, dtype=torch.long), False),
++    ]}
++    coverage = np.zeros((1, 1), dtype=np.int64)
++    H2OAccumulatedScores(scorer).fill(target, ChunkScoreInputs(
++        pending=torch.empty(1, 1, 0),
++        prev_lens_cpu=np.zeros((1, 1), dtype=np.int64),
++        prev_lens_device=torch.zeros(1, 1, dtype=torch.long),
++        chunk_len=11,
++        cache_view=view,
++        pending_queries=split,
++        h2o_query_coverage=coverage,
++    ))
++    expected = scorer.score_cached_queries(
++        query, keys, prefix_len=0, kv_head_start=0, is_decode=False)[0]
++    torch.testing.assert_close(buffer[0, 0, :11], expected, atol=2e-6, rtol=2e-6)
++
++    compact_slot_scores(
++        SlotCompactionTarget(
++            flat=buffer.view(1, 12),
++            cluster_members_cpu=np.array([[0]], dtype=np.int64),
++            neg_inf=float("-inf"),
++        ),
++        cluster_id=0,
++        keep_positions=torch.tensor([[0, 4, 7, 10]]),
++        kept_length=4,
++    )
++    torch.testing.assert_close(
++        buffer[0, 0, :4], expected[[0, 4, 7, 10]], atol=2e-6, rtol=2e-6)
++    assert torch.isneginf(buffer[0, 0, 4:]).all()
++
++    coverage[...] = 4
++    later_query = torch.randn(2, 1, 3, generator=generator)
++    later_keys = torch.randn(2, 3, generator=generator)
++    cache[0, 0, 0, :4] = keys[0, [0, 4, 7, 10]]
++    cache[0, 0, 0, 4:6] = later_keys
++    H2OAccumulatedScores(scorer).accumulate_pending(target, ChunkScoreInputs(
++        pending=torch.empty(1, 1, 0),
++        prev_lens_cpu=np.array([[4]], dtype=np.int64),
++        prev_lens_device=torch.tensor([[4]]),
++        chunk_len=2,
++        cache_view=view,
++        pending_queries={0: [QueryChunk(
++            query=later_query,
++            prefix_lens=torch.tensor([[4]], dtype=torch.long),
++            is_decode=False,
++        )]},
++        h2o_query_coverage=coverage,
++    ))
++    kept_keys = torch.cat([keys[0, [0, 4, 7, 10]], later_keys]).unsqueeze(0)
++    later_contributions = scorer.score_cached_queries(
++        later_query, kept_keys, prefix_len=4, kv_head_start=0,
++        is_decode=False)[0]
++    expected_after_prefill = expected[[0, 4, 7, 10]]
++    expected_after_prefill = torch.cat([
++        expected_after_prefill + later_contributions[:4],
++        later_contributions[4:],
++    ])
++    torch.testing.assert_close(
++        buffer[0, 0, :6], expected_after_prefill, atol=2e-6, rtol=2e-6)
++
++    decode_query = torch.randn(1, 1, 3, generator=generator)
++    decode_key = torch.randn(1, 3, generator=generator)
++    cache[0, 0, 0, 6] = decode_key[0]
++    H2OAccumulatedScores(scorer).accumulate_pending(target, ChunkScoreInputs(
++        pending=torch.empty(1, 1, 0),
++        prev_lens_cpu=np.array([[6]], dtype=np.int64),
++        prev_lens_device=torch.tensor([[6]]),
++        chunk_len=1,
++        cache_view=view,
++        pending_queries={0: [QueryChunk(
++            query=decode_query,
++            prefix_lens=torch.tensor([[6]], dtype=torch.long),
++            is_decode=True,
++        )]},
++        h2o_query_coverage=coverage,
++        is_decode=True,
++    ))
++    decode_keys = torch.cat([kept_keys, decode_key.unsqueeze(0)], dim=1)
++    decode_contributions = scorer.score_cached_queries(
++        decode_query, decode_keys, prefix_len=6, kv_head_start=0,
++        is_decode=True)[0]
++    expected_final = torch.cat([
++        expected_after_prefill + decode_contributions[:6],
++        decode_contributions[6:],
++    ])
++    torch.testing.assert_close(
++        buffer[0, 0, :7], expected_final, atol=2e-6, rtol=2e-6)
++    assert int(coverage[0, 0]) == 7
++    H2OAccumulatedScores(scorer).accumulate_pending(target, ChunkScoreInputs(
++        pending=torch.empty(1, 1, 0),
++        prev_lens_cpu=np.array([[6]], dtype=np.int64),
++        prev_lens_device=torch.tensor([[6]]),
++        chunk_len=1,
++        cache_view=view,
++        h2o_query_coverage=coverage,
++        is_decode=True,
++    ))
++    torch.testing.assert_close(
++        buffer[0, 0, :7], expected_final, atol=2e-6, rtol=2e-6)
++    assert torch.isneginf(buffer[0, 0, 7:]).all()
++
++
++def test_h2o_query_batch_size_preserves_scores_and_non_tied_keep_set():
++    generator = torch.Generator().manual_seed(8765)
++    query = torch.randn(17, 2, 4, generator=generator)
++    keys = torch.randn(1, 22, 4, generator=generator)
++    cache = torch.zeros(2, 1, 1, 24, 4)
++    cache[0, 0, 0, :22] = keys[0]
++    view = KVCacheView(
++        layer_kv_caches=[cache],
++        block_table_gpu=torch.zeros(1, 1, 1, dtype=torch.int32),
++        row_idx=0,
++        compressed_layer_ids=np.array([0]),
++        num_groups=1,
++        block_size=24,
++    )
++    scores = []
++    for batch_size in (1, 4, 32):
++        scorer = H2OScorer(
++            num_kv_heads=1, head_size=4, num_q_per_kv=2,
++            observation_window=0, query_batch_size=batch_size)
++        buffer = torch.full((1, 1, 24), float("-inf"))
++        target = SlotFillTarget(
++            buffer=buffer,
++            flat=buffer.view(1, 24),
++            member_to_cluster=torch.tensor([0]),
++            cluster_members_cpu=np.array([[0]], dtype=np.int64),
++            num_layers=1,
++            num_kv_heads=1,
++            num_groups=1,
++            neg_inf=float("-inf"),
++        )
++        prefix = torch.tensor([[5]], dtype=torch.long)
++        H2OAccumulatedScores(scorer).fill(target, ChunkScoreInputs(
++            pending=torch.empty(1, 1, 0),
++            prev_lens_cpu=np.array([[5]], dtype=np.int64),
++            prev_lens_device=torch.tensor([[5]]),
++            chunk_len=17,
++            cache_view=view,
++            pending_queries={0: [
++                QueryChunk(query[:7], prefix, False),
++                QueryChunk(query[7:], prefix + 7, False),
++            ]},
++            h2o_query_coverage=np.array([[5]], dtype=np.int64),
++        ))
++        scores.append(buffer[0, 0, :22])
++
++    torch.testing.assert_close(scores[0], scores[1], atol=2e-6, rtol=2e-6)
++    torch.testing.assert_close(scores[1], scores[2], atol=2e-6, rtol=2e-6)
++    keep = 8
++    sorted_scores = scores[2].sort(descending=True).values
++    assert float(sorted_scores[keep - 1] - sorted_scores[keep]) > 2e-5
++    indices = [score.topk(keep).indices.sort().values for score in scores]
++    assert all(torch.equal(indices[0], candidate) for candidate in indices[1:])
++
++    tied_keys = torch.zeros_like(keys)
++    tied_query = torch.zeros(1, 2, 4)
++    tied = H2OScorer(
++        num_kv_heads=1, head_size=4, num_q_per_kv=2,
++        observation_window=0, query_batch_size=3).score_cached_queries(
++        tied_query, tied_keys, prefix_len=21, kv_head_start=0,
++        is_decode=False)
++    torch.testing.assert_close(tied[0], tied[0, 0].expand_as(tied[0]))
++    # Exact ties have no mathematically preferred retained set, so callers
++    # must tolerate batch/kernel-dependent top-k indices in this case.
++
++
++def test_h2o_buffered_decode_matches_immediate_scores_and_retained_indices():
++    generator = torch.Generator().manual_seed(5678)
++    initial_len = 7
++    decode_len = 32
++    total_len = initial_len + decode_len
++    scorer = H2OScorer(
++        num_kv_heads=1,
++        head_size=5,
++        num_q_per_kv=1,
++        observation_window=32,
++        query_batch_size=8,
++    )
++    query = torch.randn(decode_len, 1, 5, generator=generator)
++    keys = torch.randn(1, total_len, 5, generator=generator)
++    cache = torch.zeros(2, 1, 1, total_len, 5)
++    cache[0, 0, 0] = keys[0]
++    view = KVCacheView(
++        layer_kv_caches=[cache],
++        block_table_gpu=torch.zeros(1, 1, 1, dtype=torch.int32),
++        row_idx=0,
++        compressed_layer_ids=np.array([0]),
++        num_groups=1,
++        block_size=total_len,
++    )
++    cluster_members = np.array([[0]], dtype=np.int64)
++    target_members = torch.tensor([0])
++
++    def make_target(buffer):
++        return SlotFillTarget(
++            buffer=buffer,
++            flat=buffer.view(1, total_len),
++            member_to_cluster=target_members,
++            cluster_members_cpu=cluster_members,
++            num_layers=1,
++            num_kv_heads=1,
++            num_groups=1,
++            neg_inf=float("-inf"),
++        )
++
++    initial_scores = torch.arange(
++        initial_len, dtype=torch.float32) / 10.0 + 0.25
++    immediate = torch.full((1, 1, total_len), float("-inf"))
++    immediate[0, 0, :initial_len] = initial_scores
++    immediate_source = H2OAccumulatedScores(scorer)
++    for step in range(decode_len):
++        pending = {0: [QueryChunk(
++            query=query[step:step + 1],
++            prefix_lens=torch.full(
++                (1, 1), initial_len + step, dtype=torch.long),
++            is_decode=True,
++        )]}
++        immediate_source.accumulate_pending(make_target(immediate), ChunkScoreInputs(
++            pending=torch.empty(1, 1, 0),
++            prev_lens_cpu=np.array([[initial_len + step]], dtype=np.int64),
++            prev_lens_device=torch.full((1, 1), initial_len + step, dtype=torch.long),
++            chunk_len=1,
++            cache_view=view,
++            pending_queries=pending,
++        ))
++
++    buffered = torch.full((1, 1, total_len), float("-inf"))
++    buffered[0, 0, :initial_len] = initial_scores
++    pending = {0: [
++        QueryChunk(
++            query=query[step:step + 1],
++            prefix_lens=torch.full(
++                (1, 1), initial_len + step, dtype=torch.long),
++            is_decode=True,
++        )
++        for step in range(decode_len)
++    ]}
++    H2OAccumulatedScores(scorer).accumulate_pending(
++        make_target(buffered),
++        ChunkScoreInputs(
++            pending=torch.empty(1, 1, 0),
++            prev_lens_cpu=np.array([[total_len - 1]], dtype=np.int64),
++            prev_lens_device=torch.tensor([[total_len - 1]], dtype=torch.long),
++            chunk_len=1,
++            cache_view=view,
++            pending_queries=pending,
++        ),
++    )
++
++    torch.testing.assert_close(
++        buffered[0, 0], immediate[0, 0], atol=2e-6, rtol=2e-6)
++    keep = 16
++    immediate_indices = torch.topk(
++        immediate[0, 0], keep, largest=True).indices.sort().values
++    buffered_indices = torch.topk(
++        buffered[0, 0], keep, largest=True).indices.sort().values
++    assert torch.equal(buffered_indices, immediate_indices)
++
++    compact_slot_scores(
++        SlotCompactionTarget(
++            flat=buffered.view(1, total_len),
++            cluster_members_cpu=cluster_members,
++            neg_inf=float("-inf"),
++        ),
++        cluster_id=0,
++        keep_positions=buffered_indices.unsqueeze(0),
++        kept_length=keep,
++    )
++    torch.testing.assert_close(
++        buffered[0, 0, :keep],
++        immediate[0, 0, buffered_indices],
++        atol=2e-6,
++        rtol=2e-6,
++    )
+\ No newline at end of file
+diff --git a/vllm/config/cache.py b/vllm/config/cache.py
+index 3dda2bf71..097c06152 100644
+--- a/vllm/config/cache.py
++++ b/vllm/config/cache.py
+@@ -194,9 +194,9 @@ class CacheConfig:
+     As with ``compression_ratio``, ``compression_budget_scope`` decides the
+     SCOPE the budget is shared over: ``"uniform"`` gives every (layer, head
+     group) exactly this length, while ``"layer"`` / ``"global"`` pool it so
+-    strong groups keep more than weak ones at the same total. The budget applies to
+-    prompt processing; during decode the cache grows past it again (eviction
+-    runs once, over the prefill).
++    strong groups keep more than weak ones at the same total. The budget applies
++    during prompt processing; H2O also enforces it during decode at
++    ``compression_h2o_eviction_interval`` boundaries.
+ 
+     Must exceed ``compression_n_sink_tokens`` plus the protected tail, so there
+     is something left to keep."""
+@@ -218,8 +218,9 @@ class CacheConfig:
+     ``"auto"`` (default, the only setting meant for serving) derives it from the
+     scorer, which is the thing that decides it: a scorer whose score is relative
+     to the cache (KeyDiff) rescores every live position from the cached keys
+-    (``"recompute"``), and any other scorer keeps the score each position's own
+-    chunk produced (``"persist"``). See ``slot_scores.py``.
++    (``"recompute"``); H2O keeps its cumulative attention statistics in the
++    persistent slot buffer; chunk-local scorers keep each position's own chunk
++    score (``"persist"``). See ``slot_scores.py``.
+ 
+     Naming a source forces it, which exists for ablations: switching a KeyDiff
+     run from a ratio to a budget changes the retention target AND the score
+@@ -239,6 +240,8 @@ class CacheConfig:
+     compression_chunk_size: int = 2048
+     """Chunk size for compression-aware chunked prefill (independent from
+     ``long_prefill_token_threshold``)."""
++    compression_h2o_eviction_interval: int = 32
++    """Generated tokens between H2O decode-time eviction decisions."""
+     compression_gate_path: str = "fastkvzip"
+     """Gate checkpoint (used only when ``compression_scorer == "fastkvzip"``).
+     The default ``"fastkvzip"`` sentinel triggers a HuggingFace Hub download
+@@ -266,11 +269,12 @@ class CacheConfig:
+     compression_scorer: str = "snapkv"
+     """Axis 2 — score producer, defaulting to ``"snapkv"``. The gate-free
+     scorers need no checkpoint: SnapKV scores from observation-window attention
+-    over the chunk's post-RoPE query/key, KeyDiff from key similarity to the
+-    chunk's mean key direction, StreamingLLM from token recency (global
+-    position) alone — a recency baseline, and TOVA from the last query's
+-    attention averaged across heads (head-uniform). ``"fastkvzip"`` instead uses
+-    the trained gate over hidden_states (needs a checkpoint)."""
++    over the chunk's post-RoPE query/key; H2O accumulates normalized attention
++    contributions in persistent per-slot scores and also evicts during decode;
++    KeyDiff scores key similarity to the chunk's mean key direction;
++    StreamingLLM uses token recency, and TOVA uses last-query attention.
++    ``"fastkvzip"`` instead uses the trained gate over hidden_states (needs a
++    checkpoint)."""
+     compression_scorer_options: dict[str, str] = field(default_factory=dict)
+     """Axis 2 — settings that only the selected ``compression_scorer``
+     understands, as ``{key: value}`` (CLI: ``--compression-scorer-options
+@@ -365,6 +369,7 @@ class CacheConfig:
+             "compression_slot_score_source",
+             "compression_floor_min",
+             "compression_chunk_size",
++            "compression_h2o_eviction_interval",
+             "compression_window_size",
+             "compression_n_sink_tokens",
+             "compression_gate_path",
+diff --git a/vllm/config/compression.py b/vllm/config/compression.py
+index e36852b29..c2cd0e5a9 100644
+--- a/vllm/config/compression.py
++++ b/vllm/config/compression.py
+@@ -237,6 +237,28 @@ def validate_extended_fields(cfg: "CacheConfig") -> None:
+                 f"compression_scorer must be one of {valid_scorers}, "
+                 f"got {cfg.compression_scorer!r}."
+             )
++        if cfg.compression_scorer == "h2o":
++            if cfg.compression_budget_tokens is None:
++                raise ValueError(
++                    "compression_scorer='h2o' requires "
++                    "compression_budget_tokens.")
++            if cfg.compression_h2o_eviction_interval <= 0:
++                raise ValueError(
++                    "compression_h2o_eviction_interval must be > 0, got "
++                    f"{cfg.compression_h2o_eviction_interval}.")
++            if cfg.page_group_size != 4:
++                raise ValueError(
++                    "H2O currently supports page_group_size=4 only, got "
++                    f"{cfg.page_group_size!r}.")
++            if cfg.compression_budget_scope != "uniform":
++                raise ValueError(
++                    "H2O currently supports "
++                    "compression_budget_scope='uniform' only, got "
++                    f"{cfg.compression_budget_scope!r}.")
++            if cfg.head_group_cluster_map not in (None, "identity"):
++                raise ValueError(
++                    "H2O currently supports identity/adjacent-head grouping "
++                    "only; head_group_cluster_map must be unset.")
+         # Axis-2 scorer settings. Resolved (not just parsed) here so an
+         # unknown key or an out-of-range value fails at startup with the
+         # scorer's accepted keys in the message, rather than deep inside
+diff --git a/vllm/engine/arg_utils.py b/vllm/engine/arg_utils.py
+index bab26d684..09cfe37d1 100644
+--- a/vllm/engine/arg_utils.py
++++ b/vllm/engine/arg_utils.py
+@@ -586,6 +586,8 @@ class EngineArgs:
+     compression_n_sink_tokens: int = CacheConfig.compression_n_sink_tokens
+     compression_floor_min: int = CacheConfig.compression_floor_min
+     compression_chunk_size: int = CacheConfig.compression_chunk_size
++    compression_h2o_eviction_interval: int = (
++        CacheConfig.compression_h2o_eviction_interval)
+     compression_gate_path: str = CacheConfig.compression_gate_path
+     compression_budget_scope: str = CacheConfig.compression_budget_scope
+     compression_scorer: str = CacheConfig.compression_scorer
+@@ -1039,6 +1041,10 @@ class EngineArgs:
+             "--compression-chunk-size",
+             **cache_kwargs["compression_chunk_size"],
+         )
++        cache_group.add_argument(
++            "--compression-h2o-eviction-interval",
++            **cache_kwargs["compression_h2o_eviction_interval"],
++        )
+         cache_group.add_argument(
+             "--compression-gate-path", **cache_kwargs["compression_gate_path"]
+         )
+@@ -1581,6 +1587,8 @@ class EngineArgs:
+             compression_n_sink_tokens=self.compression_n_sink_tokens,
+             compression_floor_min=self.compression_floor_min,
+             compression_chunk_size=self.compression_chunk_size,
++            compression_h2o_eviction_interval=(
++                self.compression_h2o_eviction_interval),
+             compression_gate_path=self.compression_gate_path,
+             compression_budget_scope=self.compression_budget_scope,
+             compression_scorer=self.compression_scorer,
+@@ -1589,6 +1597,14 @@ class EngineArgs:
+         )
+         # Populate head-count-derived fields and re-validate.
+         cache_config.derive_from_model(model_config)
++        if cache_config.compression_scorer == "h2o" and (
++            self.tensor_parallel_size != 1
++            or self.pipeline_parallel_size != 1
++            or self.data_parallel_size != 1
++        ):
++            raise ValueError(
++                "H2O currently supports single-GPU execution only "
++                "(tensor, pipeline, and data parallel sizes must all be 1).")
+ 
+         ray_runtime_env = None
+         if is_ray_initialized():
+diff --git a/vllm/entrypoints/llm.py b/vllm/entrypoints/llm.py
+index 6bdb63661..ea86ce7db 100644
+--- a/vllm/entrypoints/llm.py
++++ b/vllm/entrypoints/llm.py
+@@ -235,6 +235,7 @@ class LLM:
+         compression_n_sink_tokens: int = 4,
+         compression_floor_min: int = 512,
+         compression_chunk_size: int = 2048,
++        compression_h2o_eviction_interval: int = 32,
+         compression_gate_path: str = "fastkvzip",
+         compression_budget_scope: str = "layer",
+         compression_scorer: str = "snapkv",
+@@ -364,6 +365,8 @@ class LLM:
+             compression_n_sink_tokens=compression_n_sink_tokens,
+             compression_floor_min=compression_floor_min,
+             compression_chunk_size=compression_chunk_size,
++            compression_h2o_eviction_interval=(
++                compression_h2o_eviction_interval),
+             compression_gate_path=compression_gate_path,
+             compression_budget_scope=compression_budget_scope,
+             compression_scorer=compression_scorer,
+diff --git a/vllm/v1/attention/compression/compressor.py b/vllm/v1/attention/compression/compressor.py
+index 0399fa9e2..04cd2f211 100644
+--- a/vllm/v1/attention/compression/compressor.py
++++ b/vllm/v1/attention/compression/compressor.py
+@@ -9,7 +9,7 @@ updates live in the FlashAttention backend.
+ """
+ from __future__ import annotations
+ 
+-from dataclasses import dataclass
++from dataclasses import dataclass, field
+ from typing import Mapping, Protocol
+ 
+ import numpy as np
+@@ -50,6 +50,7 @@ from vllm.v1.attention.compression.keep_lengths import (
+     KeepDecision,
+     kept_lengths_from_demand,
+ )
++from vllm.v1.attention.compression.qk_scorer_base import QueryChunk
+ 
+ logger = init_logger(__name__)
+ 
+@@ -98,6 +99,10 @@ class _RequestCompressState:
+     #: [L, G] int32 post-evict kept_lengths, MAX-reduced across ranks under TP
+     #: for block-pool consistency.
+     cached_kept_lengths_cpu: np.ndarray | None = None
++    pending_queries: dict[int, list[QueryChunk]] = field(default_factory=dict)
++    #: [L, G] last physical cache-slot endpoint whose H2O query coverage was
++    #: accumulated. Set only for H2O; None preserves every other scorer path.
++    h2o_query_coverage_cpu: np.ndarray | None = None
+ 
+ 
+ class KVCompressor:
+@@ -182,6 +187,8 @@ class KVCompressor:
+         # req_id -> global position of its chunk's first scored token, read by
+         # the position-dependent scorers. Set and cleared with the offsets.
+         self.pending_req_pos_offsets: dict[str, int] | None = None
++        self.pending_req_cache_lens: dict[str, torch.Tensor] | None = None
++        self.pending_req_is_decode: dict[str, bool] | None = None
+ 
+     def load_gate_checkpoint(
+         self,
+@@ -308,8 +315,18 @@ class KVCompressor:
+             self.workspace, row, self.member_to_cluster, self.cluster_members,
+             self.slot_score_source)
+         store.reset()
+-        self.req_state[req_id] = _RequestCompressState(row=row,
+-                                                       score_store=store)
++        query_coverage = None
++        if self.scorers and all(
++            getattr(scorer, "name", None) == "h2o"
++            for scorer in self.scorers
++        ):
++            query_coverage = np.zeros(
++                (self.num_layers, self.num_head_groups_per_layer),
++                dtype=np.int64)
++        self.req_state[req_id] = _RequestCompressState(
++            row=row,
++            score_store=store,
++            h2o_query_coverage_cpu=query_coverage)
+ 
+     def end_request(self, req_id: str) -> None:
+         # Idempotent for shutdown paths; releasing is what stops a row leak.
+@@ -369,6 +386,84 @@ class KVCompressor:
+             state.row, layer_idx, :, cursor:end].copy_(score)
+         workspace.pending_len[state.row, layer_idx] = end
+ 
++    def receive_query(
++        self,
++        req_id: str,
++        layer_idx: int,
++        query: torch.Tensor,
++        prefix_lens: torch.Tensor,
++        is_decode: bool,
++    ) -> None:
++        """Retain the queries needed to score the post-forward live cache."""
++        state = self.req_state.get(req_id)
++        if state is None:
++            raise RuntimeError(
++                f"KVCompressor.receive_query: '{req_id}' not begin_request'd.")
++        scorer = self.scorers[layer_idx]
++        if not getattr(scorer, "captures_queries", False):
++            raise RuntimeError(
++                f"KVCompressor.receive_query: scorer '{scorer.name}' does not "
++                "capture queries.")
++        prefix = prefix_lens.to(device="cpu", dtype=torch.long).clone()
++        query = query.detach()
++        max_queries = int(getattr(scorer, "observation_window", query.shape[0]))
++        if (
++            not is_decode
++            and max_queries > 0
++            and query.shape[0] > max_queries
++        ):
++            skipped = query.shape[0] - max_queries
++            query = query[-max_queries:]
++            prefix += skipped
++        query = query.clone()
++        pending = state.pending_queries.setdefault(layer_idx, [])
++        pending.append(QueryChunk(query, prefix, is_decode))
++        if not is_decode and max_queries > 0:
++            total = sum(piece.query.shape[0] for piece in pending)
++            while total > max_queries:
++                excess = total - max_queries
++                first = pending[0]
++                if first.query.shape[0] <= excess:
++                    total -= first.query.shape[0]
++                    pending.pop(0)
++                else:
++                    pending[0] = QueryChunk(
++                        first.query[excess:],
++                        first.prefix_lens + excess,
++                        first.is_decode)
++                    total -= excess
++
++    def accumulate_pending_queries(
++        self,
++        req_id: str,
++        prev_lens_cpu: np.ndarray,
++        chunk_len: int,
++        cache_view: KVCacheView,
++        *,
++        is_decode: bool = False,
++    ) -> None:
++        """Accumulate captured H2O queries after the live KV is written."""
++        state = self.req_state.get(req_id)
++        if state is None:
++            raise RuntimeError(
++                f"KVCompressor.accumulate_pending_queries: '{req_id}' not "
++                "begin_request'd.")
++        if (not state.pending_queries
++                and state.h2o_query_coverage_cpu is None):
++            return
++        prev_lens = np.asarray(prev_lens_cpu, dtype=np.int64)
++        inputs = ChunkScoreInputs(
++            pending=self.workspace.pending_score[state.row, :, :, :0],
++            prev_lens_cpu=prev_lens,
++            prev_lens_device=torch.from_numpy(prev_lens).to(self.device),
++            chunk_len=chunk_len,
++            cache_view=cache_view,
++            pending_queries=state.pending_queries,
++            h2o_query_coverage=state.h2o_query_coverage_cpu,
++            is_decode=is_decode,
++        )
++        state.score_store.accumulate_pending(inputs)
++
+     @property
+     def chunk_scoring_enabled(self) -> bool:
+         """Whether the per-layer scorer has to run this step. False only when the
+@@ -384,6 +479,8 @@ class KVCompressor:
+         chunk_len: int,
+         params: ChunkParams,
+         cache_view: KVCacheView | None = None,
++        *,
++        is_decode: bool = False,
+     ) -> KeepDecision:
+         """Run the keep decision for one chunk.
+ 
+@@ -446,6 +543,9 @@ class KVCompressor:
+                 prev_lens_device=prev_lens.to(device),
+                 chunk_len=chunk_len,
+                 cache_view=cache_view,
++                pending_queries=req.pending_queries,
++                h2o_query_coverage=req.h2o_query_coverage_cpu,
++                is_decode=is_decode,
+             ),
+             geometry,
+         )
+@@ -695,6 +795,8 @@ class KVCompressor:
+             torch.from_numpy(new_locked.astype(np.int64)))
+         self.workspace.valid_lengths[row].copy_(
+             torch.from_numpy(kept_lengths.astype(np.int64)))
++        if state.h2o_query_coverage_cpu is not None:
++            state.h2o_query_coverage_cpu[...] = kept_lengths
+         state.has_committed = True
+ 
+     def attach_scorers(
+@@ -799,7 +901,7 @@ class KVCompressor:
+         def score_qk(query: torch.Tensor, key: torch.Tensor,
+                      value: torch.Tensor | None,
+                      _idx=layer_idx, _scorer=scorer, _parent=parent) -> None:
+-            if not self.compress_active or not self.chunk_scoring_enabled:
++            if not self.compress_active:
+                 return
+             offsets = self.pending_req_offsets
+             if not offsets:
+@@ -810,6 +912,20 @@ class KVCompressor:
+                 for req, start, end in offsets:
+                     if end <= start:
+                         continue
++                    if getattr(_scorer, "captures_queries", False):
++                        cache_lens = (
++                            self.pending_req_cache_lens or {}).get(req)
++                        if cache_lens is None:
++                            raise RuntimeError(
++                                f"H2O query for '{req}' has no cache-slot "
++                                "offsets; the runner must set them before the "
++                                "forward.")
++                        self.receive_query(
++                            req, _idx, query[start:end], cache_lens,
++                            (self.pending_req_is_decode or {}).get(req, False))
++                        continue
++                    if not self.chunk_scoring_enabled:
++                        continue
+                     value_slice = None if value is None else value[start:end]
+                     score = _scorer(
+                         query[start:end],
+diff --git a/vllm/v1/attention/compression/eviction_regime.py b/vllm/v1/attention/compression/eviction_regime.py
+index fb977fef1..7f67c32f1 100644
+--- a/vllm/v1/attention/compression/eviction_regime.py
++++ b/vllm/v1/attention/compression/eviction_regime.py
+@@ -132,6 +132,10 @@ class RegimeScoreStore(ABC):
+         ``None`` when nothing here outlives the eviction."""
+         return None
+ 
++    def accumulate_pending(self, inputs: ChunkScoreInputs) -> None:
++        """Apply query contributions without running a keep decision."""
++        del inputs
++
+     @abstractmethod
+     def compact_cluster(
+         self,
+@@ -251,7 +255,7 @@ class _SlotScoreStore(RegimeScoreStore):
+         # A source that keeps history needs its own row, or concurrent
+         # requests overwrite each other. Both sides come from one rule.
+         if (source.slots_persist_across_steps
+-                and workspace.spec.slot_rows <= 1):
++            and workspace.spec.slot_rows < workspace.spec.max_num_reqs):
+             raise RuntimeError(
+                 f"slot score source '{source.name}' keeps a slot's score "
+                 f"between steps, but the workspace reserved "
+@@ -325,6 +329,19 @@ class _SlotScoreStore(RegimeScoreStore):
+         ).view(1, 1, eval_len)
+         return out.masked_fill_(positions >= member_real_len, self.neg_inf)
+ 
++    def accumulate_pending(self, inputs: ChunkScoreInputs) -> None:
++        target = SlotFillTarget(
++            buffer=self.buffer,
++            flat=self._flat,
++            member_to_cluster=self._member_to_cluster,
++            cluster_members_cpu=self._cluster_members_cpu,
++            num_layers=self._num_layers,
++            num_kv_heads=self._num_kv_heads,
++            num_groups=self._num_groups,
++            neg_inf=self.neg_inf,
++        )
++        self.source.accumulate_pending(target, inputs)
++
+     @property
+     def follows_positions(self) -> bool:
+         # Only a score that will be read again must follow the KV; a
+diff --git a/vllm/v1/attention/compression/executor.py b/vllm/v1/attention/compression/executor.py
+index 282fa4987..22b3432ea 100644
+--- a/vllm/v1/attention/compression/executor.py
++++ b/vllm/v1/attention/compression/executor.py
+@@ -211,14 +211,15 @@ class CompressionExecutor:
+             )
+             # The score store follows the very same positions, so a survivor's
+             # statistics move with it and an evicted one's are released.
+-            self.writeback.run(
+-                plan,
+-                layer_kv_caches,
+-                block_table_gpu,
+-                compressor.workspace.sorted_index.view(
+-                    num_compressed * num_groups, self.page_group_size, -1),
+-                compressor.compaction_target(metadata.req_id),
+-            )
++            with torch.profiler.record_function("h2o/kv_compaction"):
++                self.writeback.run(
++                    plan,
++                    layer_kv_caches,
++                    block_table_gpu,
++                    compressor.workspace.sorted_index.view(
++                        num_compressed * num_groups, self.page_group_size, -1),
++                    compressor.compaction_target(metadata.req_id),
++                )
+ 
+         # The compressor owns this state -- it lives in the preallocated
+         # workspace -- so the executor reports rather than writes it.
+diff --git a/vllm/v1/attention/compression/h2o.py b/vllm/v1/attention/compression/h2o.py
+new file mode 100644
+index 000000000..6f27f09b4
+--- /dev/null
++++ b/vllm/v1/attention/compression/h2o.py
+@@ -0,0 +1,142 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""H2O attention-contribution scoring over the live KV cache.
++
++Prompt scoring supports either every query in a compression interval or a
++bounded trailing observation window. Queries are processed in batches, so the
++complete attention matrix is never materialized. Decode queries contribute at
++every step and are not truncated by the prompt observation window.
++"""
++from __future__ import annotations
++
++import math
++
++import torch
++from torch import nn
++
++from vllm.v1.attention.compression.qk_scorer_base import QKScorer
++from vllm.v1.attention.compression.scorer_options import ScorerOption
++
++
++class H2OScorer(QKScorer):
++    """Accumulate normalized attention mass per KV head and cache position."""
++
++    name = "h2o"
++    captures_queries = True
++    accumulates_slot_scores = True
++
++    OPTIONS = (
++        ScorerOption(
++            "observation_window", int, 32,
++            "Trailing prompt queries observed per compression interval; "
++            "0 scores every prefill query.",
++            requirement=("a non-negative integer", lambda value: value >= 0)),
++        ScorerOption(
++            "query_batch_size", int, 128,
++            "Maximum query rows scored in one attention batch.",
++            requirement=("a positive integer", lambda value: value > 0)),
++        ScorerOption(
++            "batch_decode_queries", bool, True,
++            "Buffer contiguous decode queries until the eviction boundary."),
++    )
++
++    def __init__(
++        self,
++        num_kv_heads: int,
++        head_size: int,
++        num_q_per_kv: int = 1,
++        *,
++        observation_window: int = 32,
++        query_batch_size: int = 128,
++        batch_decode_queries: bool = True,
++    ) -> None:
++        super().__init__()
++        self.num_kv_heads = num_kv_heads
++        self.head_size = head_size
++        self.num_q_per_kv = num_q_per_kv
++        self.observation_window = observation_window
++        self.query_batch_size = query_batch_size
++        self.batch_decode_queries = batch_decode_queries
++
++    @torch.no_grad()
++    def forward(
++        self,
++        query: torch.Tensor,
++        key: torch.Tensor,
++        value: torch.Tensor | None = None,
++        *,
++        module: nn.Module | None = None,
++        position_offset: int = 0,
++    ) -> torch.Tensor:
++        """Score a self-contained causal Q/K chunk, primarily for unit use."""
++        del value, module, position_offset
++        qlen = query.shape[0]
++        keys = key.reshape(qlen, self.num_kv_heads, self.head_size)
++        keys = keys.permute(1, 0, 2)
++        prefix_lens = torch.zeros(
++            self.num_kv_heads, dtype=torch.long, device=query.device)
++        return self.score_cached_queries(
++            query, keys, prefix_len=prefix_lens, kv_head_start=0,
++            is_decode=False)
++
++    @torch.no_grad()
++    def score_cached_queries(
++        self,
++        query: torch.Tensor,
++        keys: torch.Tensor,
++        *,
++        prefix_len: int | torch.Tensor,
++        kv_head_start: int,
++        is_decode: bool,
++    ) -> torch.Tensor:
++        """Return summed normalized attention ``[group_heads, positions]``.
++
++        Qwen-style GQA is handled by grouping each query head with its owning
++        KV head, calculating probabilities per query head, then averaging only
++        within that KV head. All logits and normalization are FP32.
++        """
++        qlen = query.shape[0]
++        num_heads = keys.shape[0]
++        groups = self.num_q_per_kv
++        q = query.reshape(qlen, self.num_kv_heads, groups,
++                          self.head_size).float()
++        q = q[:, kv_head_start:kv_head_start + num_heads]
++        q = q.permute(1, 2, 0, 3)
++        k = keys.float()
++
++        query_offset = 0
++        if (
++            not is_decode
++            and self.observation_window > 0
++            and qlen > self.observation_window
++        ):
++            query_offset = qlen - self.observation_window
++            q = q[:, :, query_offset:]
++        observed_len = q.shape[2]
++        if isinstance(prefix_len, torch.Tensor):
++            prefix = prefix_len.to(device=query.device, dtype=torch.long)
++        else:
++            prefix = torch.full(
++                (num_heads,), prefix_len, device=query.device,
++                dtype=torch.long)
++        key_positions = torch.arange(keys.shape[1], device=query.device)
++        contributions = torch.zeros(
++            (num_heads, keys.shape[1]), device=query.device,
++            dtype=torch.float32)
++        for query_start in range(0, observed_len, self.query_batch_size):
++            query_end = min(query_start + self.query_batch_size, observed_len)
++            logits = torch.einsum(
++                "hgtd,hnd->hgtn", q[:, :, query_start:query_end], k)
++            logits.mul_(1.0 / math.sqrt(self.head_size))
++            query_positions = prefix[:, None] + torch.arange(
++                query_offset + query_start,
++                query_offset + query_end,
++                device=query.device,
++                dtype=torch.long,
++            )[None, :]
++            causal = key_positions[None, :] <= query_positions[:, :, None]
++            logits.masked_fill_(
++                ~causal[:, None, :, :], torch.finfo(logits.dtype).min)
++            probabilities = torch.softmax(logits, dim=-1)
++            contributions += probabilities.mean(dim=1).sum(dim=1)
++        return contributions.contiguous()
+\ No newline at end of file
+diff --git a/vllm/v1/attention/compression/qk_scorer_base.py b/vllm/v1/attention/compression/qk_scorer_base.py
+index 5da57622d..9fcc65702 100644
+--- a/vllm/v1/attention/compression/qk_scorer_base.py
++++ b/vllm/v1/attention/compression/qk_scorer_base.py
+@@ -69,6 +69,10 @@ class QKScorer(nn.Module, ABC):
+     #: ``RESCORE_INPUTS``. The runner builds exactly these, so a key-only method
+     #: pays for one read and one needing values changes no contract.
+     rescore_inputs: tuple[str, ...] = ()
++    #: The scorer consumes queries later, once the post-forward cache is live.
++    captures_queries: bool = False
++    #: The slot source accumulates this scorer's per-query contributions.
++    accumulates_slot_scores: bool = False
+ 
+     def score_cached(self, cached: "CachedPositions") -> torch.Tensor:
+         """Score every live position of ONE head group from the cache.
+@@ -92,6 +96,15 @@ RESCORE_VALUES = "values"
+ RESCORE_INPUTS: tuple[str, ...] = (RESCORE_KEYS, RESCORE_VALUES)
+ 
+ 
++@dataclass(frozen=True)
++class QueryChunk:
++    """Captured post-RoPE queries and their starting cache-slot positions."""
++
++    query: torch.Tensor
++    prefix_lens: torch.Tensor
++    is_decode: bool
++
++
+ @dataclass(frozen=True)
+ class CachedPositions:
+     """One head group's live cache slots, as a rescoring scorer sees them.
+diff --git a/vllm/v1/attention/compression/scorer.py b/vllm/v1/attention/compression/scorer.py
+index 980ef4d21..300c95294 100644
+--- a/vllm/v1/attention/compression/scorer.py
++++ b/vllm/v1/attention/compression/scorer.py
+@@ -25,6 +25,7 @@ from vllm.v1.attention.compression.streamingllm import StreamingLLMScorer
+ from vllm.v1.attention.compression.expected_attention import (
+     ExpectedAttentionScorer,
+ )
++from vllm.v1.attention.compression.h2o import H2OScorer
+ from vllm.v1.attention.compression.scorer_options import (
+     ScorerOption,
+     describe_scorer_options,
+@@ -46,6 +47,7 @@ _QK_SCORERS: dict[str, type[QKScorer]] = {
+         StreamingLLMScorer,
+         TOVAScorer,
+         ExpectedAttentionScorer,
++        H2OScorer,
+     )
+ }
+ 
+@@ -62,6 +64,10 @@ QK_SCORERS: tuple[str, ...] = tuple(_QK_SCORERS)
+ RESCORING_QK_SCORERS: tuple[str, ...] = tuple(
+     name for name, cls in _QK_SCORERS.items() if cls.rescores_cache)
+ 
++PERSISTENT_SLOT_QK_SCORERS: tuple[str, ...] = tuple(
++    name for name, cls in _QK_SCORERS.items()
++    if cls.accumulates_slot_scores)
++
+ 
+ def _scorer_class(name: str) -> type[QKScorer]:
+     scorer_cls = _QK_SCORERS.get(name)
+diff --git a/vllm/v1/attention/compression/slot_scores.py b/vllm/v1/attention/compression/slot_scores.py
+index a28e0cb2d..9249671e8 100644
+--- a/vllm/v1/attention/compression/slot_scores.py
++++ b/vllm/v1/attention/compression/slot_scores.py
+@@ -14,7 +14,7 @@ The choice is a property of the SCORER, not a tuning knob -- see
+ from __future__ import annotations
+ 
+ from abc import ABC, abstractmethod
+-from dataclasses import dataclass
++from dataclasses import dataclass, field as dataclass_field
+ from typing import Sequence
+ 
+ import numpy as np
+@@ -28,6 +28,7 @@ from vllm.v1.attention.compression.qk_scorer_base import (
+     RESCORE_KEYS,
+     RESCORE_VALUES,
+     CachedPositions,
++    QueryChunk,
+ )
+ 
+ logger = init_logger(__name__)
+@@ -133,6 +134,16 @@ class ChunkScoreInputs:
+     chunk_len: int
+     #: Read access to the cached keys; required by sources that rescore.
+     cache_view: KVCacheView | None
++    #: Query pieces since the previous H2O accumulation boundary.
++    pending_queries: dict[int, list[QueryChunk]] = dataclass_field(
++        default_factory=dict)
++    #: Optional [num_layers, num_groups] endpoint through which the current
++    #: H2O request has accumulated query contributions. Mutated by H2O only.
++    h2o_query_coverage: np.ndarray | None = None
++    #: Whether this input advances decode rather than prefill. Decode always
++    #: requires complete query coverage; prefill requires it only for an
++    #: observation window of zero.
++    is_decode: bool = False
+ 
+ 
+ @dataclass(frozen=True)
+@@ -187,6 +198,12 @@ class SlotScoreSource(ABC):
+         decision masks it.
+         """
+ 
++    def accumulate_pending(
++        self, target: SlotFillTarget, inputs: ChunkScoreInputs,
++    ) -> None:
++        """Apply captured query contributions without making a keep decision."""
++        del target, inputs
++
+ 
+ class PersistedChunkScores(SlotScoreSource):
+     """Keep the score each position's own chunk produced.
+@@ -289,6 +306,180 @@ class RecomputedCacheScores(SlotScoreSource):
+                     flat[rows, num_positions:] = neg_inf
+ 
+ 
++class H2OAccumulatedScores(SlotScoreSource):
++    """Cumulative per-slot attention mass, compacted with its associated KV."""
++
++    name = "h2o"
++    needs_chunk_scores = False
++    slots_persist_across_steps = True
++    follows_positions = True
++
++    def __init__(self, scorer: nn.Module) -> None:
++        self.scorer = scorer
++
++    def describe(self) -> str:
++        window = getattr(self.scorer, "observation_window", 0)
++        prompt = (
++            "all prefill queries"
++            if window == 0 else
++            f"the trailing {window} prefill queries per compression interval"
++        )
++        return (
++            "accumulating normalized attention contributions in FP32 for each "
++            f"retained KV slot; prompt contributions use {prompt}")
++
++    def fill(self, target: SlotFillTarget, inputs: ChunkScoreInputs) -> None:
++        self.accumulate_pending(target, inputs)
++
++    @staticmethod
++    def _coalesce_query_chunks(
++        chunks: list[QueryChunk],
++        layer_idx: int,
++        group_idx: int,
++    ) -> list[QueryChunk]:
++        """Merge contiguous decode queries into one causal scoring batch."""
++        if len(chunks) < 2 or not all(chunk.is_decode for chunk in chunks):
++            return chunks
++        query_len = 0
++        first_prefix = None
++        for chunk in chunks:
++            prefix = int(chunk.prefix_lens[layer_idx, group_idx])
++            if first_prefix is None:
++                first_prefix = prefix
++            elif prefix != first_prefix + query_len:
++                return chunks
++            query_len += int(chunk.query.shape[0])
++        return [QueryChunk(
++            query=torch.cat([chunk.query for chunk in chunks], dim=0),
++            prefix_lens=chunks[0].prefix_lens.clone(),
++            is_decode=True,
++        )]
++
++    @staticmethod
++    def _validate_query_coverage(
++        target: SlotFillTarget,
++        inputs: ChunkScoreInputs,
++    ) -> np.ndarray:
++        coverage = inputs.h2o_query_coverage
++        if coverage is None:
++            raise RuntimeError("H2O query coverage was not initialized")
++        expected_shape = (target.num_layers, target.num_groups)
++        if coverage.shape != expected_shape:
++            raise RuntimeError(
++                "H2O query coverage shape "
++                f"{coverage.shape} != expected {expected_shape}")
++        live_lens = inputs.prev_lens_cpu + inputs.chunk_len
++        next_coverage = coverage.copy()
++        for static_idx in range(target.num_layers):
++            pending = inputs.pending_queries.get(static_idx, ())
++            for group_idx in range(target.num_groups):
++                covered = int(coverage[static_idx, group_idx])
++                live_end = int(live_lens[static_idx, group_idx])
++                cursor = covered
++                if covered > live_end:
++                    raise RuntimeError(
++                        f"H2O query coverage for layer {static_idx}, group "
++                        f"{group_idx} ends at {covered}, beyond live cache "
++                        f"length {live_end}")
++                for chunk_index, chunk in enumerate(pending):
++                    query_len = int(chunk.query.shape[0])
++                    if query_len == 0:
++                        continue
++                    if chunk.is_decode != inputs.is_decode:
++                        raise RuntimeError(
++                            f"H2O query phase mismatch for layer {static_idx}, "
++                            f"chunk {chunk_index}: captured "
++                            f"{'decode' if chunk.is_decode else 'prefill'} "
++                            f"during {'decode' if inputs.is_decode else 'prefill'}")
++                    start = int(chunk.prefix_lens[static_idx, group_idx])
++                    if start != cursor:
++                        raise RuntimeError(
++                            f"H2O query coverage for layer {static_idx}, group "
++                            f"{group_idx} starts at {start}, expected {cursor}; "
++                            "a query range is missing or captured twice")
++                    cursor += query_len
++                    if cursor > live_end:
++                        raise RuntimeError(
++                            f"H2O query coverage for layer {static_idx}, group "
++                            f"{group_idx} extends to {cursor}, beyond live cache "
++                            f"length {live_end}")
++                if cursor != live_end:
++                    raise RuntimeError(
++                        f"H2O query coverage for layer {static_idx}, group "
++                        f"{group_idx} reached {cursor}, expected {live_end}; "
++                        "captured queries do not cover every written cache slot")
++                next_coverage[static_idx, group_idx] = cursor
++        return next_coverage
++
++    def accumulate_pending(
++        self, target: SlotFillTarget, inputs: ChunkScoreInputs,
++    ) -> None:
++        full_coverage_required = (
++            inputs.h2o_query_coverage is not None
++            and (inputs.is_decode or self.scorer.observation_window == 0)
++        )
++        next_coverage = None
++        if full_coverage_required:
++            next_coverage = self._validate_query_coverage(target, inputs)
++        if not inputs.pending_queries:
++            if next_coverage is not None:
++                inputs.h2o_query_coverage[...] = next_coverage
++            return
++        view = inputs.cache_view
++        if view is None:
++            raise RuntimeError(
++                "H2OAccumulatedScores needs a KVCacheView after the attention "
++                "forward has written the live KV.")
++        live_lens = inputs.prev_lens_cpu + inputs.chunk_len
++        for static_idx in range(target.num_layers):
++            for group_idx in range(target.num_groups):
++                cluster_id = static_idx * target.num_groups + group_idx
++                rows = cluster_member_rows(
++                    target.cluster_members_cpu, cluster_id,
++                    caller="H2O accumulation")
++                if rows is None:
++                    continue
++                prev_len = int(inputs.prev_lens_cpu[static_idx, group_idx])
++                num_positions = int(live_lens[static_idx, group_idx])
++                if num_positions > target.flat.shape[-1]:
++                    raise RuntimeError(
++                        f"H2O live length {num_positions} exceeds slot "
++                        f"capacity {target.flat.shape[-1]}.")
++                pending = inputs.pending_queries.get(static_idx, ())
++                if num_positions > prev_len:
++                    first_new = min(
++                        (int(chunk.prefix_lens[static_idx, group_idx])
++                         for chunk in pending),
++                        default=prev_len,
++                    )
++                    target.flat[rows, first_new:num_positions] = 0.0
++                cached = view.materialize(
++                    static_idx, group_idx, num_positions, (RESCORE_KEYS,))
++                keys = cached.require(RESCORE_KEYS)
++                page_group_size = target.num_kv_heads // target.num_groups
++                query_head_start = group_idx * page_group_size
++                chunks = self._coalesce_query_chunks(
++                    list(pending), static_idx, group_idx)
++                for query_chunk in chunks:
++                    prefix = query_chunk.prefix_lens[static_idx, group_idx]
++                    with torch.profiler.record_function("h2o/query_scoring"):
++                        contributions = self.scorer.score_cached_queries(
++                            query_chunk.query,
++                            keys,
++                            prefix_len=int(prefix),
++                            kv_head_start=query_head_start,
++                            is_decode=query_chunk.is_decode,
++                        )
++                    with torch.profiler.record_function("h2o/score_accumulation"):
++                        target.flat[rows, :num_positions] = (
++                            target.flat[rows, :num_positions] + contributions)
++                if num_positions < target.flat.shape[-1]:
++                    target.flat[rows, num_positions:] = target.neg_inf
++        if next_coverage is not None:
++            inputs.h2o_query_coverage[...] = next_coverage
++        inputs.pending_queries.clear()
++
++
+ #: Valid source names, for logging and tests.
+ SLOT_SCORE_SOURCES: tuple[str, ...] = (
+     PersistedChunkScores.name, RecomputedCacheScores.name)
+@@ -329,6 +520,12 @@ def make_slot_score_source(
+         raise ValueError(
+             f"slot score source must be one of {SLOT_SCORE_SOURCE_CHOICES}, "
+             f"got {source!r}.")
++    if scorer is not None and getattr(scorer, "accumulates_slot_scores", False):
++        if source == RecomputedCacheScores.name:
++            raise ValueError(
++                "slot score source 'recompute' is incompatible with an "
++                "accumulating scorer; H2O requires persistent slot scores.")
++        return H2OAccumulatedScores(scorer)
+     supports_recompute = _supports_recompute(scorer)
+     if _source_class(supports_recompute, source) is RecomputedCacheScores:
+         if not supports_recompute:
+@@ -382,6 +579,11 @@ def slot_scores_persist_across_steps(scorer: str, source: str) -> bool:
+     the registry, so both answer True.
+     """
+     # Not at module scope: config validation imports this module too.
+-    from vllm.v1.attention.compression.scorer import RESCORING_QK_SCORERS
++    from vllm.v1.attention.compression.scorer import (
++        PERSISTENT_SLOT_QK_SCORERS,
++        RESCORING_QK_SCORERS,
++    )
++    if scorer in PERSISTENT_SLOT_QK_SCORERS:
++        return True
+     cls = _source_class(scorer in RESCORING_QK_SCORERS, source)
+     return cls.slots_persist_across_steps
+diff --git a/vllm/v1/core/sched/output.py b/vllm/v1/core/sched/output.py
+index c47b4a9de..765f8e3e8 100644
+--- a/vllm/v1/core/sched/output.py
++++ b/vllm/v1/core/sched/output.py
+@@ -195,8 +195,8 @@ class CachedRequestData:
+ class CompressionRequestMetadata:
+     """Per-request compression directives attached to ``SchedulerOutput``.
+ 
+-    Populated only for prefill chunks of compression-enabled requests;
+-    empty otherwise. Consumed by
++    Populated for prefill chunks of compression-enabled requests and for every
++    H2O decode step; empty otherwise. Consumed by
+     ``CompressionModelRunnerMixin._compression_step``.
+     """
+     req_id: str
+@@ -235,6 +235,9 @@ class CompressionRequestMetadata:
+     # Budget regime only: whether the fresh chunk is an eviction candidate
+     # (``CacheConfig.compression_evict_current_chunk``).
+     evict_current_chunk: bool = False
++    # H2O decode steps capture queries every token; only interval boundaries
++    # run the keep decision and physical KV compaction.
++    is_decode: bool = False
+ 
+ 
+ @bc_linter_include
+diff --git a/vllm/v1/core/sched/scheduler.py b/vllm/v1/core/sched/scheduler.py
+index 438311649..84fa5b531 100644
+--- a/vllm/v1/core/sched/scheduler.py
++++ b/vllm/v1/core/sched/scheduler.py
+@@ -826,7 +826,8 @@ class Scheduler(SchedulerInterface):
+         compression_metadata: dict[str, "CompressionRequestMetadata"],
+     ) -> None:
+         """Add a ``CompressionRequestMetadata`` entry when compression is
+-        enabled and this step advances prefill.
++        enabled and this step advances prefill, or H2O is collecting a decode
++        query / closing an eviction interval.
+ 
+         Once-only policy: compression fires only over the first prefill
+         cycle; ``compression_done`` (set sticky in ``update_from_output``)
+@@ -848,6 +849,37 @@ class Scheduler(SchedulerInterface):
+         """
+         if not self.cache_config.compression_enabled:
+             return
++        if (self.cache_config.compression_scorer == "h2o"
++                and request.num_computed_tokens >= request.num_prompt_tokens):
++            interval = int(
++                self.cache_config.compression_h2o_eviction_interval)
++            decode_before = (
++                request.num_computed_tokens - request.num_prompt_tokens)
++            decode_after = decode_before + num_new_tokens
++            previous_boundary = (decode_before // interval) * interval
++            run_compression = decode_after // interval > decode_before // interval
++            compression_metadata[request.request_id] = (
++                CompressionRequestMetadata(
++                    req_id=request.request_id,
++                    compression_keep_ratio=float(
++                        self.cache_config.compression_keep_ratio),
++                    window_size=int(
++                        self.cache_config.compression_window_size or 0),
++                    n_sink_tokens=int(
++                        self.cache_config.compression_n_sink_tokens or 0),
++                    floor_min=int(self.cache_config.compression_floor_min or 0),
++                    chunk_in_sequence_idx=1,
++                    is_last_chunk=False,
++                    run_compression=bool(run_compression),
++                    compression_chunk_len=int(
++                        decode_after - previous_boundary),
++                    total_prompt_tokens=int(request.num_prompt_tokens),
++                    budget_tokens=self.cache_config.compression_budget_tokens,
++                    evict_current_chunk=bool(
++                        self.cache_config.compression_evict_current_chunk),
++                    is_decode=True,
++                ))
++            return
+         if request.compression_done:
+             return
+         # Decode chunk (prefill already finished): no compression.
+diff --git a/vllm/v1/worker/compression_model_runner_mixin.py b/vllm/v1/worker/compression_model_runner_mixin.py
+index 32478dde6..dd2da14cd 100644
+--- a/vllm/v1/worker/compression_model_runner_mixin.py
++++ b/vllm/v1/worker/compression_model_runner_mixin.py
+@@ -259,6 +259,11 @@ class CompressionModelRunnerMixin:
+         offsets: list[tuple[str, int, int]] = []
+         # Global position of each chunk's first scored token.
+         pos_offsets: dict[str, int] = {}
++        cache_lens: dict[str, torch.Tensor] = {}
++        is_decode: dict[str, bool] = {}
++        captures_queries = bool(
++            self.compressor.scorers
++            and getattr(self.compressor.scorers[0], "captures_queries", False))
+         cursor = 0
+         for req_index, req_id in enumerate(req_ids):
+             num_tokens = num_scheduled_tokens.get(req_id, 0)
+@@ -271,6 +276,20 @@ class CompressionModelRunnerMixin:
+                 offsets.append((req_id, start, end))
+                 pos_offsets[req_id] = int(
+                     self.input_batch.num_computed_tokens_cpu[req_index])
++                if captures_queries:
++                    effective = self.input_batch.effective_seq_lens_cpu
++                    if effective is None:
++                        raise RuntimeError(
++                            "H2O query capture requires effective_seq_lens_cpu "
++                            "to identify the live cache-slot positions.")
++                    num_groups = (
++                        self.compression_executor.num_head_groups_per_layer)
++                    physical_lens = effective[req_index].reshape(
++                        len(self.kv_caches), num_groups)
++                    cache_lens[req_id] = torch.from_numpy(
++                        physical_lens[
++                            self.compression_static_layer_ids].copy())
++                is_decode[req_id] = compression_metadata[req_id].is_decode
+ 
+         # First-chunk resets already happened; only add fresh state here.
+         for req_id in compression_metadata:
+@@ -280,6 +299,8 @@ class CompressionModelRunnerMixin:
+         self.compressor.compress_active = True
+         self.compressor.pending_req_offsets = offsets
+         self.compressor.pending_req_pos_offsets = pos_offsets
++        self.compressor.pending_req_cache_lens = cache_lens
++        self.compressor.pending_req_is_decode = is_decode
+ 
+     def _pre_prepare_compression_reset(
+         self,
+@@ -439,12 +460,21 @@ class CompressionModelRunnerMixin:
+                 num_groups=num_groups,
+                 block_size=self.compression_executor.block_size,
+             )
++            if req_md.is_decode:
++                self.compressor.accumulate_pending_queries(
++                    req_id,
++                    eff_phys[static_layer_ids],
++                    this_step,
++                    cache_view,
++                    is_decode=True,
++                )
+             self.compressor.prepare_keep_decision(
+                 req_id=req_id,
+                 prev_seq_lens_per_layer=torch.from_numpy(
+                     prev_seq_lens_static),
+                 chunk_len=chunk_len,
+                 cache_view=cache_view,
++                is_decode=req_md.is_decode,
+                 params=ChunkParams(
+                     keep_ratio=req_md.compression_keep_ratio,
+                     budget_tokens=req_md.budget_tokens,
+@@ -582,6 +612,48 @@ class CompressionModelRunnerMixin:
+         self.pending_sliding_freed_blocks.clear()
+         return new_eff_seq_lens, freed_block_ids
+ 
++    def _accumulate_h2o_pending_queries(
++        self,
++        compression_metadata: dict[str, "CompressionRequestMetadata"],
++        scheduler_output: "SchedulerOutput",
++    ) -> None:
++        """Apply non-boundary H2O queries to all currently live KV."""
++        assert self.compressor is not None
++        assert self.compression_executor is not None
++        block_table = self.input_batch.block_table.block_tables[0]
++        effective = self.input_batch.effective_seq_lens_cpu
++        if effective is None:
++            raise RuntimeError(
++                "H2O query accumulation requires effective_seq_lens_cpu.")
++        num_groups = self.compression_executor.num_head_groups_per_layer
++        scorer = self.compressor.scorers[0]
++        full_prefill = getattr(scorer, "observation_window", 32) == 0
++        for req_id, req_md in compression_metadata.items():
++            if req_md.run_compression:
++                continue
++            if req_md.is_decode and getattr(scorer, "batch_decode_queries", False):
++                continue
++            if not req_md.is_decode and not full_prefill:
++                continue
++            row_idx = self.input_batch.req_id_to_index[req_id]
++            eff_phys = effective[row_idx].reshape(
++                self.compression_executor.num_layers, num_groups)
++            cache_view = KVCacheView(
++                layer_kv_caches=self.kv_caches,
++                block_table_gpu=block_table.block_table.gpu,
++                row_idx=row_idx,
++                compressed_layer_ids=self.compression_static_layer_ids,
++                num_groups=num_groups,
++                block_size=self.compression_executor.block_size,
++            )
++            self.compressor.accumulate_pending_queries(
++                req_id,
++                eff_phys[self.compression_static_layer_ids],
++                int(scheduler_output.num_scheduled_tokens[req_id]),
++                cache_view,
++                is_decode=req_md.is_decode,
++            )
++
+     def _end_compression_step(self) -> None:
+         """Clear the compress-active flag."""
+         if self.compressor is None:
+@@ -589,6 +661,8 @@ class CompressionModelRunnerMixin:
+         self.compressor.compress_active = False
+         self.compressor.pending_req_offsets = None
+         self.compressor.pending_req_pos_offsets = None
++        self.compressor.pending_req_cache_lens = None
++        self.compressor.pending_req_is_decode = None
+ 
+     @contextmanager
+     def _compression_step(self, scheduler_output, compression_metadata):
+diff --git a/vllm/v1/worker/gpu_model_runner.py b/vllm/v1/worker/gpu_model_runner.py
+index bba0408e5..9db74e92f 100644
+--- a/vllm/v1/worker/gpu_model_runner.py
++++ b/vllm/v1/worker/gpu_model_runner.py
+@@ -3010,6 +3010,9 @@ class GPUModelRunner(
+                     new_eff, freed = self._postprocess_compress_updates()
+                     self.last_compression_new_eff_seq_lens = new_eff
+                     self.last_compression_freed_block_ids = freed
++            if do_compression:
++                self._accumulate_h2o_pending_queries(
++                    compression_metadata, scheduler_output)
+             # Advance ``effective_seq_lens_cpu`` by the raw scheduled tokens for
+             # every row written this step but NOT folded by the eviction above:
+             # decoders, sub-chunk prefills, and co-scheduled requests in a mixed
