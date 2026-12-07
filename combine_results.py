@@ -42,10 +42,12 @@ from plot import RESIDUAL, kv_stats  # noqa: E402  (VaSE's cache arithmetic)
 #                          answer's last token was produced
 #   kept_by_position       share of each tenth of the sequence still cached at the end, over the
 #                          answers that evicted (10 values, JSON list in the csv)
-# H2O (vLLM/Tangram) measures energy per answer (one Zeus window, so no phase split) with idle power from
-# gpu_idle.json, like VaSE; it counts evicted cache entries per compaction rather than tokens held per
-# head, so its peak, evicted %, eviction time and needle columns are blank. Its errors count failed
-# questions plus those excluded because the prompt and answer room didn't fit (it never truncates).
+# H2O (vLLM/Tangram) measures energy per answer and per phase (Zeus windows split at the first decode
+# step), with idle power from gpu_idle.json, like VaSE. Its peak and evicted % are measured at each
+# compaction (cache lengths before and after, per layer and KV-head group), and its eviction time with
+# CUDA events around the keep decision, score accumulation and compaction. Its kept positions stay
+# inside Tangram, so needle_seen_end and kept_by_position are blank (and it doesn't run planted). Its
+# errors count failed questions plus those excluded because the prompt and answer room didn't fit.
 # Columns that follow from these are left out: J per correct answer (J/answer / accuracy), J per
 # generated token (J/answer / generated tokens), power (J/answer / s/answer), compression ratio
 # (tokens seen / peak tokens held), peak KV MB (peak tokens x the model's KV bytes per token). Also left
@@ -353,17 +355,27 @@ def h2o_rows(root, gpus):
         total_j = total_or_none(rs, "gpu_energy_joules")
         dyn_j = sum(qdyn.values()) if None not in qdyn.values() else None
         peaks = [r["peak_allocated_gpu_memory_bytes"] for r in rs if r.get("peak_allocated_gpu_memory_bytes")]
+        seen = [(r.get("input_tokens") or 0) + (r.get("output_tokens") or 0) for r in rs]
+        # Cache columns need records from the instrumented runner (older files lack the keys). A peak
+        # of None there means nothing was compacted (dense, or under budget): every token was held.
+        measured = all("peak_kv_tokens_per_head" in r for r in rs)
+        peak = mean([r["peak_kv_tokens_per_head"] or s for r, s in zip(rs, seen)]) if measured else None
+        evicted = (100 * sum(r.get("evicted_tokens_per_head") or 0 for r in rs) / sum(seen)
+                   if measured and sum(seen) else None)
         rows.append({
             "model": model, "task": task, "harness": "h2o", "method": method, "budget": budget,
             "n_questions": len(rs), "answers_per_question": 1, "accuracy": n_correct / len(rs),
             "accuracy_se": std_error(list(score.values())),
             **energy_columns(total_j, dyn_j, len(rs), n_correct), "idle_w": idle_w,
-            **phase_columns(len(rs), None, None, None, None, idle_w),
+            **phase_columns(len(rs), total_or_none(rs, "prefill_gpu_energy_joules"),
+                            total_or_none(rs, "decode_gpu_energy_joules"),
+                            total_or_none(rs, "prefill_window_seconds"),
+                            total_or_none(rs, "decode_window_seconds"), idle_w),
             "s_per_answer": mean([r.get("latency_seconds") for r in rs]),
             "avg_generated_tokens": mean([r.get("output_tokens") for r in rs]),
-            **kv_columns(mean([(r.get("input_tokens") or 0) + (r.get("output_tokens") or 0) for r in rs]),
-                         None, None),
-            "eviction_s_per_answer": None, "needle_seen_end": None, "kept_by_position": None,
+            **kv_columns(mean(seen), peak, evicted),
+            "eviction_s_per_answer": mean([r.get("eviction_seconds") for r in rs]),
+            "needle_seen_end": None, "kept_by_position": None,
             "peak_gpu_mb": max(peaks) / 2 ** 20 if peaks else None,
             "truncated_pct": 100 * mean([float(bool(r.get("hit_output_token_limit"))) for r in rs]),
             "_scores": score, "_dyn": qdyn,

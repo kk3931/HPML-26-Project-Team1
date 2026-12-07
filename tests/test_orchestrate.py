@@ -460,14 +460,25 @@ def test_combine_h2o_rows_against_dense(tmp_path):
     root = tmp_path / "res"
     d = root / "h2o" / "Qwen3-0.6B" / "math500"
 
-    def q(sid, correct, j, s, out=100, capped=False):
+    def q(sid, correct, j, s, out=100, capped=False, **extra):
         return {"status": "output-capped" if capped else "completed", "sample_id": sid, "correct": correct,
                 "gpu_energy_joules": j, "latency_seconds": s, "input_tokens": 50, "output_tokens": out,
-                "hit_output_token_limit": capped, "peak_allocated_gpu_memory_bytes": 2 ** 30}
+                "hit_output_token_limit": capped, "peak_allocated_gpu_memory_bytes": 2 ** 30, **extra}
 
-    write_h2o(str(d / "dense_bdense.jsonl"), [q("a", True, 300.0, 2.0), q("b", True, 500.0, 4.0)])
-    write_h2o(str(d / "h2o_b512.jsonl"), [q("a", True, 200.0, 2.0), q("b", False, 400.0, 4.0, out=300, capped=True),
+    def cache(peak, evicted, evict_s, pre_j, pre_s, dec_j, dec_s):
+        return {"peak_kv_tokens_per_head": peak, "evicted_tokens_per_head": evicted, "eviction_seconds": evict_s,
+                "prefill_gpu_energy_joules": pre_j, "prefill_window_seconds": pre_s,
+                "decode_gpu_energy_joules": dec_j, "decode_window_seconds": dec_s}
+
+    # dense never compacts: peak None (every token held), nothing evicted
+    write_h2o(str(d / "dense_bdense.jsonl"), [q("a", True, 300.0, 2.0, **cache(None, 0.0, 0.0, 30.0, 0.2, 270.0, 1.8)),
+                                             q("b", True, 500.0, 4.0, **cache(None, 0.0, 0.0, 50.0, 0.4, 450.0, 3.6))])
+    write_h2o(str(d / "h2o_b512.jsonl"), [q("a", True, 200.0, 2.0, **cache(140, 10.0, 0.1, 20.0, 0.2, 180.0, 1.8)),
+                                         q("b", False, 400.0, 4.0, out=300, capped=True,
+                                           **cache(300, 50.0, 0.3, 40.0, 0.4, 360.0, 3.6)),
                                          {"status": "excluded", "sample_id": "c"}])
+    # a file from before the runner recorded its cache: those columns stay blank
+    write_h2o(str(d / "h2o_b1024.jsonl"), [q("a", True, 200.0, 2.0)])
     with open(root / "state.jsonl", "w") as f:
         for name in ("dense_bdense.jsonl", "h2o_b512.jsonl"):
             f.write(json.dumps({"job": name, "done": True, "gpu": 2, "out": str(d / name)}) + "\n")
@@ -483,7 +494,18 @@ def test_combine_h2o_rows_against_dense(tmp_path):
     assert h["dyn_energy_saved_pct"] == pytest.approx(100 * (1 - 300 / 500))
     assert h["acc_delta"] == -0.5 and h["same_questions_as_baseline"] is True
     assert h["s_per_answer"] == 3 and h["avg_generated_tokens"] == 200 and h["tokens_seen_per_answer"] == 250
-    assert h["truncated_pct"] == 50 and h["peak_gpu_mb"] == 1024 and h["evicted_pct"] is None
+    assert h["truncated_pct"] == 50 and h["peak_gpu_mb"] == 1024
+    # measured cache: peaks 140 and 300; evicted (10 + 50) of (150 + 350) tokens per head
+    assert h["peak_kv_tokens_per_head"] == 220 and h["evicted_pct"] == pytest.approx(12)
+    assert h["eviction_s_per_answer"] == pytest.approx(0.2)
+    # phases: prefill (20 + 40) J over 0.6 s, decode (180 + 360) J over 5.4 s, idle 50 W, 2 answers
+    assert h["dyn_prefill_j_per_answer"] == pytest.approx((60 - 50 * 0.6) / 2)
+    assert h["dyn_decode_j_per_answer"] == pytest.approx((540 - 50 * 5.4) / 2)
+    assert h["needle_seen_end"] is None and h["kept_by_position"] is None
     assert base["acc_delta"] == 0 and base["errors"] == 0
+    assert base["peak_kv_tokens_per_head"] == 150 and base["evicted_pct"] == 0 and base["eviction_s_per_answer"] == 0
+    old = got[("h2o", "h2o", "1024")]
+    assert old["peak_kv_tokens_per_head"] is None and old["evicted_pct"] is None
+    assert old["eviction_s_per_answer"] is None and old["dyn_prefill_j_per_answer"] is None
     md = (root / "combined.md").read_text(encoding="utf-8")
     assert "| h2o | dense | dense |" in md and "| h2o | h2o | 512 |" in md
