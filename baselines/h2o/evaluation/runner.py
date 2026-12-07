@@ -46,6 +46,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--pair-with", help="Peer JSONL to verify identical sample prompts")
+    parser.add_argument(
+        "--profile-out",
+        help="Export one standard Chrome/PyTorch CPU+CUDA trace to this path",
+    )
+    parser.add_argument("--trial-id", default="0", help="Identifier for a separate run trial")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--sample-id", action="append", default=[])
     parser.add_argument("--seed", type=int, default=0)
@@ -87,6 +92,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--prompt-order only applies to LongBench v2 and NIAH")
     if args.warmup_runs < 0:
         parser.error("--warmup-runs must be non-negative")
+    if args.profile_out and args.dry_run:
+        parser.error("--profile-out requires a real generation run")
+    if args.profile_out and args.limit != 1:
+        parser.error("--profile-out currently requires --limit 1")
+    if args.trial_id.strip() == "":
+        parser.error("--trial-id must be non-empty")
     if os.path.exists(args.out) and not args.overwrite:
         parser.error(f"refusing to overwrite existing result file {args.out}; use --overwrite")
     return args
@@ -105,6 +116,7 @@ def _missing_sample_records(args, samples) -> list[dict[str, Any]]:
             "dataset_revision": args.dataset_revision,
             "sample_id": sample_id,
             "prompt_variant": args.prompt_order,
+            "trial_id": getattr(args, "trial_id", "0"),
             "errors": [{
                 "type": "sample_selection",
                 "message": "requested sample was not found in the pinned dataset",
@@ -128,6 +140,7 @@ def _prepare(args, tokenizer, samples):
                 "dataset_revision": sample.dataset_revision,
                 "sample_id": sample.sample_id,
                 "prompt_variant": sample.prompt_variant,
+                "trial_id": getattr(args, "trial_id", "0"),
                 "prompt_hash": None,
                 "input_tokens": None,
                 "completion_cap": args.max_new_tokens,
@@ -139,6 +152,7 @@ def _prepare(args, tokenizer, samples):
         item = prepare_sample(tokenizer, sample)
         exclusion = eligibility_record(item, args.max_model_len, args.max_new_tokens)
         if exclusion is not None:
+            exclusion["trial_id"] = getattr(args, "trial_id", "0")
             exclusions.append(exclusion)
             continue
         prepared.append(item)
@@ -198,8 +212,9 @@ def _gpu_run(args, prepared, tokenizer):
                     monitor,
                     observer,
                     False,
-                    None,
+                    args.profile_out,
                     seed=args.seed,
+                    profile_full=bool(args.profile_out),
                 )
                 completion = request_output.outputs[0]
                 score = score_response(
@@ -271,7 +286,7 @@ def main(argv: list[str] | None = None) -> int:
         f"eligible={len(prepared)} excluded={summary['excluded_samples']} "
         f"failed={summary['failed_samples']}"
     )
-    return 0
+    return 1 if args.profile_out and summary["failed_samples"] else 0
 
 
 if __name__ == "__main__":

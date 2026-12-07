@@ -6,8 +6,9 @@ import json
 import os
 import random
 import subprocess
-import time
-from typing import Any, Callable, Iterable
+from typing import Any, Iterable
+
+from .metrics import energy_metrics
 
 SCHEMA_VERSION = "h2o-eval-v1"
 MODEL = "Qwen/Qwen3-4B-Instruct-2507"
@@ -171,6 +172,15 @@ def run_record(args, dataset: str, revision: str, prepared: list[PreparedSample]
         "git_sha": git_sha(),
         "inference_config": inference_config(args, args.model_revision, gpu),
         "sample_manifest": prepared_manifest(prepared),
+        "trial_id": getattr(args, "trial_id", "0"),
+        "profiling": {
+            "enabled": bool(getattr(args, "profile_out", None)),
+            "trace_output_path": (
+                os.path.abspath(args.profile_out)
+                if getattr(args, "profile_out", None) else None
+            ),
+            "measurement_perturbed": bool(getattr(args, "profile_out", None)),
+        },
     }
 
 
@@ -184,6 +194,7 @@ def dry_run_record(prepared: PreparedSample, args) -> dict[str, Any]:
         "dataset_revision": sample.dataset_revision,
         "sample_id": sample.sample_id,
         "prompt_variant": sample.prompt_variant,
+        "trial_id": getattr(args, "trial_id", "0"),
         "prompt_hash": prepared.prompt_hash,
         "input_tokens": len(prepared.token_ids),
         "completion_cap": args.max_new_tokens,
@@ -204,6 +215,7 @@ def failure_record(prepared: PreparedSample, error: BaseException, args) -> dict
         "dataset_revision": sample.dataset_revision,
         "sample_id": sample.sample_id,
         "prompt_variant": sample.prompt_variant,
+        "trial_id": getattr(args, "trial_id", "0"),
         "prompt_hash": prepared.prompt_hash,
         "input_tokens": len(prepared.token_ids),
         "completion_cap": args.max_new_tokens,
@@ -227,6 +239,10 @@ def completion_record(
 ) -> dict[str, Any]:
     sample = prepared.sample
     capped = finish_reason == "length" or output_tokens >= args.max_new_tokens
+    logical = memory.get("logical_kv_eviction", {})
+    pool = memory.get("physical_block_pool", {})
+    profiling = memory.get("profiling")
+    energy = energy_metrics(energy, output_tokens, score.correct)
     return {
         "schema_version": SCHEMA_VERSION,
         "record_type": "sample",
@@ -242,7 +258,9 @@ def completion_record(
         "gpu": gpu,
         "mode": args.mode,
         "seed": args.seed,
+        "trial_id": getattr(args, "trial_id", "0"),
         "inference_config": inference_config(args, args.model_revision, gpu),
+        "max_model_len": args.max_model_len,
         "output_tokens": output_tokens,
         "response": response,
         "extracted_answer": score.extracted_answer,
@@ -255,8 +273,55 @@ def completion_record(
             "type": "answer_parse", "message": score.parse_error,
         }]),
         "latency_seconds": latency,
-        "gpu_energy_joules": energy,
+        **energy,
+        "generated_tokens_per_second": (
+            output_tokens / latency if latency and output_tokens else None
+        ),
         "timing": phase,
+        "peak_allocated_gpu_memory_bytes": memory.get(
+            "peak_pytorch_allocated_bytes"
+        ),
+        "kv_cache_block_pool_capacity": pool.get(
+            "configured_blocks_excluding_null"
+        ),
+        "peak_physical_kv_blocks": pool.get("peak_used_blocks"),
+        "actual_reclaimed_physical_blocks": pool.get(
+            "compression_freed_blocks"
+        ),
+        "actual_eviction_ratio": logical.get("actual_eviction_ratio"),
+        "actual_evicted_logical_entries": logical.get(
+            "actual_evicted_logical_entries"
+        ),
+        "pre_eviction_cached_entries": logical.get(
+            "pre_eviction_cached_entries"
+        ),
+        "eviction_event_count": logical.get("eviction_event_count"),
+        "compaction_decision_event_count": logical.get(
+            "compaction_decision_event_count"
+        ),
+        "gpu_utilization_percent": memory.get("gpu_utilization_percent"),
+        "gpu_utilization_unavailable_reason": memory.get(
+            "gpu_utilization_unavailable_reason"
+        ),
+        "profiling": profiling,
+        "measurement_perturbed_by_profiling": bool(profiling),
+        "unavailable_metrics": {
+            "prefill_gpu_energy_joules": (
+                "Zeus exposes one total request energy window, not a "
+                "prefill-specific energy window"
+            ),
+            "decode_gpu_energy_joules": (
+                "Zeus exposes one total request energy window, not a "
+                "decode-specific energy window"
+            ),
+            "kv_operation_gpu_energy_joules": (
+                "Per-operation energy needs power-correlated kernel profiling; "
+                "total request energy is not an estimate"
+            ),
+            "kernel_occupancy_percent": (
+                "Nsight Compute or equivalent occupancy profiling is required"
+            ),
+        },
         "memory_and_cache_metrics": memory,
         "metadata": sample.metadata,
     }
@@ -329,25 +394,92 @@ def summary_record(records: list[dict[str, Any]], mode: str) -> dict[str, Any]:
         record for record in records
         if record.get("status") in {"completed", "output-capped"}
     ]
+    failed = [record for record in records if record.get("status") == "failed"]
+    dry_run = [
+        record for record in records if record.get("status") == "dry-run-eligible"
+    ]
     correct = sum(record.get("correct") is True for record in completed)
+    incorrect = sum(record.get("correct") is False for record in completed)
+    unscored = sum(record.get("correct") is None for record in completed)
     energy_values = [
         record["gpu_energy_joules"] for record in completed
         if record.get("gpu_energy_joules") is not None
     ]
-    return {
+    output_tokens = sum(record.get("output_tokens", 0) for record in completed)
+    total_energy = sum(energy_values) if energy_values else None
+    eviction_removed = sum(
+        record.get("actual_evicted_logical_entries") or 0
+        for record in completed
+    )
+    eviction_before = sum(
+        record.get("pre_eviction_cached_entries") or 0
+        for record in completed
+    )
+    runs = [record for record in records if record.get("record_type") == "run"]
+    run = runs[0] if runs else {}
+    config = run.get("inference_config", {})
+    trial_id = run.get("trial_id", "0")
+    result = {
         "schema_version": SCHEMA_VERSION,
         "record_type": "summary",
         "mode": mode,
-        "selected_samples": len(completed),
+        "trial_id": trial_id,
+        "selected_samples": len(completed) + len(failed) + len(dry_run),
+        "eligible_samples": len(completed) + len(failed) + len(dry_run),
         "completed_samples": sum(r["status"] == "completed" for r in completed),
         "output_capped_samples": sum(r["status"] == "output-capped" for r in completed),
         "excluded_samples": sum(r.get("status") == "excluded" for r in records),
-        "failed_samples": sum(r.get("status") == "failed" for r in records),
+        "failed_samples": len(failed),
         "correct_answers": correct,
+        "incorrect_answers": incorrect,
+        "unscored_answers": unscored,
         "accuracy": correct / len(completed) if completed else None,
-        "total_gpu_energy_joules": sum(energy_values) if energy_values else None,
+        "actual_eviction_ratio": (
+            eviction_removed / eviction_before if eviction_before else 0.0
+        ) if completed else None,
+        "actual_evicted_logical_entries": eviction_removed,
+        "pre_eviction_cached_entries": eviction_before,
+        "eviction_event_count": sum(
+            record.get("eviction_event_count") or 0 for record in completed
+        ),
+        "actual_reclaimed_physical_blocks": sum(
+            record.get("actual_reclaimed_physical_blocks") or 0
+            for record in completed
+        ),
+        "h2o_budget_tokens": (
+            config.get("compression") or {}
+        ).get("budget_tokens"),
+        "h2o_observation_window": (
+            config.get("compression") or {}
+        ).get("observation_window"),
+        "total_gpu_energy_joules": total_energy,
+        "total_output_tokens": output_tokens,
+        "energy_per_generated_token_joules": (
+            total_energy / output_tokens
+            if total_energy is not None and output_tokens > 0
+            else None
+        ),
         "energy_per_correct_joules": (
-            sum(energy_values) / correct if correct and len(energy_values) == len(completed)
+            total_energy / correct
+            if total_energy is not None
+            and correct
+            and len(energy_values) == len(completed)
             else None
         ),
     }
+    result["by_trial"] = {
+        str(trial_id): {
+            "trial_id": str(trial_id),
+            "mode": mode,
+            "dataset": run.get("dataset"),
+            "prompt_order": run.get("prompt_order"),
+            "gpu": config.get("gpu"),
+            "accuracy": result["accuracy"],
+            "correct_answers": correct,
+            "incorrect_answers": incorrect,
+            "total_gpu_energy_joules": total_energy,
+            "energy_per_correct_joules": result["energy_per_correct_joules"],
+            "actual_eviction_ratio": result["actual_eviction_ratio"],
+        }
+    }
+    return result

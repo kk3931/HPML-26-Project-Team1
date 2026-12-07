@@ -25,6 +25,11 @@ from evaluation.core import (
     summary_record,
     write_jsonl,
 )
+from evaluation.metrics import (
+    energy_metrics,
+    summarize_eviction_events,
+    summarize_profile_trace,
+)
 from evaluation.runner import parse_args
 
 
@@ -65,6 +70,8 @@ def args():
         context_tokens=512,
         niah_depths=(10, 50, 90),
         warmup_runs=0,
+        trial_id="trial-1",
+        profile_out=None,
     )
 
 
@@ -264,6 +271,31 @@ def test_pair_mismatch_is_rejected_before_gpu_initialization(monkeypatch, tmp_pa
     assert called is False
 
 
+def test_profile_failure_writes_jsonl_and_returns_nonzero(monkeypatch, tmp_path, tokenizer):
+    sample = Sample("math-500", "r1", "profile-1", "same prompt", "math-reasoning", "1")
+    monkeypatch.setattr("transformers.AutoTokenizer.from_pretrained", lambda *a, **kw: tokenizer)
+    monkeypatch.setattr(runner, "load_samples", lambda *a, **kw: [sample])
+
+    def fail_profile(args, current, unused):
+        return [failure_record(
+            current[0], RuntimeError("profile trace contains no CUDA kernel events"), args
+        )], "NVIDIA L4"
+
+    monkeypatch.setattr(runner, "_gpu_run", fail_profile)
+    output = tmp_path / "profile-failure.jsonl"
+    assert runner.main([
+        "--dataset", "math-500", "--mode", "h2o", "--limit", "1",
+        "--max-new-tokens", "64", "--profile-out", str(tmp_path / "trace.json"),
+        "--out", str(output),
+    ]) == 1
+    records = read_jsonl(str(output))
+    failed = next(record for record in records if record.get("status") == "failed")
+    assert "no CUDA kernel events" in failed["errors"][0]["message"]
+    assert next(record for record in records if record.get("record_type") == "summary")[
+        "failed_samples"
+    ] == 1
+
+
 def test_matching_manifest_preserves_inference_failure(monkeypatch, tmp_path, tokenizer):
     sample = Sample("math-500", "r1", "pair-1", "same prompt", "math-reasoning", "1")
     prepared = prepare_sample(tokenizer, sample)
@@ -398,9 +430,144 @@ def test_summary_never_reports_energy_per_correct_without_correct_answers():
         "status": "completed",
         "correct": False,
         "gpu_energy_joules": 10.0,
+        "output_tokens": 5,
     }
     summary = summary_record([record], "dense")
     assert summary["energy_per_correct_joules"] is None
+
+
+def test_logical_eviction_ratio_zero_and_repeated_compactions():
+    assert summarize_eviction_events([])["actual_eviction_ratio"] == 0.0
+    summary = summarize_eviction_events([
+        {"cached_entries_before": 100, "removed_entries": 20},
+        {"cached_entries_before": 50, "removed_entries": 10},
+        {"cached_entries_before": 40, "removed_entries": 0},
+    ])
+    assert summary["actual_evicted_logical_entries"] == 30
+    assert summary["pre_eviction_cached_entries"] == 190
+    assert summary["actual_eviction_ratio"] == pytest.approx(30 / 190)
+    assert summary["eviction_event_count"] == 2
+    assert summary["compaction_decision_event_count"] == 3
+    assert "blocks" not in summary["unit"].lower()
+
+
+def test_eviction_ratio_rejects_impossible_event():
+    with pytest.raises(ValueError, match="invalid logical eviction event"):
+        summarize_eviction_events([
+            {"cached_entries_before": 10, "removed_entries": 11},
+        ])
+
+
+def test_energy_metrics_and_aggregate_zero_token_cases():
+    metrics = energy_metrics(20.0, 5, True)
+    assert metrics["energy_per_generated_token_joules"] == 4.0
+    assert metrics["energy_per_correct_response_joules"] == 20.0
+    assert energy_metrics(20.0, 0, False)["energy_per_generated_token_joules"] is None
+
+    records = [
+        {"record_type": "run", "trial_id": "trial-7", "dataset": "math-500",
+         "prompt_order": "question-last", "inference_config": {
+             "gpu": "NVIDIA L4", "compression": {"budget_tokens": 2048,
+             "observation_window": 0}}},
+        {"record_type": "sample", "status": "completed", "correct": True,
+         "gpu_energy_joules": 10.0, "output_tokens": 5,
+         "actual_evicted_logical_entries": 20,
+         "pre_eviction_cached_entries": 100, "eviction_event_count": 1,
+         "actual_reclaimed_physical_blocks": 4},
+        {"record_type": "sample", "status": "output-capped", "correct": False,
+         "gpu_energy_joules": 5.0, "output_tokens": 2,
+         "actual_evicted_logical_entries": 10,
+         "pre_eviction_cached_entries": 50, "eviction_event_count": 1,
+         "actual_reclaimed_physical_blocks": 2},
+    ]
+    summary = summary_record(records, "h2o")
+    assert summary["correct_answers"] == 1
+    assert summary["incorrect_answers"] == 1
+    assert summary["actual_eviction_ratio"] == pytest.approx(30 / 150)
+    assert summary["actual_reclaimed_physical_blocks"] == 6
+    assert summary["energy_per_generated_token_joules"] == pytest.approx(15 / 7)
+    assert summary["energy_per_correct_joules"] == 15.0
+    assert summary["h2o_budget_tokens"] == 2048
+    assert set(summary["by_trial"]) == {"trial-7"}
+
+
+def test_trial_summaries_remain_separate():
+    def run(trial_id):
+        return summary_record([
+            {"record_type": "run", "trial_id": trial_id, "dataset": "niah",
+             "prompt_order": "question-first", "inference_config": {}},
+            {"record_type": "sample", "status": "completed", "correct": True,
+             "gpu_energy_joules": 1.0, "output_tokens": 1},
+        ], "dense")
+
+    first = run("trial-1")
+    second = run("trial-2")
+    assert set(first["by_trial"]) == {"trial-1"}
+    assert set(second["by_trial"]) == {"trial-2"}
+
+
+def test_profile_trace_summary_reports_observable_cuda_and_nulls(tmp_path):
+    trace = tmp_path / "trace.json"
+    trace.write_text(json.dumps({"traceEvents": [
+        {"ph": "X", "cat": "kernel", "name": "gemm_kernel", "dur": 12.5},
+        {"ph": "X", "cat": "kernel", "name": "gemm_kernel", "dur": 7.5},
+        {"ph": "X", "cat": "cuda_runtime", "name": "cudaLaunchKernel", "dur": 1.0},
+        {"ph": "X", "cat": "user_annotation", "name": "h2o/kv_compaction", "dur": 4.0},
+    ]}), encoding="utf-8")
+    summary = summarize_profile_trace(str(trace))
+    assert summary["cuda_kernel_events"] == 2
+    assert summary["cuda_kernel_time_us"] == 20.0
+    assert summary["cuda_kernel_launch_count"] == 1
+    assert summary["kv_operation_ranges"]["h2o/kv_compaction"]["count"] == 1
+    assert summary["prefill_decode_kernel_attribution"] is None
+    assert "no stable" in summary["prefill_decode_kernel_attribution_reason"]
+
+
+def test_profile_cli_requires_one_real_sample_and_records_metadata(tmp_path, args, tokenizer):
+    profile = tmp_path / "profile.json"
+    parsed = parse_args([
+        "--dataset", "niah", "--mode", "h2o", "--limit", "1",
+        "--max-new-tokens", "64", "--profile-out", str(profile),
+        "--trial-id", "trial-3", "--out", str(tmp_path / "out.jsonl"),
+    ])
+    assert parsed.profile_out == str(profile)
+    assert parsed.trial_id == "trial-3"
+    with pytest.raises(SystemExit):
+        parse_args([
+            "--dataset", "niah", "--mode", "h2o", "--dry-run", "--limit", "1",
+            "--profile-out", str(profile), "--out", str(tmp_path / "dry.jsonl"),
+        ])
+
+    sample = Sample("fixture", "r1", "state-1", "prompt", "question-last", "A")
+    prepared = prepare_sample(tokenizer, sample)
+    memory = {
+        "peak_pytorch_allocated_bytes": 123,
+        "logical_kv_eviction": summarize_eviction_events([
+            {"cached_entries_before": 10, "removed_entries": 2},
+        ]),
+        "physical_block_pool": {
+            "configured_blocks_excluding_null": 100,
+            "peak_used_blocks": 20,
+            "compression_freed_blocks": 3,
+        },
+        "profiling": {
+            "enabled": True,
+            "trace_output_path": str(profile),
+            "cuda_kernel_events": 4,
+        },
+    }
+    args.profile_out = str(profile)
+    args.trial_id = "trial-3"
+    record = completion_record(
+        prepared, args, "A", 4, "stop", Score("A", True), 2.0,
+        8.0, memory, {}, "NVIDIA L4",
+    )
+    assert record["actual_eviction_ratio"] == 0.2
+    assert record["actual_reclaimed_physical_blocks"] == 3
+    assert record["trial_id"] == "trial-3"
+    assert record["measurement_perturbed_by_profiling"] is True
+    assert record["profiling"]["cuda_kernel_events"] == 4
+    assert record["energy_per_generated_token_joules"] == 2.0
 
 
 def test_cli_validates_phase3_controls(tmp_path):

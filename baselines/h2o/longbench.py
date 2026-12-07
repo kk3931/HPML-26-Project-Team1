@@ -9,12 +9,14 @@ import sys
 import time
 from typing import Any
 
+import numpy as np
 import torch
 from datasets import load_dataset
 from transformers import AutoConfig, AutoTokenizer
 from zeus.monitor import ZeusMonitor
 
 from common import CHUNK_SIZE, MODEL, build_llm
+from evaluation.metrics import summarize_eviction_events, summarize_profile_trace
 from vllm import SamplingParams
 
 DATASET = "THUDM/LongBench-v2"
@@ -311,12 +313,18 @@ class CacheObserver:
         self.manager = scheduler.kv_cache_manager
         self.pool = self.manager.block_pool
         self.block_size = self.manager.block_size or scheduler.block_size
+        self.compression_enabled = bool(
+            llm.llm_engine.vllm_config.cache_config.compression_enabled
+        )
         self._get_new_block_ids = self.pool.get_new_block_ids
         self._free_by_block_ids = self.pool.free_by_block_ids
+        self._free_blocks_by_ids = self.manager.free_blocks_by_ids
+        self._compression_run_request = None
         self.enabled = bool(getattr(self.pool, "ragged", False))
         self.min_free_blocks = self.pool.get_num_free_blocks()
         self.compression_free_calls = 0
         self.compression_freed_blocks = 0
+        self.logical_eviction_events: list[dict[str, int]] = []
         if self.enabled:
             def get_new_block_ids(num_blocks):
                 result = self._get_new_block_ids(num_blocks)
@@ -326,28 +334,70 @@ class CacheObserver:
                 return result
 
             def free_by_block_ids(block_ids):
-                ids = list(block_ids) if not hasattr(block_ids, "tolist") else block_ids.tolist()
-                before = self.pool.get_num_free_blocks()
                 result = self._free_by_block_ids(block_ids)
+                self.min_free_blocks = min(
+                    self.min_free_blocks, self.pool.get_num_free_blocks()
+                )
+                return result
+
+            def free_blocks_by_ids(block_ids, candidate_req_ids=None):
+                before = self.pool.get_num_free_blocks()
+                result = self._free_blocks_by_ids(block_ids, candidate_req_ids)
                 after = self.pool.get_num_free_blocks()
-                if len(ids) and after > before:
+                if len(block_ids) and after > before:
                     self.compression_free_calls += 1
                     self.compression_freed_blocks += after - before
-                self.min_free_blocks = min(self.min_free_blocks, after)
                 return result
 
             self.pool.get_new_block_ids = get_new_block_ids
             self.pool.free_by_block_ids = free_by_block_ids
+            self.manager.free_blocks_by_ids = free_blocks_by_ids
+
+        if self.compression_enabled:
+            from vllm.v1.attention.compression.executor import CompressionExecutor
+
+            original_run_request = CompressionExecutor.run_request
+            self._compression_run_request = original_run_request
+
+            def observe_run_request(executor, *args, **kwargs):
+                prev = kwargs.get("prev_seq_lens_static_cpu")
+                metadata = kwargs.get("compression_metadata")
+                if prev is None and len(args) >= 3:
+                    prev = args[2]
+                if metadata is None and len(args) >= 5:
+                    metadata = args[4]
+                result = original_run_request(executor, *args, **kwargs)
+                if prev is not None and metadata is not None:
+                    before_entries = prev.astype(np.int64, copy=True) + int(
+                        metadata.chunk_len
+                    )
+                    kept = np.asarray(result, dtype=np.int64)
+                    removed = np.maximum(before_entries - kept, 0)
+                    self.logical_eviction_events.append({
+                        "cached_entries_before": int(before_entries.sum()),
+                        "removed_entries": int(removed.sum()),
+                    })
+                return result
+
+            CompressionExecutor.run_request = observe_run_request
 
     def reset(self) -> None:
         self.min_free_blocks = self.pool.get_num_free_blocks()
         self.compression_free_calls = 0
         self.compression_freed_blocks = 0
+        self.logical_eviction_events = []
 
     def snapshot(self) -> dict[str, Any]:
         total = self.pool.num_gpu_blocks - 1
         peak_used = max(0, total - self.min_free_blocks)
+        logical = summarize_eviction_events(self.logical_eviction_events)
+        logical["observable"] = True
+        logical["source"] = (
+            "CompressionExecutor.run_request pre/post kept lengths"
+            if self.compression_enabled else "compression disabled"
+        )
         return {
+            "logical_kv_eviction": logical,
             "physical_block_pool": {
                 "ragged": self.enabled,
                 "configured_blocks_excluding_null": total,
@@ -368,6 +418,11 @@ class CacheObserver:
         if self.enabled:
             self.pool.get_new_block_ids = self._get_new_block_ids
             self.pool.free_by_block_ids = self._free_by_block_ids
+            self.manager.free_blocks_by_ids = self._free_blocks_by_ids
+        if self._compression_run_request is not None:
+            from vllm.v1.attention.compression.executor import CompressionExecutor
+
+            CompressionExecutor.run_request = self._compression_run_request
 
 
 def memory_snapshot() -> dict[str, int | None]:
@@ -388,7 +443,19 @@ def measure_generation(
     ignore_eos: bool,
     profile_out: str | None,
     seed: int = 0,
+    profile_full: bool = False,
 ) -> tuple[Any, float, float, dict[str, Any]]:
+    if profile_full and profile_out is None:
+        raise ValueError("profile_full requires profile_out")
+    if (
+        profile_out is not None
+        and profile_full
+        and os.environ.get("VLLM_ENABLE_V1_MULTIPROCESSING") != "0"
+    ):
+        raise RuntimeError(
+            "shared profiling requires the in-process V1 engine to capture "
+            "worker CUDA kernels; enable VLLM_ENABLE_V1_MULTIPROCESSING=0"
+        )
     torch.cuda.synchronize()
     torch.cuda.reset_peak_memory_stats()
     observer.reset()
@@ -409,7 +476,11 @@ def measure_generation(
     monitor.begin_window(window)
     with profile_context as profiler:
         original_step = llm.llm_engine.step
-        sampled_h2o = bool(profile_out and llm.llm_engine.vllm_config.cache_config.compression_enabled)
+        sampled_h2o = bool(
+            profile_out
+            and llm.llm_engine.vllm_config.cache_config.compression_enabled
+            and not profile_full
+        )
         activities = [
             torch.profiler.ProfilerActivity.CPU,
             torch.profiler.ProfilerActivity.CUDA,
@@ -464,9 +535,25 @@ def measure_generation(
         finally:
             llm.llm_engine.step = original_step
     measurement = monitor.end_window(window)
+    profiling = None
     if profile_out:
         os.makedirs(os.path.dirname(os.path.abspath(profile_out)), exist_ok=True)
         profiler.export_chrome_trace(profile_out)
+        profiling = summarize_profile_trace(profile_out)
+        if profile_full and profiling["cuda_kernel_events"] == 0:
+            raise RuntimeError(
+                f"profiling trace {profile_out} contains no CUDA kernel events; "
+                "refusing to report an empty profiler trace as successful"
+            )
+        profiling.update({
+            "enabled": True,
+            "full_in_process_capture": profile_full,
+            "measurement_perturbed": True,
+            "capture_scope": (
+                "in-process V1 engine and GPU model worker"
+                if profile_full else "legacy sampled in-process profile"
+            ),
+        })
     after = memory_snapshot()
     energy = float(sum(measurement.gpu_energy.values()))
     memory = {
@@ -478,6 +565,12 @@ def measure_generation(
         - before["pytorch_allocated_bytes"],
     }
     memory.update(observer.snapshot())
+    memory["profiling"] = profiling
+    memory["gpu_utilization_percent"] = None
+    memory["gpu_utilization_unavailable_reason"] = (
+        "Per-request NVML utilization sampling is not enabled; Zeus in this "
+        "run records energy only"
+    )
     return request_output, latency, energy, memory
 
 
