@@ -36,11 +36,12 @@ def build_llm(
     h2o_observation_window: int = 32,
     h2o_query_batch_size: int = 128,
     h2o_batch_decode_queries: bool = True,
+    seed: int = 0,
 ) -> LLM:
     kwargs = {
         "model": MODEL,
         "dtype": "bfloat16",
-        "seed": 0,
+        "seed": seed,
         "max_model_len": max_model_len,
         "max_num_batched_tokens": CHUNK_SIZE,
         "max_num_seqs": 1,

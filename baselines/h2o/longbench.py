@@ -387,6 +387,7 @@ def measure_generation(
     observer: CacheObserver,
     ignore_eos: bool,
     profile_out: str | None,
+    seed: int = 0,
 ) -> tuple[Any, float, float, dict[str, Any]]:
     torch.cuda.synchronize()
     torch.cuda.reset_peak_memory_stats()
@@ -453,7 +454,7 @@ def measure_generation(
             sampling_params=SamplingParams(
                 max_tokens=max_new_tokens,
                 temperature=0.0,
-                seed=0,
+                seed=seed,
                 ignore_eos=ignore_eos,
             ),
                 use_tqdm=False,
