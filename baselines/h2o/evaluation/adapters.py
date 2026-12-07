@@ -407,7 +407,54 @@ def score_niah(response: str, reference: str) -> Score:
     return Score(None, None, "no four-digit retrieval code found")
 
 
+# The combined sweep's task files (VaSE's data/{task}/test.jsonl, which scissorhands-kv also reads),
+# so all three harnesses answer the same questions. Prompts follow VaSE's eval_hf.py: the question as
+# written, plus its step-by-step \boxed{} line on the math tasks (the multiple-choice files already say
+# to box the letter). Rows keep file order, so --limit N takes the same first N questions as VaSE.
+SHARED_MATH_TASKS = {"math", "gsm8k", "aime24", "aime25", "aime26", "hmmt"}
+SHARED_CHOICE_TASKS = {"gpqa", "longbench_v2", "planted"}
+SHARED_PREFIX = "shared/"
+SHARED_MATH_SUFFIX = "\nPlease reason step by step, and put your final answer within \\boxed{}."
+
+
+def load_shared_samples(args) -> list[Sample]:
+    import hashlib
+    import json
+
+    task = args.task_name
+    if task not in SHARED_MATH_TASKS | SHARED_CHOICE_TASKS:
+        raise ValueError(f"no shared-task scorer for {task!r}")
+    with open(args.task_file, "rb") as task_file:
+        raw = task_file.read()
+    # "\n" only: splitlines() would also break at Unicode line separators inside the text
+    rows = [json.loads(line) for line in raw.decode("utf-8").split("\n") if line.strip()]
+    rows = sorted(({"idx": i, **row} if "idx" not in row else row for i, row in enumerate(rows)),
+                  key=lambda row: row["idx"])
+    if args.sample_id:
+        wanted = set(args.sample_id)
+        rows = [row for row in rows if str(row["idx"]) in wanted]
+    revision = "sha256:" + hashlib.sha256(raw).hexdigest()
+    samples = []
+    for row in rows:
+        question = next((str(row[key]) for key in ("question", "problem", "Question", "input", "prompt")
+                         if key in row), "").strip()
+        reference = str(row["answer"]).strip()
+        samples.append(Sample(
+            dataset=SHARED_PREFIX + task,
+            dataset_revision=revision,
+            sample_id=str(row["idx"]),
+            prompt=question + (SHARED_MATH_SUFFIX if task in SHARED_MATH_TASKS else ""),
+            prompt_variant="vase-eval-hf",
+            reference_answer=reference.upper() if task in SHARED_CHOICE_TASKS else reference,
+            metadata={key: row[key] for key in ("id", "unique_id", "subject", "level", "domain",
+                                                "difficulty", "length", "truncated") if key in row},
+        ))
+    return samples
+
+
 def load_samples(name: str, args, tokenizer) -> list[Sample]:
+    if name == "shared":
+        return load_shared_samples(args)
     if name == "longbench-v2":
         return load_longbench_samples(args, tokenizer)
     if name == "math-500":
@@ -420,6 +467,12 @@ def load_samples(name: str, args, tokenizer) -> list[Sample]:
 
 
 def score_response(dataset: str, response: str, reference: str) -> Score:
+    if dataset.startswith(SHARED_PREFIX):
+        task = dataset[len(SHARED_PREFIX):]
+        if task in SHARED_CHOICE_TASKS:
+            return score_choice(response, reference)
+        if task in SHARED_MATH_TASKS:
+            return score_math(response, reference)
     if dataset == "longbench-v2" or dataset == "gpqa-diamond":
         return score_choice(response, reference)
     if dataset == "math-500":

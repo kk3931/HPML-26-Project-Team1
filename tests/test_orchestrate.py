@@ -132,9 +132,9 @@ def test_task_tables_agree_with_vase():
 def test_trimmed_config():
     cfg = O.load_config(os.path.join(ROOT, "sweeps", "qwen3_0.6b.toml"))
     jobs = O.build_jobs(cfg)
-    # per task: scissorhands 13, vase 26; H2O 5 (dense + 4 budgets) on math500 and gpqa only
-    assert {j.model for j in jobs} == {"Qwen/Qwen3-0.6B"} and len(jobs) == 4 * (13 + 26) + 2 * 5
-    assert {j.task for j in jobs if j.harness == "h2o"} == {"math500", "gpqa"}
+    # per task: scissorhands 13, vase 26, H2O 5 (dense + 4 budgets)
+    assert {j.model for j in jobs} == {"Qwen/Qwen3-0.6B"} and len(jobs) == 4 * (13 + 26 + 5)
+    assert {j.task for j in jobs if j.harness == "h2o"} == {"planted", "math500", "gpqa", "aime26"}
     assert {j.task for j in jobs} == {"planted", "math500", "gpqa", "aime26"}
 
 
@@ -156,21 +156,26 @@ def h2o_cfg(tmp_path, tasks='["math500", "planted", "longbench_v2"]'):
 
 def test_h2o_commands(tmp_path):
     jobs = jobs_by_id(h2o_cfg(tmp_path))
-    # dense + h2o x 1 budget, on math500 and longbench_v2; none on planted (H2O has its own needle set)
-    assert sorted(jobs) == ["h2o__Qwen3-0.6B__longbench_v2__dense__dense", "h2o__Qwen3-0.6B__longbench_v2__h2o__512",
-                            "h2o__Qwen3-0.6B__math500__dense__dense", "h2o__Qwen3-0.6B__math500__h2o__512"]
+    # dense + h2o x 1 budget on every task
+    assert len(jobs) == 3 * 2 and {j.task for j in jobs.values()} == {"math500", "planted", "longbench_v2"}
     dense = jobs["h2o__Qwen3-0.6B__math500__dense__dense"]
     assert dense.cmd[0] == O.h2o_python() and dense.cmd[1] == "evaluate.py" and dense.cwd == O.H2O_DIR
     assert dense.baseline and flag(dense.cmd, "--mode") == "dense" and "--h2o-budget-tokens" not in dense.cmd
-    assert flag(dense.cmd, "--dataset") == "math-500" and flag(dense.cmd, "--model") == "Qwen/Qwen3-0.6B"
+    # the same question file as VaSE (and scissorhands-kv)
+    assert flag(dense.cmd, "--dataset") == "shared" and flag(dense.cmd, "--task-name") == "math"
+    assert flag(dense.cmd, "--task-file") == os.path.join(O.VASE_DIR, "data", "math", "test.jsonl")
+    assert flag(dense.cmd, "--model") == "Qwen/Qwen3-0.6B"
     assert flag(dense.cmd, "--max-new-tokens") == "8192" and flag(dense.cmd, "--max-model-len") == str(8192 + 4096)
-    assert "--overwrite" in dense.cmd and "--limit" not in dense.cmd and "--prompt-order" not in dense.cmd
+    assert "--overwrite" in dense.cmd and "--limit" not in dense.cmd
     assert dense.out.endswith(os.path.join("h2o", "Qwen3-0.6B", "math500", "dense_bdense.jsonl"))
     assert flag(dense.cmd, "--out") == dense.out
     lb = jobs["h2o__Qwen3-0.6B__longbench_v2__h2o__512"]
     assert flag(lb.cmd, "--mode") == "h2o" and flag(lb.cmd, "--h2o-budget-tokens") == "512"
-    assert flag(lb.cmd, "--dataset") == "longbench-v2" and flag(lb.cmd, "--prompt-order") == "question-last"
-    assert flag(lb.cmd, "--max-model-len") == "40960" and flag(lb.cmd, "--max-new-tokens") == str(40960 - 32000)
+    assert flag(lb.cmd, "--task-name") == "longbench_v2"
+    assert flag(lb.cmd, "--task-file") == os.path.join(O.VASE_DIR, "data", "longbench_v2", "test.jsonl")
+    assert flag(lb.cmd, "--max-model-len") == "40960"
+    assert flag(lb.cmd, "--max-new-tokens") == str(40960 - 32000 - O.H2O_TEMPLATE_ROOM)
+    assert flag(jobs["h2o__Qwen3-0.6B__planted__h2o__512"].cmd, "--task-name") == "planted"
     small = jobs_by_id(h2o_cfg(tmp_path), n_examples=3)["h2o__Qwen3-0.6B__math500__h2o__512"]
     assert flag(small.cmd, "--limit") == "3" and small.n_questions == 3
 
@@ -216,7 +221,7 @@ def test_longest_jobs_first():
     jobs = O.build_jobs(cfg)
     assert [j.est_hours for j in jobs] == sorted((j.est_hours for j in jobs), reverse=True)
     assert jobs[0].model == "Qwen/Qwen3-14B"
-    assert len(jobs) == 3 * 8 * (13 + 26) + 3 * 3 * 5   # H2O: math500, gpqa, longbench_v2
+    assert len(jobs) == 3 * 8 * (13 + 26 + 5)
 
 
 # ------------------------------------------------------------------ done checks

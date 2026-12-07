@@ -9,7 +9,8 @@ the harness's own entry point:
     vase          reasoning_tasks/vase.py for one (task, method, budget), which writes metrics.json
     h2o           baselines/h2o/evaluate.py (vLLM/Tangram) for one (task, mode, budget), one .jsonl per
                   job, in its own env (baselines/h2o/.venv, made by setup.sh; --prepare runs it). It
-                  covers math500, gpqa and longbench_v2 only; the sweep skips it on the other tasks
+                  reads VaSE's task files (data/{task}/test.jsonl, which scissorhands-kv also reads), so
+                  all three harnesses answer the same questions on every task
 
 The longest jobs start first. A job that fails is retried (scissorhands and VaSE resume where they
 stopped; H2O writes its file at the end, so it starts over) up to `retries` times, then left failed;
@@ -56,10 +57,17 @@ VASE_ROLLOUTS = {"math500": 8, "gsm8k": 8, "gpqa": 8, "aime25": 16, "aime26": 16
 VASE_EVICTION = ("range_sink_sample_attn", "cur_resample_gauss", "cur_fixed_gauss", "attn_rkv", "attn")
 SH_POLICIES = ("scissorhands", "random", "recent")
 H2O_DIR = os.path.join(ROOT, "baselines", "h2o")
-# H2O's name for a task (evaluate.py --dataset); tasks not here have no H2O jobs. Its "niah" is its own
-# needle set, not scissorhands-kv's planted one, so planted is left out.
-H2O_TASK = {"math500": "math-500", "gpqa": "gpqa-diamond", "longbench_v2": "longbench-v2"}
 H2O_METHODS = ("dense", "h2o")
+# Long documents: tokens kept free for the chat template around VaSE's truncated (<= long_doc_prompt_tokens)
+# prompts, since H2O excludes, rather than cuts, a prompt whose answer room doesn't fit the context.
+H2O_TEMPLATE_ROOM = 256
+
+
+def task_file(task):
+    """The task's question file, shared by the harnesses: VaSE's data/{task}/test.jsonl (gsm8k,
+    longbench_v2 and planted are written there by --prepare's export step)."""
+    vtask = VASE_TASK.get(task, task)
+    return os.path.join(VASE_DIR, "data", vtask, "test.jsonl")
 
 
 def h2o_python():
@@ -200,27 +208,24 @@ def vase_jobs(cfg, model, task):
 
 def h2o_lengths(cfg, task):
     """(--max-model-len, --max-new-tokens). Reasoning: scissorhands-kv's generated-token limit, plus room
-    for the prompt. Long documents: VaSE's total context, minus the prompt limit, for the answer. H2O
-    never truncates a prompt: one that doesn't fit is recorded as excluded, not run."""
+    for the prompt. Long documents: VaSE's total context, minus the prompt limit and the chat template's
+    room, for the answer. H2O never truncates a prompt: one that doesn't fit is recorded as excluded."""
     if task in LONG_DOC:
         total = cfg["vase"]["long_doc_max_tokens"]
-        return total, total - cfg["long_doc_prompt_tokens"]
+        return total, total - cfg["long_doc_prompt_tokens"] - H2O_TEMPLATE_ROOM
     return cfg["max_new_tokens"] + cfg["h2o"].get("prompt_reserve", 4096), cfg["max_new_tokens"]
 
 
 def h2o_jobs(cfg, model, task):
-    if task not in H2O_TASK:
-        return []
     hc, root = cfg["h2o"], os.path.abspath(cfg["results_root"])
     nq = n_questions(cfg, task)
     max_len, max_new = h2o_lengths(cfg, task)
     # one greedy answer per question, like scissorhands-kv (VaSE's estimate is for 8 batched rollouts)
     hours = HOURS_PER_QUESTION * nq * LENGTH_FACTOR[task] / 8 * model_factor(model)
-    base = [hc.get("python") or h2o_python(), "evaluate.py", "--dataset", H2O_TASK[task], "--model", model,
+    base = [hc.get("python") or h2o_python(), "evaluate.py", "--dataset", "shared",
+            "--task-name", VASE_TASK.get(task, task), "--task-file", task_file(task), "--model", model,
             "--max-model-len", str(max_len), "--max-new-tokens", str(max_new),
             "--h2o-observation-window", str(hc.get("observation_window", 0)), "--overwrite"]
-    if task == "longbench_v2":
-        base += ["--prompt-order", hc.get("prompt_order", "question-last")]
     if cfg.get("n_examples"):
         base += ["--limit", str(nq)]
     jobs = []
@@ -479,13 +484,12 @@ def prepare(cfg):
     if "planted" in cfg["tasks"] and not os.path.exists(planted):
         steps.append(([py, "make_planted.py", "--tokenizer", cfg["models"][0], "--out", planted], SH_DIR))
     shared = [t for t in ("gsm8k", "longbench_v2", "planted") if t in cfg["tasks"]]
-    if "vase" in cfg["harnesses"] and shared:
+    if {"vase", "h2o"} & set(cfg["harnesses"]) and shared:
         steps.append(([py, os.path.join("scripts", "export_tasks.py"), "--tasks", ",".join(shared),
                        "--tokenizer", cfg["models"][0], "--max_prompt_tokens", str(cfg["long_doc_prompt_tokens"]),
                        "--planted", planted], VASE_DIR))
     if "h2o" in cfg["harnesses"] and not cfg["h2o"].get("python"):
-        # Tangram checkout + patch and the isolated env; safe to rerun. Its datasets download on first
-        # use; GPQA (Idavidrein/gpqa) is gated, so the HF login needs access to it.
+        # Tangram checkout + patch and the isolated env; safe to rerun.
         steps.append((["bash", "setup.sh"], H2O_DIR))
     for cmd, cwd in steps:
         print(f"$ (cd {cwd} && {subprocess.list2cmdline(cmd[:3] if cmd[1] == '-c' else cmd)} ...)", flush=True)

@@ -28,12 +28,13 @@ from .core import (
     write_jsonl,
 )
 
-DATASETS = ("longbench-v2", "niah", "math-500", "gpqa-diamond")
+DATASETS = ("longbench-v2", "niah", "math-500", "gpqa-diamond", "shared")
 DEFAULT_REVISIONS = {
     "longbench-v2": LONGBENCH_REVISION,
     "math-500": MATH_REVISION,
     "gpqa-diamond": GPQA_REVISION,
     "niah": None,
+    "shared": None,
 }
 
 
@@ -52,6 +53,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Write a Chrome/PyTorch CPU+CUDA trace",
     )
     parser.add_argument("--trial-id", default="0", help="Trial ID")
+    parser.add_argument("--task-file",
+                        help="shared: the combined sweep's task file (VaSE's data/{task}/test.jsonl)")
+    parser.add_argument("--task-name", help="shared: its task (math, gsm8k, aime26, gpqa, planted, ...)")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--sample-id", action="append", default=[])
     parser.add_argument("--seed", type=int, default=0)
@@ -84,6 +88,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         args.niah_depths = tuple(int(value) for value in args.niah_depths.split(","))
     except ValueError:
         parser.error("--niah-depths must contain comma-separated integers")
+    if args.dataset == "shared" and not (args.task_file and args.task_name):
+        parser.error("--dataset shared needs --task-file and --task-name")
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be positive")
     if min(args.max_model_len, args.max_new_tokens, args.context_tokens) < 1:

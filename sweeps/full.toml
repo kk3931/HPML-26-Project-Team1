@@ -33,8 +33,7 @@ long_doc_max_tokens = 40960     # prompt (<= 32000) + thinking and answer; Qwen3
 
 [h2o]
 # baselines/h2o (vLLM/Tangram), in its own env (baselines/h2o/.venv; --prepare runs its setup.sh).
-# Runs only on math500, gpqa and longbench_v2; its own planted/NIAH set differs from scissorhands-kv's.
+# Reads the same task files as VaSE and scissorhands-kv (VaSE's data/{task}/test.jsonl), on every task.
 methods = ["dense", "h2o"]      # dense = the no-eviction reference; h2o at each budget
 observation_window = 0          # 0 = score heavy hitters over every prefill query
 prompt_reserve = 4096           # reasoning tasks: --max-model-len = max_new_tokens + this
-prompt_order = "question-last"  # longbench_v2
