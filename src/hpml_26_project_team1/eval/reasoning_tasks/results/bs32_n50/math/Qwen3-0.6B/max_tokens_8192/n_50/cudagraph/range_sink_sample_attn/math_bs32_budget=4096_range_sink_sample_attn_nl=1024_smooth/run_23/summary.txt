@@ -1,0 +1,5 @@
+Acc: 0.7000
+Average generate length: 3846.42
+Max generate length: 8140
+Total time (min): 74.6
+

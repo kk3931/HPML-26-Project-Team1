@@ -1,0 +1,21 @@
+# Examples: 50
+Total_run: 8
+Acc range: [78.00%, 88.00%]
+Average Acc: 83.00%
+No ans count: 6
+Average generate length: 4000
+Max generate length: 8144
+Total time (min): 70.4
+Average token per sec: 379
+Energy batches: 50
+Total energy (kJ): 848.433
+Prefill energy (kJ): 0.662
+Decode energy (kJ): 847.583
+Postprocess energy (kJ): 0.218
+Avg energy per batch (J): 16968.7
+Avg power (W): 200.7
+Energy per token (J): 0.5302
+Prefill energy per prompt token (J): 0.01812
+Decode energy per decode token (J): 0.5289
+Energy per correct answer (J): 2555.5
+

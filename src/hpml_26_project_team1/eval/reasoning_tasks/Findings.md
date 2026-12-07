@@ -65,7 +65,7 @@ Two different inefficiencies, tackled in order:
 | Step | Problem | What we did | Status |
 |---|---|---|---|
 | 1. Utilization | The GPU waited on the CPU: it ran kernels only ~37% of each decode step, but drew its idle-power floor the whole time. | `cudagraph` (finding 10): ~97% busy, energy per token about halved. `nosync` changed nothing. | Measured on the full datasets (finding 13) |
-| 2. Eviction at a useful batch size | At batch 8 a step is mostly fixed cost, so reading a smaller cache saves little. | Batch 32 (finding 15): J/token falls 34-63% and eviction's own saving roughly doubles. | Pilot, 10 questions |
+| 2. Eviction at a useful batch size | At batch 8 a step is mostly fixed cost, so reading a smaller cache saves little. | Batch 32 (finding 15): J/token falls 34-63% and eviction's own saving roughly doubles. | Measured on 50 questions (finding 16) |
 | 3. Occupancy | A batch runs until its longest rollout ends. Eviction raises the share of rollouts that hit the token cap (finding 14), so late steps run few rows: little work per step, most of the cost fixed. | Not yet. Idea: detect rollouts that will not finish correctly and stop them early. | Hypothesis; feasibility offline test first |
 
 Utilization is how much of a step the GPU spends running kernels; occupancy is how many rollouts
@@ -85,6 +85,23 @@ conclusions should be read with it:
   config, one GPU per config (~6% spread).
 - Energy is GPU only, measured per batch; accuracy is the mean over rollouts (one-sample
   accuracy), not best-of-n.
+
+## Working notes: claims we want to support (not findings)
+
+**Claim 1. J/correct has a sweet spot in the token budget, and accuracy alone does not reveal it.**
+Evidence in finding 16: VASE-DKV on math, 25-30% below the control at 1024-2048 on 0.6B and 4B (8%
+on 8B), larger and deeper at batch 32; VASE-ATTNV rarely beats its control, while losing only 2-5
+accuracy points. No clear sweet spot on GPQA. Still needed: dependence on `max_tokens`, a second trial.
+
+**Claim 2. Eviction sometimes elicits reasoning that goes nowhere (longer, non-finishing rollouts), and
+stopping such rollouts early would recover energy.** Parts, with status:
+1. Eviction raises the share of rollouts that hit the token cap: supported (findings 14, 17).
+2. Those rollouts are unproductive: mostly supported (correct among cut-off: GPQA 1-8%; math 4-25% at
+   control on 4B and 8B). Loops explain them on 0.6B only; on 4B and 8B they are long, non-repeating
+   reasoning (finding 17).
+3. They can be recognised early, without touching rollouts that would finish: untested.
+4. Stopping them saves energy at no accuracy cost: only modelled (finding 17); needs an in-loop run.
+5. The two claims meet in one figure: J/correct against budget with and without early stopping.
 
 ## Measurement methods
 
@@ -637,3 +654,70 @@ J/token saving of eviction against its own control:
 - Design limit: the harness decodes the rollouts of one question as a batch, with the same
   prompt and cache length in every row; it does not refill finished rows, which a serving
   engine would.
+
+## 16. 50-question sweeps: J/correct has a sweet spot for VASE-DKV on math; it weakens with model size and deepens with batch size
+
+The first 50 questions of each task, 8 rollouts (32 for the batch-32 run), `cudagraph`, `max_tokens`
+8192. Qwen3-0.6B at batch 8 is the first 50 questions of the full sweep (finding 13); Qwen3-4B and
+Qwen3-8B (`results/qwen3-4b_n50`, `results/qwen3-8b_n50`) ran at batch 8; Qwen3-0.6B at batch 32 is
+`results/bs32_n50`. Intervals are 95% over questions. Energy is as measured (GPU spread ~6%, one trial per
+config). Figures: `results/n50_comparison/`.
+
+J/correct against the control of the same method, math (accuracy change in points for VASE-DKV in the last row):
+
+| Method, budget | 0.6B, batch 8 | 0.6B, batch 32 | 4B | 8B |
+|---|---|---|---|---|
+| DKV 4096 | -16% | 0% | -8% | +4% |
+| DKV 2048 | -30% | -28% | -25% | -8% |
+| DKV 1024 | -29% | -40% | -27% | -9% (interval -18 to +2) |
+| DKV 512 | -3% (-17 to +15) | -25% | -8% (-18 to +4) | +11% (-3 to +27) |
+| ATTNV 4096 | +24% | -2% | -4% | +5% |
+| ATTNV 2048 | -12% | -9% | +13% | +19% |
+| ATTNV 1024 | +1% | -22% | +2% | +7% |
+| ATTNV 512 | +32% | +15% | +38% | +52% |
+| Control J/token (DKV, ATTNV) | 0.301, 0.270 | 0.160, 0.159 | 0.606, 0.530 | 0.759, 0.746 |
+| DKV accuracy at 4096 / 2048 / 1024 / 512 | +1.0 / +1.8 / -3.3 / -13.8 | +0.4 / -0.2 / -3.6 / -14.0 | +0.5 / +0.8 / -1.8 / -8.5 | +1.4 / -0.3 / -1.0 / -7.3 |
+
+- **Sweet spot.** For VASE-DKV on math, J/correct is U-shaped in the budget: the minimum is at 1024-2048,
+  25-30% below the control on 0.6B and 4B, and at 512 the saving is gone. Accuracy falls smoothly and
+  shows no kink at that point.
+- **Accuracy alone does not locate it.** 4B VASE-ATTNV at 2048 loses 2.0 accuracy points and costs 13%
+  more per correct answer; 8B at 2048 loses 4.6 points and costs 19% more.
+- **VASE-ATTNV rarely helps.** Its energy per token is often higher than its control at 2048-4096 (+9% on
+  4B, +12% on 8B, +22% on 0.6B at 4096, batch 8), consistent with the cost of computing attention scores
+  at each eviction, which VASE-DKV avoids.
+- **Larger models save less.** Energy per token against the control for VASE-DKV at 1024: math -32%
+  (0.6B), -24% (4B), -7% (8B); GPQA -32%, -24%, -16%. The control costs 2.0x (4B) and 2.5x (8B) the 0.6B
+  energy per token.
+- **Batch 32 deepens it.** On 0.6B, control J/token falls 47% on math and 40% on GPQA, eviction's own
+  saving grows (math VASE-DKV at 1024: -32% to -43%), accuracy is unchanged (67.0% against 67.6% on
+  math), and 512 is still 25% below the control against -3% at batch 8.
+- **GPQA.** No clear sweet spot: 4B VASE-DKV at 1024 is -15% (interval -26 to +1); 8B VASE-DKV at 1024 is
+  +15%; 0.6B accuracy is near chance.
+
+## 17. Cut-off rollouts: loops on 0.6B, long reasoning on 4B and 8B; the energy at stake
+
+Same runs as finding 16. A rollout is cut off when it reaches the token cap. Share of cut-off rollouts
+whose last 1,500 words are over 50% repeated 6-grams (0.6B from the 500-question sweep):
+
+| Config | 0.6B math | 0.6B GPQA | 4B math | 4B GPQA | 8B math | 8B GPQA |
+|---|---|---|---|---|---|---|
+| DKV control | 0% | 3% | 0% | 1% | 1% | 0% |
+| DKV 1024 | 8% | 24% | 0% | 4% | 0% | 0% |
+| ATTNV 1024 | 23% | 39% | 0% | 2% | 2% | 6% |
+| ATTNV 512 | 44% | 57% | 4% | 6% | 8% | 4% |
+
+No finished rollout is a loop in any config. Cut-off rollouts that are correct anyway (control): math 2-3% (0.6B),
+11-15% (4B), 23-25% (8B); GPQA 1-8%. Spill clusters by question: at control, 56-76% of math batches have no
+cut-off rollout, against 12-28% if rollouts were cut off independently.
+
+Energy a perfect detector could recover (model fit of batch energy to steps and rows x cache entries,
+R2 0.86-0.98; kills every rollout that is cut off and wrong, at token 0 / at token 4096), share of energy:
+
+| | Control | VASE budget 1024 or 512 |
+|---|---|---|
+| Math, 0.6B / 4B / 8B | 30-38 / 19-22 / 19% (at 4096: 23-28 / 12-13 / 10-11%) | 33-40 / 21-33 / 18-33% |
+| GPQA, 0.6B / 4B / 8B | 25 / 41-42 / 33-43% (at 4096: 18-19 / 25-26 / 19-25%) | 43-77 / 38-57 / 52-57% |
+
+These are upper bounds: a real rule cannot tell wrong from late-but-correct, and in a lock-step batch the
+batch ends only when its last rollout does.
