@@ -140,7 +140,7 @@ def inference_config(args, model_revision: str, gpu: str | None) -> dict[str, An
             "decode_eviction_interval": 32,
         }
     return {
-        "model": MODEL,
+        "model": getattr(args, "model", MODEL),
         "model_revision": model_revision,
         "dtype": "bfloat16",
         "attention_backend": "FLASH_ATTN",
@@ -253,7 +253,7 @@ def completion_record(
         "prompt_variant": sample.prompt_variant,
         "prompt_hash": prepared.prompt_hash,
         "input_tokens": len(prepared.token_ids),
-        "model": MODEL,
+        "model": getattr(args, "model", MODEL),
         "model_revision": args.model_revision,
         "gpu": gpu,
         "mode": args.mode,

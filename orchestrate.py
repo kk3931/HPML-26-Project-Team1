@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
-"""Run every scissorhands-kv and VaSE job of a sweep, as one run, on a pool of GPUs.
+"""Run every scissorhands-kv, VaSE and H2O job of a sweep, as one run, on a pool of GPUs.
 
 The sweep is the product of a config's models x tasks x (each harness's methods x budgets), plus each
 harness's no-eviction reference. Every job is one process on one GPU (CUDA_VISIBLE_DEVICES), running
-the harness's own entry point in the repo's uv env:
+the harness's own entry point:
 
     scissorhands  scissorhands-kv/eval_reasoning.py or eval_longbench_v2.py, one results .jsonl per job
     vase          reasoning_tasks/vase.py for one (task, method, budget), which writes metrics.json
+    h2o           baselines/h2o/evaluate.py (vLLM/Tangram) for one (task, mode, budget), one .jsonl per
+                  job, in its own env (baselines/h2o/.venv, made by setup.sh; --prepare runs it). It
+                  covers math500, gpqa and longbench_v2 only; the sweep skips it on the other tasks
 
-The longest jobs start first. A job that fails is retried (both harnesses resume where they stopped)
-up to `retries` times, then left failed; the sweep carries on. Rerunning the same command skips the
+The longest jobs start first. A job that fails is retried (scissorhands and VaSE resume where they
+stopped; H2O writes its file at the end, so it starts over) up to `retries` times, then left failed;
+the sweep carries on. Rerunning the same command skips the
 jobs that are complete, so a stopped sweep is resumed by starting it again. At the end (or with
 --aggregate) combine_results.py writes combined.csv and combined.md under the results root.
 
 usage (in tmux, on the GPU machine, from the repo root):
-    uv run python orchestrate.py --prepare                      # models, datasets, exported tasks
+    uv run python orchestrate.py --prepare                      # models, datasets, exported tasks, H2O env
     uv run python orchestrate.py --dry_run                      # the job table and a time estimate
     uv run python orchestrate.py --filter model=Qwen3-0.6B --n_examples 2 --results_root sweep_results/smoke
     uv run python orchestrate.py                                # the whole sweep (sweeps/full.toml)
@@ -51,6 +55,17 @@ VASE_ROLLOUTS = {"math500": 8, "gsm8k": 8, "gpqa": 8, "aime25": 16, "aime26": 16
                  "longbench_v2": 1, "planted": 1}
 VASE_EVICTION = ("range_sink_sample_attn", "cur_resample_gauss", "cur_fixed_gauss", "attn_rkv", "attn")
 SH_POLICIES = ("scissorhands", "random", "recent")
+H2O_DIR = os.path.join(ROOT, "baselines", "h2o")
+# H2O's name for a task (evaluate.py --dataset); tasks not here have no H2O jobs. Its "niah" is its own
+# needle set, not scissorhands-kv's planted one, so planted is left out.
+H2O_TASK = {"math500": "math-500", "gpqa": "gpqa-diamond", "longbench_v2": "longbench-v2"}
+H2O_METHODS = ("dense", "h2o")
+
+
+def h2o_python():
+    """The H2O env's interpreter (vLLM/Tangram, Python 3.12), separate from the repo's uv env."""
+    sub = ("Scripts", "python.exe") if os.name == "nt" else ("bin", "python")
+    return os.path.join(H2O_DIR, ".venv", *sub)
 
 # Rough cost model, only for ordering jobs and the --dry_run estimate. Calibration: VaSE with
 # cudagraph took ~6 h for Qwen3-0.6B on all of MATH-500 (8 rollouts, 8192 tokens) on one A100.
@@ -69,21 +84,24 @@ def model_factor(model):
 @dataclasses.dataclass
 class Job:
     id: str
-    harness: str              # scissorhands | vase
+    harness: str              # scissorhands | vase | h2o
     model: str
     task: str                 # canonical name (TASK_SIZE)
     method: str
-    budget: str               # a number, or full (scissorhands) / dense / control (vase)
+    budget: str               # a number, or full (scissorhands) / dense (vase, h2o) / control (vase)
     cmd: list
     cwd: str
-    out: str                  # scissorhands: results .jsonl; vase: the method's output dir
+    out: str                  # scissorhands, h2o: results .jsonl; vase: the method's output dir
     n_questions: int
     est_hours: float
     baseline: bool = False
 
     def done(self) -> bool:
-        return sh_done(self.out, self.n_questions) if self.harness == "scissorhands" else \
-            vase_done(self.out, VASE_TASK.get(self.task, self.task), self.budget)
+        if self.harness == "scissorhands":
+            return sh_done(self.out, self.n_questions)
+        if self.harness == "h2o":
+            return h2o_done(self.out)
+        return vase_done(self.out, VASE_TASK.get(self.task, self.task), self.budget)
 
 
 # ------------------------------------------------------------------ config and job list
@@ -98,6 +116,10 @@ def load_config(path, overrides=None):
         raise SystemExit(f"unknown tasks in config: {sorted(unknown)}; choose from {sorted(TASK_SIZE)}")
     bad = set(cfg["vase"]["methods"]) - {"dense", *VASE_EVICTION}
     bad |= set(cfg["scissorhands"]["methods"]) - {"full", *SH_POLICIES}
+    if "h2o" in cfg["harnesses"]:
+        if "h2o" not in cfg:
+            raise SystemExit("harness h2o needs an [h2o] section in the config")
+        bad |= set(cfg["h2o"]["methods"]) - set(H2O_METHODS)
     if bad:
         raise SystemExit(f"unknown methods in config: {sorted(bad)}")
     return cfg
@@ -176,6 +198,42 @@ def vase_jobs(cfg, model, task):
     return jobs
 
 
+def h2o_lengths(cfg, task):
+    """(--max-model-len, --max-new-tokens). Reasoning: scissorhands-kv's generated-token limit, plus room
+    for the prompt. Long documents: VaSE's total context, minus the prompt limit, for the answer. H2O
+    never truncates a prompt: one that doesn't fit is recorded as excluded, not run."""
+    if task in LONG_DOC:
+        total = cfg["vase"]["long_doc_max_tokens"]
+        return total, total - cfg["long_doc_prompt_tokens"]
+    return cfg["max_new_tokens"] + cfg["h2o"].get("prompt_reserve", 4096), cfg["max_new_tokens"]
+
+
+def h2o_jobs(cfg, model, task):
+    if task not in H2O_TASK:
+        return []
+    hc, root = cfg["h2o"], os.path.abspath(cfg["results_root"])
+    nq = n_questions(cfg, task)
+    max_len, max_new = h2o_lengths(cfg, task)
+    # one greedy answer per question, like scissorhands-kv (VaSE's estimate is for 8 batched rollouts)
+    hours = HOURS_PER_QUESTION * nq * LENGTH_FACTOR[task] / 8 * model_factor(model)
+    base = [hc.get("python") or h2o_python(), "evaluate.py", "--dataset", H2O_TASK[task], "--model", model,
+            "--max-model-len", str(max_len), "--max-new-tokens", str(max_new),
+            "--h2o-observation-window", str(hc.get("observation_window", 0)), "--overwrite"]
+    if task == "longbench_v2":
+        base += ["--prompt-order", hc.get("prompt_order", "question-last")]
+    if cfg.get("n_examples"):
+        base += ["--limit", str(nq)]
+    jobs = []
+    for method in hc["methods"]:
+        budgets = ["dense"] if method == "dense" else [str(b) for b in cfg["budgets"]]
+        for b in budgets:
+            out = os.path.join(root, "h2o", model_name(model), task, f"{method}_b{b}.jsonl")
+            cmd = base + ["--mode", method, "--out", out] + ([] if method == "dense" else ["--h2o-budget-tokens", b])
+            jobs.append(Job(f"h2o__{model_name(model)}__{task}__{method}__{b}", "h2o", model, task, method, b,
+                            cmd, H2O_DIR, out, nq, hours, baseline=method == "dense"))
+    return jobs
+
+
 def build_jobs(cfg):
     jobs = []
     for model in cfg["models"]:
@@ -184,6 +242,8 @@ def build_jobs(cfg):
                 jobs += sh_jobs(cfg, model, task)
             if "vase" in cfg["harnesses"]:
                 jobs += vase_jobs(cfg, model, task)
+            if "h2o" in cfg["harnesses"]:
+                jobs += h2o_jobs(cfg, model, task)
     ids = [j.id for j in jobs]
     assert len(ids) == len(set(ids)), "duplicate job ids"
     # Longest first, so the sweep doesn't end on one long job; the references first among equals.
@@ -225,6 +285,23 @@ def sh_done(path, expected):
             if not r.get("error"):
                 ids.add(r.get("_id"))
     return len(ids) >= expected
+
+
+def h2o_done(path):
+    """evaluate.py wrote its summary line (it writes the file once, at the end) and no question failed.
+    Questions whose prompt doesn't fit are excluded, not failed: rerunning would exclude them again."""
+    if not os.path.exists(path):
+        return False
+    summary = None
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if r.get("record_type") == "summary":
+                summary = r
+    return summary is not None and not summary.get("failed_samples")
 
 
 def vase_done(method_dir, vtask, budget):
@@ -406,6 +483,10 @@ def prepare(cfg):
         steps.append(([py, os.path.join("scripts", "export_tasks.py"), "--tasks", ",".join(shared),
                        "--tokenizer", cfg["models"][0], "--max_prompt_tokens", str(cfg["long_doc_prompt_tokens"]),
                        "--planted", planted], VASE_DIR))
+    if "h2o" in cfg["harnesses"] and not cfg["h2o"].get("python"):
+        # Tangram checkout + patch and the isolated env; safe to rerun. Its datasets download on first
+        # use; GPQA (Idavidrein/gpqa) is gated, so the HF login needs access to it.
+        steps.append((["bash", "setup.sh"], H2O_DIR))
     for cmd, cwd in steps:
         print(f"$ (cd {cwd} && {subprocess.list2cmdline(cmd[:3] if cmd[1] == '-c' else cmd)} ...)", flush=True)
         subprocess.run(cmd, cwd=cwd, check=True)
@@ -448,7 +529,7 @@ def parse_args(argv=None):
     ap.add_argument("--retries", type=int, default=None)
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--dry_run", action="store_true", help="print the job table and estimate, run nothing")
-    g.add_argument("--prepare", action="store_true", help="download models/datasets and export tasks, then exit")
+    g.add_argument("--prepare", action="store_true", help="download models/datasets, export tasks and set up the H2O env, then exit")
     g.add_argument("--aggregate", action="store_true", help="only rebuild the combined table")
     ap.add_argument("--no_aggregate", action="store_true", help="skip the combined table after the sweep")
     return ap.parse_args(argv)

@@ -17,9 +17,9 @@ This one env runs both projects: `scissorhands-kv/` and the VaSE harness in
 On Linux, `flash-attn` is built against the installed torch the first time you run `uv sync`. That
 needs the CUDA toolkit (`nvcc`) and takes a while. Build it once on the GPU machine.
 
-## One sweep over both projects: `orchestrate.py`
+## One sweep over all harnesses: `orchestrate.py`
 
-`orchestrate.py` runs every job of both harnesses as one sweep on a pool of GPUs. Each job runs on one
+`orchestrate.py` runs every job of the three harnesses (scissorhands-kv, VaSE and H2O) as one sweep on a pool of GPUs. Each job runs on one
 GPU, and the longest jobs start first. The sweep is defined in `sweeps/full.toml`:
 
 - **Models:** Qwen3-0.6B, 4B and 14B.
@@ -27,19 +27,20 @@ GPU, and the longest jobs start first. The sweep is defined in `sweeps/full.toml
 - **KV budgets:** 512, 1024, 2048 and 4096 tokens per head.
 - **scissorhands-kv methods:** full cache, and the scissorhands, random and recent policies.
 - **VaSE methods:** dense, and VASE-ATTNV, VASE-DKV, CurDKV, R-KV and SnapKV, each also run at a no-eviction control budget.
+- **H2O methods** (`baselines/h2o`, from the `djd2196` branch): dense, and H2O heavy-hitter eviction. H2O runs only on `math500`, `gpqa` and `longbench_v2`. Its own needle set differs from `planted`, and it has no GSM8K, AIME or HMMT loader.
 
-That is 936 jobs. The `--dry_run` estimate is about 7,300 GPU-hours, roughly 44 days on 7 GPUs.
+That is 981 jobs, 45 of them H2O. The `--dry_run` estimate is about 8,600 GPU-hours, roughly 51 days on 7 GPUs.
 
 **The sweep we run is `sweeps/qwen3_0.6b.toml`.** It uses one model, Qwen3-0.6B, and four tasks that
-don't overlap: `planted`, `math500`, `gpqa` and `aime26`. It keeps every method and budget. That is 156
-jobs, about 400 GPU-hours, roughly 2.4 days on 7 GPUs. The config file says why the other four tasks
+don't overlap: `planted`, `math500`, `gpqa` and `aime26`. It keeps every method and budget. That is 166
+jobs (10 of them H2O, on `math500` and `gpqa`), about 430 GPU-hours, roughly 2.6 days on 7 GPUs. The config file says why the other four tasks
 were left out.
 
 Run these from the repo root on the GPU machine, inside tmux:
 
 ```bash
 C=sweeps/qwen3_0.6b.toml
-uv run python orchestrate.py --config $C --prepare    # download the model and datasets, build the planted set, export VaSE's tasks
+uv run python orchestrate.py --config $C --prepare    # download the model and datasets, build the planted set, export VaSE's tasks, set up the H2O env
 uv run python orchestrate.py --config $C --dry_run    # job table, what's already done, time estimate
 uv run python orchestrate.py --config $C --n_examples 2 --results_root sweep_results/smoke  # smoke test
 uv run python orchestrate.py --config $C              # the sweep -> sweep_results/qwen3_0.6b/
@@ -50,10 +51,10 @@ Leave out `--config` to run the full sweep in `sweeps/full.toml`.
 
 - **Filters:** `--filter` takes `harness=`, `model=`, `task=`, `method=` and `budget=`. Separate terms with commas, and alternative values with `|`, e.g. `task=math500|gsm8k`.
 - **GPUs:** `--gpus 1,2,3` overrides the config. GPU 0 is left out by default because it reads high on energy (VaSE `Findings.md`, finding 8).
-- **Resume:** to resume a stopped sweep, run the same command again. Finished jobs are skipped, and both harnesses resume half-done jobs.
+- **Resume:** to resume a stopped sweep, run the same command again. Finished jobs are skipped. scissorhands-kv and VaSE resume half-done jobs; H2O writes its file at the end, so a stopped H2O job starts over.
 - **Failures:** a failed job is retried `retries` times (default 1). After that it is reported and the sweep moves on.
 - **Logs and state:** each job's output goes to `logs/<job>.log` under the results root. `state.jsonl` records every attempt: GPU, return code and times.
-- **Combined table:** at the end, `combine_results.py` writes `combined.csv` and `combined.md`. They have one row per (model, task, harness, method, budget), and both harnesses fill the same columns:
+- **Combined table:** at the end, `combine_results.py` writes `combined.csv` and `combined.md`. They have one row per (model, task, harness, method, budget), and every harness fills the same columns (H2O leaves some blank; see below):
   - Accuracy, and its standard error over questions (`accuracy_se`; a question's score is the mean of its answers).
   - GPU energy: total J per answer; dynamic J per answer and per correct answer (dynamic = total minus idle power × time); dynamic prefill and decode J per answer; idle power.
   - Time per answer and generated tokens.
@@ -63,7 +64,7 @@ Leave out `--config` to run the full sweep in `sweeps/full.toml`.
   - Planted needle: `needle_seen_end`, the share of (layer, KV head) pairs whose cache still held the planted fact when the answer's last token was produced.
   - `kept_by_position`: the share of each tenth of the sequence still cached at the end, as 10 values (a JSON list in the csv; `combined.md` shows the first and last tenth).
   - `truncated_pct`: the share of answers cut off at the generation limit, with no final answer. Eviction can make a model ramble, which costs energy and accuracy.
-  - Comparison with the harness's no-eviction baseline (scissorhands-kv: full, VaSE: dense) for the same model and task, question by question:
+  - Comparison with the harness's no-eviction baseline (scissorhands-kv: full, VaSE and H2O: dense) for the same model and task, question by question:
     - `acc_delta`: accuracy minus the baseline's, over the questions both answered.
     - `acc_delta_se`: its paired standard error. Both configs answer the same questions, so it is much smaller than the two `accuracy_se` values combined. A drop larger than about twice this is unlikely to be noise.
     - `dyn_energy_saved_pct`: 100 × (1 − dynamic J per answer ÷ the baseline's), on the same questions.
@@ -78,6 +79,15 @@ Leave out `--config` to run the full sweep in `sweeps/full.toml`.
   - Both harnesses measure eviction time, needle retention and `kept_by_position` in the cache itself. VaSE's `EvictCache` records each cached token's position and times eviction with CUDA events, read once after the measured decode, so the energy windows are unchanged.
   - scissorhands-kv measures its peak cache and its idle power in every job. For VaSE, peak and % evicted are computed from answer lengths and the budget (`plot.kv_stats`). VaSE's dynamic energy uses each GPU's idle power, which the orchestrator measures once (`idle_seconds`) before the first job and saves in `gpu_idle.json`.
   - Only VaSE runs of this branch record the cache statistics. Older outputs leave those columns empty.
+  - H2O measures energy per answer in one Zeus window, so it has no prefill/decode split. Its dynamic energy uses `gpu_idle.json`, like VaSE's. It counts evicted cache entries per compaction, not tokens held per head, so peak, % evicted, eviction time and the needle columns are blank. Its `errors` count failed questions plus those excluded because the prompt and answer room didn't fit: H2O never truncates a prompt, so many LongBench v2 questions (over 32,000 tokens) are excluded.
+
+### The H2O harness
+
+H2O runs in its own env, `baselines/h2o/.venv`: Python 3.12, PyTorch 2.9 for CUDA 13, and vLLM built from a pinned Tangram checkout with the H2O patch (`baselines/h2o/TANGRAM.md`). `--prepare` runs `baselines/h2o/setup.sh` to make it; set `python = "..."` under `[h2o]` to use an env made elsewhere.
+- **Driver:** CUDA 13 wheels need an NVIDIA driver of 580 or newer.
+- **GPQA:** H2O loads the gated `Idavidrein/gpqa` dataset, so the Hugging Face login on the GPU machine needs access to it.
+- **Model:** H2O was validated on `Qwen/Qwen3-4B-Instruct-2507`. The sweep passes its own models with `--model`. H2O supports single-GPU FlashAttention with uniform adjacent-head grouping, so check the smoke pass on each new model.
+- **Settings:** the `[h2o]` section of a sweep config holds the methods, the observation window (0 scores every prefill query), the prompt room on reasoning tasks (`--max-model-len` = `max_new_tokens` + `prompt_reserve`), and LongBench v2's prompt order.
 
 ### On a Google Cloud VM (Spot A100)
 
@@ -109,14 +119,15 @@ The scripts in `deploy/` run the sweep on one GCP VM and restart it when Spot re
    - Rerun it if it stops. If the watchdog is gone, `vm_autostop.sh` on the VM shuts it down 30 minutes after the sweep ends.
 5. **By hand.** `./deploy/gcp_fetch_and_stop.sh [--delete]` copies the results back and stops the VM. With `--delete` it deletes the VM, but only if the copy succeeded.
 
-On one A100 the Qwen3-0.6B sweep is about 424 GPU-hours, roughly 18 days. On `a2-highgpu-8g` it is roughly 2.5 days. Use the smoke pass's times per question to check this before committing to the full run.
+On one A100 the Qwen3-0.6B sweep is about 430 GPU-hours, roughly 18 days. On `a2-highgpu-8g` it is roughly 2.5 days. Use the smoke pass's times per question to check this before committing to the full run.
 
 Each harness keeps its own protocol, so compare methods within a harness first:
 - **scissorhands-kv:** one greedy answer per question. On LongBench v2 and planted, the model writes a free-text answer, thinking included, as VaSE's does. The answer is the last "The correct answer is (X)" in it. To read the A–D logits in one step instead, set `long_doc_mode = "choice"`, which is much faster.
 - **VaSE:** 8–16 sampled rollouts per question on the reasoning tasks, and 1 on the long-document tasks. Answers are graded from `\boxed{}`.
+- **H2O:** one greedy answer per question, in vLLM with batch 1, graded by `baselines/h2o/evaluation/adapters.py`. It loads its own pinned copies of MATH-500, GPQA Diamond and LongBench v2.
 
 The tasks one harness lacked come from the other harness:
 - scissorhands-kv reads VaSE's GPQA, AIME and HMMT files.
 - VaSE gets GSM8K, LongBench v2 and planted from `reasoning_tasks/scripts/export_tasks.py`, which `--prepare` runs.
 
-Tests run without a GPU: `uv run pytest` (scissorhands-kv, VaSE and the orchestrator).
+Tests run without a GPU: `uv run pytest` (scissorhands-kv, VaSE and the orchestrator). H2O's own tests need its env (`baselines/h2o/TANGRAM.md`).

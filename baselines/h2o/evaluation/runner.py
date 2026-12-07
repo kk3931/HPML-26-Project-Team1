@@ -12,6 +12,7 @@ from .adapters import (
     score_response,
 )
 from .core import (
+    MODEL,
     MODEL_REVISION,
     completion_record,
     dry_run_record,
@@ -57,7 +58,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-model-len", type=int, default=9216)
     parser.add_argument("--max-new-tokens", type=int, default=1024)
     parser.add_argument("--dataset-revision")
-    parser.add_argument("--model-revision", default=MODEL_REVISION)
+    parser.add_argument("--model", default=MODEL,
+                        help="Hugging Face model id; H2O was validated on the default")
+    parser.add_argument("--model-revision", default=None,
+                        help=f"default: {MODEL_REVISION} for {MODEL}, else the latest")
     parser.add_argument("--h2o-budget-tokens", type=int, default=2048)
     parser.add_argument("--h2o-observation-window", type=int, default=32)
     parser.add_argument("--h2o-query-batch-size", type=int, default=128)
@@ -70,6 +74,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--niah-depths", default="10,50,90")
     parser.add_argument("--warmup-runs", type=int, default=0)
     args = parser.parse_args(argv)
+    if args.model_revision is None and args.model == MODEL:
+        args.model_revision = MODEL_REVISION
     args.sample_id = [
         item for value in args.sample_id
         for item in value.split(",") if item.strip()
@@ -174,6 +180,7 @@ def _gpu_run(args, prepared, tokenizer):
         raise RuntimeError("non-dry-run evaluation requires a CUDA GPU")
     llm = build_llm(
         h2o_budget_tokens=args.h2o_budget_tokens if args.mode == "h2o" else None,
+        model=args.model,
         max_model_len=args.max_model_len,
         model_revision=args.model_revision,
         enable_prefix_caching=False,
@@ -247,7 +254,7 @@ def main(argv: list[str] | None = None) -> int:
     from transformers import AutoTokenizer
 
     tokenizer = AutoTokenizer.from_pretrained(
-        "Qwen/Qwen3-4B-Instruct-2507", revision=args.model_revision,
+        args.model, revision=args.model_revision,
     )
     samples = load_samples(args.dataset, args, tokenizer)
     prepared, exclusions = _prepare(args, tokenizer, samples)

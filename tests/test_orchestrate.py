@@ -132,8 +132,79 @@ def test_task_tables_agree_with_vase():
 def test_trimmed_config():
     cfg = O.load_config(os.path.join(ROOT, "sweeps", "qwen3_0.6b.toml"))
     jobs = O.build_jobs(cfg)
-    assert {j.model for j in jobs} == {"Qwen/Qwen3-0.6B"} and len(jobs) == 4 * (13 + 26)
+    # per task: scissorhands 13, vase 26; H2O 5 (dense + 4 budgets) on math500 and gpqa only
+    assert {j.model for j in jobs} == {"Qwen/Qwen3-0.6B"} and len(jobs) == 4 * (13 + 26) + 2 * 5
+    assert {j.task for j in jobs if j.harness == "h2o"} == {"math500", "gpqa"}
     assert {j.task for j in jobs} == {"planted", "math500", "gpqa", "aime26"}
+
+
+H2O_SECTION = """
+[h2o]
+methods = ["dense", "h2o"]
+observation_window = 0
+prompt_reserve = 4096
+"""
+
+
+def h2o_cfg(tmp_path, tasks='["math500", "planted", "longbench_v2"]'):
+    p = tmp_path / "h2o.toml"
+    p.write_text(SMALL.format(root=(tmp_path / "res").as_posix())
+                 .replace('harnesses = ["scissorhands", "vase"]', 'harnesses = ["h2o"]')
+                 .replace('tasks = ["math500", "planted"]', f"tasks = {tasks}") + H2O_SECTION)
+    return str(p)
+
+
+def test_h2o_commands(tmp_path):
+    jobs = jobs_by_id(h2o_cfg(tmp_path))
+    # dense + h2o x 1 budget, on math500 and longbench_v2; none on planted (H2O has its own needle set)
+    assert sorted(jobs) == ["h2o__Qwen3-0.6B__longbench_v2__dense__dense", "h2o__Qwen3-0.6B__longbench_v2__h2o__512",
+                            "h2o__Qwen3-0.6B__math500__dense__dense", "h2o__Qwen3-0.6B__math500__h2o__512"]
+    dense = jobs["h2o__Qwen3-0.6B__math500__dense__dense"]
+    assert dense.cmd[0] == O.h2o_python() and dense.cmd[1] == "evaluate.py" and dense.cwd == O.H2O_DIR
+    assert dense.baseline and flag(dense.cmd, "--mode") == "dense" and "--h2o-budget-tokens" not in dense.cmd
+    assert flag(dense.cmd, "--dataset") == "math-500" and flag(dense.cmd, "--model") == "Qwen/Qwen3-0.6B"
+    assert flag(dense.cmd, "--max-new-tokens") == "8192" and flag(dense.cmd, "--max-model-len") == str(8192 + 4096)
+    assert "--overwrite" in dense.cmd and "--limit" not in dense.cmd and "--prompt-order" not in dense.cmd
+    assert dense.out.endswith(os.path.join("h2o", "Qwen3-0.6B", "math500", "dense_bdense.jsonl"))
+    assert flag(dense.cmd, "--out") == dense.out
+    lb = jobs["h2o__Qwen3-0.6B__longbench_v2__h2o__512"]
+    assert flag(lb.cmd, "--mode") == "h2o" and flag(lb.cmd, "--h2o-budget-tokens") == "512"
+    assert flag(lb.cmd, "--dataset") == "longbench-v2" and flag(lb.cmd, "--prompt-order") == "question-last"
+    assert flag(lb.cmd, "--max-model-len") == "40960" and flag(lb.cmd, "--max-new-tokens") == str(40960 - 32000)
+    small = jobs_by_id(h2o_cfg(tmp_path), n_examples=3)["h2o__Qwen3-0.6B__math500__h2o__512"]
+    assert flag(small.cmd, "--limit") == "3" and small.n_questions == 3
+
+
+def test_h2o_needs_its_section_and_known_methods(tmp_path):
+    p = tmp_path / "bad.toml"
+    p.write_text(SMALL.format(root="r").replace('harnesses = ["scissorhands", "vase"]', 'harnesses = ["h2o"]'))
+    with pytest.raises(SystemExit, match=r"\[h2o\] section"):
+        O.load_config(str(p))
+    p.write_text(p.read_text() + H2O_SECTION.replace('"h2o"]', '"snapkv"]'))
+    with pytest.raises(SystemExit, match="unknown methods"):
+        O.load_config(str(p))
+
+
+def write_h2o(path, samples, failed=0):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(json.dumps({"record_type": "run"}) + "\n")
+        for r in samples:
+            f.write(json.dumps({"record_type": "sample", **r}) + "\n")
+        if failed is not None:
+            f.write(json.dumps({"record_type": "summary", "failed_samples": failed,
+                                "excluded_samples": sum(r.get("status") == "excluded" for r in samples)}) + "\n")
+
+
+def test_h2o_done_needs_the_summary_and_no_failures(tmp_path):
+    path = str(tmp_path / "h2o_b512.jsonl")
+    assert not O.h2o_done(path)
+    write_h2o(path, [{"status": "completed"}], failed=None)      # no summary line: cut short
+    assert not O.h2o_done(path)
+    write_h2o(path, [{"status": "completed"}, {"status": "failed"}], failed=1)
+    assert not O.h2o_done(path)
+    write_h2o(path, [{"status": "completed"}, {"status": "excluded"}], failed=0)
+    assert O.h2o_done(path)
 
 
 def test_model_factor_reads_the_size():
@@ -145,7 +216,7 @@ def test_longest_jobs_first():
     jobs = O.build_jobs(cfg)
     assert [j.est_hours for j in jobs] == sorted((j.est_hours for j in jobs), reverse=True)
     assert jobs[0].model == "Qwen/Qwen3-14B"
-    assert len(jobs) == 3 * 8 * (13 + 26)
+    assert len(jobs) == 3 * 8 * (13 + 26) + 3 * 3 * 5   # H2O: math500, gpqa, longbench_v2
 
 
 # ------------------------------------------------------------------ done checks
@@ -383,3 +454,36 @@ def test_combine_gives_both_harnesses_the_same_columns(tmp_path):
     assert "| 50.0% ± 50.0 | -50.0 ± 50.0 * | 33.3 ± 4.4 | 50 |" in md and "0.30 / 1.00" in md
     lines = (root / "combined.csv").read_text().splitlines()
     assert lines[0].startswith("model,task,harness") and '"[0.3, 0.3' in "".join(lines)
+
+
+def test_combine_h2o_rows_against_dense(tmp_path):
+    root = tmp_path / "res"
+    d = root / "h2o" / "Qwen3-0.6B" / "math500"
+
+    def q(sid, correct, j, s, out=100, capped=False):
+        return {"status": "output-capped" if capped else "completed", "sample_id": sid, "correct": correct,
+                "gpu_energy_joules": j, "latency_seconds": s, "input_tokens": 50, "output_tokens": out,
+                "hit_output_token_limit": capped, "peak_allocated_gpu_memory_bytes": 2 ** 30}
+
+    write_h2o(str(d / "dense_bdense.jsonl"), [q("a", True, 300.0, 2.0), q("b", True, 500.0, 4.0)])
+    write_h2o(str(d / "h2o_b512.jsonl"), [q("a", True, 200.0, 2.0), q("b", False, 400.0, 4.0, out=300, capped=True),
+                                         {"status": "excluded", "sample_id": "c"}])
+    with open(root / "state.jsonl", "w") as f:
+        for name in ("dense_bdense.jsonl", "h2o_b512.jsonl"):
+            f.write(json.dumps({"job": name, "done": True, "gpu": 2, "out": str(d / name)}) + "\n")
+    (root / "gpu_idle.json").write_text(json.dumps({"2": {"idle_w": 50.0}}))
+
+    got = {(r["harness"], r["method"], r["budget"]): r for r in C.combine(str(root))}
+    h, base = got[("h2o", "h2o", "512")], got[("h2o", "dense", "dense")]
+    assert set(h) == set(C.COLUMNS)
+    assert h["task"] == "math500" and h["n_questions"] == 2 and h["accuracy"] == 0.5 and h["errors"] == 1
+    assert h["j_per_answer"] == 300 and h["idle_w"] == 50 and h["gpu_index"] == 2
+    # dynamic: 200 - 50 x 2 = 100 and 400 - 50 x 4 = 200, against the baseline's 200 and 300
+    assert h["dyn_j_per_answer"] == 150 and h["dyn_j_per_correct"] == 300
+    assert h["dyn_energy_saved_pct"] == pytest.approx(100 * (1 - 300 / 500))
+    assert h["acc_delta"] == -0.5 and h["same_questions_as_baseline"] is True
+    assert h["s_per_answer"] == 3 and h["avg_generated_tokens"] == 200 and h["tokens_seen_per_answer"] == 250
+    assert h["truncated_pct"] == 50 and h["peak_gpu_mb"] == 1024 and h["evicted_pct"] is None
+    assert base["acc_delta"] == 0 and base["errors"] == 0
+    md = (root / "combined.md").read_text(encoding="utf-8")
+    assert "| h2o | dense | dense |" in md and "| h2o | h2o | 512 |" in md

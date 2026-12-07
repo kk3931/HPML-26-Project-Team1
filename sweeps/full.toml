@@ -10,7 +10,7 @@ retries = 1             # a failed job runs again this many times (both harnesse
 n_examples = 0          # first N questions per task; 0 = all
 idle_seconds = 10      # Zeus idle-power reading per GPU before the first job (VaSE's dynamic energy); 0 = skip
 
-harnesses = ["scissorhands", "vase"]
+harnesses = ["scissorhands", "vase", "h2o"]
 models = ["Qwen/Qwen3-14B", "Qwen/Qwen3-4B", "Qwen/Qwen3-0.6B"]
 tasks = ["longbench_v2", "planted", "math500", "gsm8k", "gpqa", "aime25", "aime26", "hmmt"]
 budgets = [512, 1024, 2048, 4096]   # KV tokens kept per head (per layer); both harnesses
@@ -30,3 +30,11 @@ control = true                  # each eviction method also at budget = max_toke
 impl = "cudagraph"
 zeus = true
 long_doc_max_tokens = 40960     # prompt (<= 32000) + thinking and answer; Qwen3's context is 40,960
+
+[h2o]
+# baselines/h2o (vLLM/Tangram), in its own env (baselines/h2o/.venv; --prepare runs its setup.sh).
+# Runs only on math500, gpqa and longbench_v2; its own planted/NIAH set differs from scissorhands-kv's.
+methods = ["dense", "h2o"]      # dense = the no-eviction reference; h2o at each budget
+observation_window = 0          # 0 = score heavy hitters over every prefill query
+prompt_reserve = 4096           # reasoning tasks: --max-model-len = max_new_tokens + this
+prompt_order = "question-last"  # longbench_v2

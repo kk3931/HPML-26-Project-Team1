@@ -1,6 +1,6 @@
 # The trimmed sweep: one model (Qwen3-0.6B) and four tasks that don't overlap, every method and budget.
 #     uv run python orchestrate.py --config sweeps/qwen3_0.6b.toml --dry_run
-# 156 jobs, roughly 400 GPU-hours (~2.4 days on 7 GPUs; an estimate from one calibration run).
+# 166 jobs (10 of them H2O, on math500 and gpqa), roughly 430 GPU-hours (~2.6 days on 7 GPUs; an estimate from one calibration run).
 #
 # Left out of sweeps/full.toml's tasks, as overlapping ones kept here:
 #   gsm8k         easier math word problems than math500, short answers that often fit the larger budgets
@@ -15,7 +15,7 @@ retries = 1
 n_examples = 0                 # 0 = all questions
 idle_seconds = 10      # Zeus idle-power reading per GPU before the first job (VaSE's dynamic energy); 0 = skip
 
-harnesses = ["scissorhands", "vase"]
+harnesses = ["scissorhands", "vase", "h2o"]
 models = ["Qwen/Qwen3-0.6B"]
 tasks = ["planted", "math500", "gpqa", "aime26"]
 budgets = [512, 1024, 2048, 4096]
@@ -35,3 +35,11 @@ control = true
 impl = "cudagraph"
 zeus = true
 long_doc_max_tokens = 40960
+
+[h2o]
+# baselines/h2o (vLLM/Tangram), in its own env (baselines/h2o/.venv; --prepare runs its setup.sh).
+# Runs only on math500, gpqa and longbench_v2; its own planted/NIAH set differs from scissorhands-kv's.
+methods = ["dense", "h2o"]      # dense = the no-eviction reference; h2o at each budget
+observation_window = 0          # 0 = score heavy hitters over every prefill query
+prompt_reserve = 4096           # reasoning tasks: --max-model-len = max_new_tokens + this
+prompt_order = "question-last"  # longbench_v2

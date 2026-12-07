@@ -29,6 +29,7 @@ MAX_MODEL_LEN = 9216
 def build_llm(
     *,
     h2o_budget_tokens: int | None = None,
+    model: str = MODEL,
     max_model_len: int = MAX_MODEL_LEN,
     model_revision: str | None = None,
     enable_prefix_caching: bool | None = None,
@@ -39,7 +40,7 @@ def build_llm(
     seed: int = 0,
 ) -> LLM:
     kwargs = {
-        "model": MODEL,
+        "model": model,
         "dtype": "bfloat16",
         "seed": seed,
         "max_model_len": max_model_len,

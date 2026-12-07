@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""One table for a sweep's results from both harnesses: combined.csv and combined.md in the results root.
+"""One table for a sweep's results from all harnesses: combined.csv and combined.md in the results root.
 
     uv run python combine_results.py sweep_results/full
 
 Reads what orchestrate.py's jobs write:
     scissorhands/{model}/{task}/{method}_b{budget}.jsonl            one row per question
     vase/{task}/{model}/max_tokens_{N}/n_{Q}/{impl}/{method}/{task}_bs{bs}_{config}/metrics.json (+ config.json)
+    h2o/{model}/{task}/{method}_b{budget}.jsonl                     one record per question, then a summary
 
 One row per (harness, model, task, method, budget). The harnesses keep their own protocols, so compare
 methods within a harness first; the `protocol` column says how they differ. Energy is GPU energy from
@@ -41,6 +42,10 @@ from plot import RESIDUAL, kv_stats  # noqa: E402  (VaSE's cache arithmetic)
 #                          answer's last token was produced
 #   kept_by_position       share of each tenth of the sequence still cached at the end, over the
 #                          answers that evicted (10 values, JSON list in the csv)
+# H2O (vLLM/Tangram) measures energy per answer (one Zeus window, so no phase split) with idle power from
+# gpu_idle.json, like VaSE; it counts evicted cache entries per compaction rather than tokens held per
+# head, so its peak, evicted %, eviction time and needle columns are blank. Its errors count failed
+# questions plus those excluded because the prompt and answer room didn't fit (it never truncates).
 # Columns that follow from these are left out: J per correct answer (J/answer / accuracy), J per
 # generated token (J/answer / generated tokens), power (J/answer / s/answer), compression ratio
 # (tokens seen / peak tokens held), peak KV MB (peak tokens x the model's KV bytes per token). Also left
@@ -71,17 +76,20 @@ COLUMNS = ["model", "task", "harness", "method", "budget", "n_questions", "answe
 #   same_questions_as_baseline  False if either side lacks questions the other answered (errors, limits),
 #                               so the plain accuracy and energy columns cover different questions
 # truncated_pct: answers cut off at the generation limit (no final answer; eviction can make a model ramble).
-BASELINE = {"scissorhands": "full", "vase": "dense"}
+BASELINE = {"scissorhands": "full", "vase": "dense", "h2o": "dense"}
 PROTOCOL = {
     "scissorhands": "1 greedy answer per question; scissorhands-kv attention loop; grader scissorhands/grading.py"
                     "; long-document tasks: the last 'The correct answer is (X)' of a free-text answer "
                     "(or the A-D logits, with long_doc_mode = choice)",
     "vase": "sampled rollouts per question (Qwen3 generation defaults), batched; flash-attn; "
             "grader Utils/grader.py on \\boxed{}",
+    "h2o": "1 greedy answer per question; vLLM (Tangram) with FlashAttention, batch 1; H2O heavy hitters "
+           "scored over all prefill queries, re-evicting every 32 decode steps; grader baselines/h2o/evaluation/"
+           "adapters.py; prompts never truncated (too long: excluded)",
 }
 TASK_FROM_VASE = {"math": "math500"}
 METHOD_ORDER = ["full", "scissorhands", "random", "recent", "dense", "range_sink_sample_attn",
-                "cur_resample_gauss", "cur_fixed_gauss", "attn_rkv", "attn"]
+                "cur_resample_gauss", "cur_fixed_gauss", "attn_rkv", "attn", "h2o"]
 
 
 def mean(xs):
@@ -318,6 +326,53 @@ def vase_rows(root):
     return rows
 
 
+def h2o_rows(root, gpus):
+    rows, idle = [], load_idle(root)
+    for path in sorted(glob.glob(os.path.join(root, "h2o", "*", "*", "*_b*.jsonl"))):
+        model = os.path.basename(os.path.dirname(os.path.dirname(path)))
+        task = os.path.basename(os.path.dirname(path))
+        method, budget = re.fullmatch(r"(.+)_b([^_]+)\.jsonl", os.path.basename(path)).groups()
+        rs, summary = [], {}
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if r.get("record_type") == "summary":
+                    summary = r
+                elif r.get("record_type") == "sample" and r.get("status") in ("completed", "output-capped"):
+                    rs.append(r)
+        if not rs:
+            continue
+        gpu = gpus.get(os.path.normcase(os.path.abspath(path)))
+        idle_w = idle.get(str(gpu)) if gpu is not None else None
+        score = {r["sample_id"]: float(r.get("correct") is True) for r in rs}
+        qdyn = {r["sample_id"]: dyn(r.get("gpu_energy_joules"), idle_w, r.get("latency_seconds")) for r in rs}
+        n_correct = int(sum(score.values()))
+        total_j = total_or_none(rs, "gpu_energy_joules")
+        dyn_j = sum(qdyn.values()) if None not in qdyn.values() else None
+        peaks = [r["peak_allocated_gpu_memory_bytes"] for r in rs if r.get("peak_allocated_gpu_memory_bytes")]
+        rows.append({
+            "model": model, "task": task, "harness": "h2o", "method": method, "budget": budget,
+            "n_questions": len(rs), "answers_per_question": 1, "accuracy": n_correct / len(rs),
+            "accuracy_se": std_error(list(score.values())),
+            **energy_columns(total_j, dyn_j, len(rs), n_correct), "idle_w": idle_w,
+            **phase_columns(len(rs), None, None, None, None, idle_w),
+            "s_per_answer": mean([r.get("latency_seconds") for r in rs]),
+            "avg_generated_tokens": mean([r.get("output_tokens") for r in rs]),
+            **kv_columns(mean([(r.get("input_tokens") or 0) + (r.get("output_tokens") or 0) for r in rs]),
+                         None, None),
+            "eviction_s_per_answer": None, "needle_seen_end": None, "kept_by_position": None,
+            "peak_gpu_mb": max(peaks) / 2 ** 20 if peaks else None,
+            "truncated_pct": 100 * mean([float(bool(r.get("hit_output_token_limit"))) for r in rs]),
+            "_scores": score, "_dyn": qdyn,
+            "errors": (summary.get("failed_samples") or 0) + (summary.get("excluded_samples") or 0),
+            "gpu_index": gpu, "source": os.path.relpath(path, root),
+        })
+    return rows
+
+
 def add_baseline_columns(rows):
     """Fill the comparison columns from each row's per-question scores and dynamic energy (the
     private _scores and _dyn, which are dropped here)."""
@@ -367,13 +422,15 @@ def fmt(v, digits=3):
 def write_md(rows, path):
     lines = ["# Combined sweep results", "",
              "Accuracy, GPU energy and KV compression per (model, task); compare methods within a harness first "
-             f"(protocols: scissorhands: {PROTOCOL['scissorhands']}. vase: {PROTOCOL['vase']}).", "",
+             f"(protocols: scissorhands: {PROTOCOL['scissorhands']}. vase: {PROTOCOL['vase']}. "
+             f"h2o: {PROTOCOL['h2o']}).", "",
              "dyn = dynamic energy, total minus idle power x time. tokens seen = prompt + generated tokens; peak "
              "= the most KV tokens a head held; evicted % = share of the tokens written to the cache that "
              "eviction removed. scissorhands-kv measures peak and idle power; for VaSE peak and evicted % are "
              "computed from answer lengths and the budget, with idle power measured per GPU at the start of the "
              "sweep. needle end = share of (layer, KV head) pairs holding the planted fact at the last token.", "",
-             "Δacc vs base = accuracy minus the no-eviction baseline's (scissorhands: full, vase: dense), in points, "
+             "Δacc vs base = accuracy minus the no-eviction baseline's (scissorhands: full, vase and h2o: dense), in "
+             "points, "
              "over the questions both answered, with its paired standard error; * = the two configs answered "
              "different question sets, so their plain accuracy and energy columns are not like for like. dyn "
              "energy saved % = 1 - dynamic J per answer / the baseline's, on the same questions, ± its standard "
@@ -419,7 +476,8 @@ def write_md(rows, path):
 
 def combine(root):
     root = os.path.abspath(root)
-    rows = sorted(scissorhands_rows(root, gpu_by_output(root)) + vase_rows(root), key=sort_key)
+    gpus = gpu_by_output(root)
+    rows = sorted(scissorhands_rows(root, gpus) + vase_rows(root) + h2o_rows(root, gpus), key=sort_key)
     add_baseline_columns(rows)
     with open(os.path.join(root, "combined.csv"), "w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, fieldnames=COLUMNS)
