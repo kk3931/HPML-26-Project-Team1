@@ -38,7 +38,7 @@ DEFAULT_REVISIONS = {
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Phase 3 H2O dense/H2O benchmark evaluation harness."
+        description="Evaluate H2O datasets with dense or H2O inference."
     )
     parser.add_argument("--dataset", choices=DATASETS, required=True)
     parser.add_argument("--mode", choices=("dense", "h2o"), required=True)
@@ -48,9 +48,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--pair-with", help="Peer JSONL to verify identical sample prompts")
     parser.add_argument(
         "--profile-out",
-        help="Export one standard Chrome/PyTorch CPU+CUDA trace to this path",
+        help="Write a Chrome/PyTorch CPU+CUDA trace",
     )
-    parser.add_argument("--trial-id", default="0", help="Identifier for a separate run trial")
+    parser.add_argument("--trial-id", default="0", help="Trial ID")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--sample-id", action="append", default=[])
     parser.add_argument("--seed", type=int, default=0)
@@ -95,11 +95,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if args.profile_out and args.dry_run:
         parser.error("--profile-out requires a real generation run")
     if args.profile_out and args.limit != 1:
-        parser.error("--profile-out currently requires --limit 1")
+        parser.error("--profile-out requires --limit 1")
     if args.trial_id.strip() == "":
         parser.error("--trial-id must be non-empty")
     if os.path.exists(args.out) and not args.overwrite:
-        parser.error(f"refusing to overwrite existing result file {args.out}; use --overwrite")
+        parser.error(f"{args.out} already exists; use --overwrite")
     return args
 
 

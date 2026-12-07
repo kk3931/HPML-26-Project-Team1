@@ -323,7 +323,7 @@ def test_matching_manifest_preserves_inference_failure(monkeypatch, tmp_path, to
     assert failed["errors"][0]["message"] == "generation failed"
 
 
-def test_longbench_preflight_skips_provably_overlength_tokenization(monkeypatch, args):
+def test_longbench_preflight_skips_overlength_tokenization(monkeypatch, args):
     class PreflightTokenizer(FakeTokenizer):
         def get_vocab(self):
             return {"ab": 0, "cd": 1}
@@ -523,7 +523,7 @@ def test_profile_trace_summary_reports_observable_cuda_and_nulls(tmp_path):
     assert "no stable" in summary["prefill_decode_kernel_attribution_reason"]
 
 
-def test_profile_cli_requires_one_real_sample_and_records_metadata(tmp_path, args, tokenizer):
+def test_profile_cli_requires_one_sample(tmp_path, args, tokenizer):
     profile = tmp_path / "profile.json"
     parsed = parse_args([
         "--dataset", "niah", "--mode", "h2o", "--limit", "1",

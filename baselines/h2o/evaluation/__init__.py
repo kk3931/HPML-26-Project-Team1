@@ -1,4 +1,4 @@
-"""Shared Phase 3 H2O evaluation adapters and runner."""
+"""H2O evaluation adapters and runner."""
 
 from .core import MODEL, MODEL_REVISION, SCHEMA_VERSION
 

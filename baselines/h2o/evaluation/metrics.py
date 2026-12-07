@@ -7,13 +7,10 @@ from typing import Any, Iterable
 
 
 def summarize_eviction_events(events: Iterable[dict[str, int]]) -> dict[str, Any]:
-    """Aggregate logical KV eviction events.
+    """Sum logical KV removals divided by pre-compaction entries.
 
-    A logical KV entry is one cached token position in one compressed layer
-    and head-group. An event's denominator is the live logical entry count
-    immediately before that compaction; repeated events are aggregated by
-    ``sum(removed_entries) / sum(cached_entries_before)``. Physical paged-cache
-    blocks are intentionally not inputs to this calculation.
+    A logical entry is one token position per compressed layer/head-group.
+    Physical blocks do not enter this ratio.
     """
     normalized = []
     for event in events:
