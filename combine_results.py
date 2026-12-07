@@ -58,12 +58,22 @@ COLUMNS = ["model", "task", "harness", "method", "budget", "n_questions", "answe
            "accuracy", "accuracy_se",
            "j_per_answer", "dyn_j_per_answer", "dyn_j_per_correct",
            "dyn_prefill_j_per_answer", "dyn_decode_j_per_answer", "idle_w",
-           "s_per_answer", "avg_generated_tokens",
-           "tokens_seen_per_answer", "peak_kv_tokens_per_head", "evicted_pct", "peak_gpu_mb",
+           "s_per_answer", "prefill_s_per_answer", "decode_s_per_answer", "avg_generated_tokens",
+           "tokens_seen_per_answer", "peak_kv_tokens_per_head", "peak_kv_mb_per_answer", "evicted_pct",
+           "peak_gpu_mb",
            "eviction_s_per_answer", "needle_seen_end", "kept_by_position", "truncated_pct",
            "acc_delta", "acc_delta_se", "dyn_energy_saved_pct", "dyn_energy_saved_se",
-           "same_questions_as_baseline",
+           "same_questions_as_baseline", "same_gpu_as_baseline", "gpu_energy_factor",
            "errors", "gpu_index", "source"]
+# Time by phase, per answer: prefill (the prompt and the first token) and decode (the rest), the same split
+# as the energy columns. VaSE's are shares of a batch.
+#   peak_kv_mb_per_answer  peak_kv_tokens_per_head x the model's KV bytes per token per head (K and V, every
+#                          layer and KV head, bf16): the KV cache one answer needed at its peak, comparable
+#                          across harnesses, unlike peak_gpu_mb
+# GPU differences: gpu_energy_factor is the row's GPU's dynamic energy for orchestrate.py's fixed reference
+# workload, over the median GPU's. When a config and its baseline ran on different GPUs
+# (same_gpu_as_baseline False), dyn_energy_saved_pct and its se divide each side's energy by its GPU's
+# factor first; the plain energy columns stay as measured.
 # Comparison with the harness's no-eviction baseline (same model and task), question by question over
 # the questions both answered (a question's score is the mean of its answers):
 #   acc_delta                   accuracy minus the baseline's, in points of accuracy share (0.02 = 2 points)
@@ -178,6 +188,8 @@ def scissorhands_rows(root, gpus):
             **phase_columns(len(rs), total_or_none(rs, "energy_prefill_j"), total_or_none(rs, "energy_decode_j"),
                             total_or_none(rs, "prefill_s"), total_or_none(rs, "decode_s"), idle_w),
             "s_per_answer": mean([(r.get("prefill_s") or 0) + (r.get("decode_s") or 0) for r in rs]),
+            "prefill_s_per_answer": ratio(total_or_none(rs, "prefill_s"), len(rs)),
+            "decode_s_per_answer": ratio(total_or_none(rs, "decode_s"), len(rs)),
             "avg_generated_tokens": new_tokens / len(rs),
             **kv_columns(seen / len(rs), peak / len(rs) if peak else None,
                          100 * (seen - kept) / seen if seen and kept else None),
@@ -266,12 +278,62 @@ def vase_per_question(per_question_path, max_tokens=None, idle_w=None):
     return scores, dyn, truncated, tot
 
 
-def load_idle(root):
+def read_gpu_file(root):
     path = os.path.join(root, "gpu_idle.json")
     if not os.path.exists(path):
         return {}
     with open(path, encoding="utf-8") as f:
-        return {k: v.get("idle_w") for k, v in json.load(f).items()}
+        return json.load(f)
+
+
+def load_idle(root):
+    return {k: v.get("idle_w") for k, v in read_gpu_file(root).items()}
+
+
+def gpu_energy_factors(root):
+    """{GPU: its dynamic reference-work energy / the median GPU's}, for GPUs with a measurement."""
+    work = {}
+    for g, v in read_gpu_file(root).items():
+        if v.get("work_j") is not None and v.get("work_s") is not None and v.get("idle_w") is not None:
+            dyn_j = v["work_j"] - v["idle_w"] * v["work_s"]
+            if dyn_j > 0:
+                work[g] = dyn_j
+    if not work:
+        return {}
+    vals = sorted(work.values())
+    mid = len(vals) // 2
+    median = vals[mid] if len(vals) % 2 else (vals[mid - 1] + vals[mid]) / 2
+    return {g: j / median for g, j in work.items()}
+
+
+# (layers, KV heads, head dim) of the sweep's models; other models are read from their cached config.
+KV_SHAPE = {"Qwen3-0.6B": (28, 8, 128), "Qwen3-1.7B": (28, 8, 128), "Qwen3-4B": (36, 8, 128),
+            "Qwen3-8B": (36, 8, 128), "Qwen3-14B": (40, 8, 128), "Qwen3-32B": (64, 8, 128),
+            "Qwen3-4B-Instruct-2507": (36, 8, 128)}
+KV_DTYPE_BYTES = 2  # bfloat16, the sweep's dtype
+
+
+def kv_bytes_per_token_per_head(model):
+    """K and V of one token in every layer and KV head, per head of the peak count (bytes); None if the
+    model's shape is unknown."""
+    shape = KV_SHAPE.get(model)
+    if shape is None:
+        try:
+            from transformers import AutoConfig
+            c = AutoConfig.from_pretrained(f"Qwen/{model}", local_files_only=True)
+            shape = (c.num_hidden_layers, c.num_key_value_heads,
+                     getattr(c, "head_dim", None) or c.hidden_size // c.num_attention_heads)
+        except Exception:
+            return None
+    layers, kv_heads, head_dim = shape
+    return 2 * layers * kv_heads * head_dim * KV_DTYPE_BYTES
+
+
+def add_kv_mb(rows):
+    for r in rows:
+        per = kv_bytes_per_token_per_head(r["model"])
+        peak = r.get("peak_kv_tokens_per_head")
+        r["peak_kv_mb_per_answer"] = peak * per / 2 ** 20 if peak is not None and per else None
 
 
 def vase_rows(root):
@@ -317,6 +379,8 @@ def vase_rows(root):
             **phase_columns(answers, ph.get("prefill_j"), ph.get("decode_j"), ph.get("prefill_s"),
                             ph.get("decode_s"), idle_w),
             "s_per_answer": ratio(met.get("total_time_s"), answers),
+            "prefill_s_per_answer": ratio(ph.get("prefill_s"), answers),
+            "decode_s_per_answer": ratio(ph.get("decode_s"), answers),
             "avg_generated_tokens": met.get("avg_generate_len"),
             **kv_columns(seen, peak, evicted),
             **{k: cache.get(k) for k in ("eviction_s_per_answer", "needle_seen_end", "kept_by_position",
@@ -372,6 +436,8 @@ def h2o_rows(root, gpus):
                             total_or_none(rs, "prefill_window_seconds"),
                             total_or_none(rs, "decode_window_seconds"), idle_w),
             "s_per_answer": mean([r.get("latency_seconds") for r in rs]),
+            "prefill_s_per_answer": ratio(total_or_none(rs, "prefill_window_seconds"), len(rs)),
+            "decode_s_per_answer": ratio(total_or_none(rs, "decode_window_seconds"), len(rs)),
             "avg_generated_tokens": mean([r.get("output_tokens") for r in rs]),
             **kv_columns(mean(seen), peak, evicted),
             "eviction_s_per_answer": mean([r.get("eviction_seconds") for r in rs]),
@@ -385,19 +451,28 @@ def h2o_rows(root, gpus):
     return rows
 
 
-def add_baseline_columns(rows):
+def add_baseline_columns(rows, factors=None):
     """Fill the comparison columns from each row's per-question scores and dynamic energy (the
-    private _scores and _dyn, which are dropped here)."""
+    private _scores and _dyn, which are dropped here). factors: gpu_energy_factors()."""
+    factors = factors or {}
     data = [(r.pop("_scores", {}), r.pop("_dyn", {})) for r in rows]
     base = {(r["model"], r["task"], r["harness"]): i for i, r in enumerate(rows)
             if r["method"] == BASELINE[r["harness"]]}
+    for r in rows:
+        r["gpu_energy_factor"] = factors.get(str(r["gpu_index"])) if r.get("gpu_index") is not None else None
     for r, (scores, dyn) in zip(rows, data):
         r.update(acc_delta=None, acc_delta_se=None, dyn_energy_saved_pct=None, dyn_energy_saved_se=None,
-                 same_questions_as_baseline=None)
+                 same_questions_as_baseline=None, same_gpu_as_baseline=None)
         i = base.get((r["model"], r["task"], r["harness"]))
         if i is None:
             continue
         b_scores, b_dyn = data[i]
+        b = rows[i]
+        scale_mine = scale_theirs = 1.0
+        if r.get("gpu_index") is not None and b.get("gpu_index") is not None:
+            r["same_gpu_as_baseline"] = str(r["gpu_index"]) == str(b["gpu_index"])
+            if not r["same_gpu_as_baseline"] and r["gpu_energy_factor"] and b["gpu_energy_factor"]:
+                scale_mine, scale_theirs = 1 / r["gpu_energy_factor"], 1 / b["gpu_energy_factor"]
         common = sorted(set(scores) & set(b_scores), key=str)
         r["same_questions_as_baseline"] = set(scores) == set(b_scores)
         if not common:
@@ -407,6 +482,8 @@ def add_baseline_columns(rows):
         r["acc_delta_se"] = std_error(d)
         mine, theirs = [dyn.get(q) for q in common], [b_dyn.get(q) for q in common]
         if None not in mine and None not in theirs and sum(theirs):
+            mine = [m * scale_mine for m in mine]
+            theirs = [t * scale_theirs for t in theirs]
             ratio_ = sum(mine) / sum(theirs)
             r["dyn_energy_saved_pct"] = 100 * (1 - ratio_)
             n = len(common)
@@ -447,12 +524,16 @@ def write_md(rows, path):
              "different question sets, so their plain accuracy and energy columns are not like for like. dyn "
              "energy saved % = 1 - dynamic J per answer / the baseline's, on the same questions, ± its standard "
              "error over questions. peak GPU MB = the most GPU memory allocated while generating (VaSE holds a "
-             "batch of rollouts, scissorhands-kv one answer). truncated % = "
-             "answers cut off at the generation limit.", ""]
+             "batch of rollouts, scissorhands-kv one answer); peak KV MB = peak KV/head x the model's KV bytes "
+             "per token per head, the cache one answer needed, comparable across harnesses. truncated % = "
+             "answers cut off at the generation limit. prefill / decode s = time per answer by phase (prefill "
+             "includes the first token). † = the config and its baseline ran on different GPUs; the energy "
+             "saved is corrected by each GPU's energy for a fixed reference workload (GPU factor).", ""]
     head = ["harness", "method", "budget", "n", "ans/q", "acc ± se", "Δacc vs base ± se", "dyn energy saved % ± se",
             "truncated %", "J/answer", "dyn J/answer", "dyn J/correct",
-            "dyn prefill J/ans", "dyn decode J/ans", "idle W", "s/answer", "gen tokens", "tokens seen", "peak KV/head",
-            "evicted %", "peak GPU MB", "evict s/ans", "needle end", "kept 1st/last tenth", "errors", "GPU"]
+            "dyn prefill J/ans", "dyn decode J/ans", "idle W", "s/answer", "prefill s/ans", "decode s/ans",
+            "gen tokens", "tokens seen", "peak KV/head", "peak KV MB", "evicted %", "peak GPU MB", "evict s/ans",
+            "needle end", "kept 1st/last tenth", "errors", "GPU", "GPU factor"]
     key = None
     for r in rows:
         if (r["model"], r["task"]) != key:
@@ -474,13 +555,16 @@ def write_md(rows, path):
         saved = fmt(r["dyn_energy_saved_pct"])
         if saved and r.get("dyn_energy_saved_se") is not None:
             saved += f" ± {r['dyn_energy_saved_se']:.1f}"
+        if saved and r.get("same_gpu_as_baseline") is False:
+            saved += " †"
         cells = [r["harness"], r["method"], r["budget"], r["n_questions"], r["answers_per_question"], acc,
                  delta, saved, fmt(r["truncated_pct"]), fmt(r["j_per_answer"]), fmt(r["dyn_j_per_answer"]), fmt(r["dyn_j_per_correct"]),
                  fmt(r["dyn_prefill_j_per_answer"]), fmt(r["dyn_decode_j_per_answer"]), fmt(r["idle_w"]),
-                 fmt(r["s_per_answer"]), fmt(r["avg_generated_tokens"], 4), fmt(r["tokens_seen_per_answer"], 4),
-                 fmt(r["peak_kv_tokens_per_head"], 4), fmt(r["evicted_pct"]), fmt(r["peak_gpu_mb"]),
-                 fmt(r["eviction_s_per_answer"]), fmt(r["needle_seen_end"]), kept,
-                 r["errors"], fmt(r["gpu_index"])]
+                 fmt(r["s_per_answer"]), fmt(r["prefill_s_per_answer"]), fmt(r["decode_s_per_answer"]),
+                 fmt(r["avg_generated_tokens"], 4), fmt(r["tokens_seen_per_answer"], 4),
+                 fmt(r["peak_kv_tokens_per_head"], 4), fmt(r["peak_kv_mb_per_answer"]), fmt(r["evicted_pct"]),
+                 fmt(r["peak_gpu_mb"]), fmt(r["eviction_s_per_answer"]), fmt(r["needle_seen_end"]), kept,
+                 r["errors"], fmt(r["gpu_index"]), fmt(r["gpu_energy_factor"])]
         lines.append("| " + " | ".join(str(c) for c in cells) + " |")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
@@ -490,7 +574,8 @@ def combine(root):
     root = os.path.abspath(root)
     gpus = gpu_by_output(root)
     rows = sorted(scissorhands_rows(root, gpus) + vase_rows(root) + h2o_rows(root, gpus), key=sort_key)
-    add_baseline_columns(rows)
+    add_kv_mb(rows)
+    add_baseline_columns(rows, gpu_energy_factors(root))
     with open(os.path.join(root, "combined.csv"), "w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, fieldnames=COLUMNS)
         w.writeheader()

@@ -8,7 +8,8 @@ results_root = "sweep_results/full"
 gpus = [1, 2, 3, 4, 5, 6, 7]
 retries = 1             # a failed job runs again this many times (both harnesses resume where they stopped)
 n_examples = 0          # first N questions per task; 0 = all
-idle_seconds = 10      # Zeus idle-power reading per GPU before the first job (VaSE's dynamic energy); 0 = skip
+idle_seconds = 10      # Zeus idle-power reading per GPU before the first job (VaSE's and H2O's dynamic energy); 0 = skip
+work_iters = 10000     # then a fixed reference workload per GPU (~10 s on an A100), to correct comparisons across GPUs; 0 = skip
 
 harnesses = ["scissorhands", "vase", "h2o"]
 models = ["Qwen/Qwen3-14B", "Qwen/Qwen3-4B", "Qwen/Qwen3-0.6B"]

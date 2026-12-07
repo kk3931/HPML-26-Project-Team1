@@ -104,6 +104,12 @@ class Job:
     est_hours: float
     baseline: bool = False
 
+    @property
+    def group(self):
+        """The jobs compared with one another: a harness's methods and budgets for one model and task,
+        against that group's no-eviction baseline."""
+        return self.harness, self.model, self.task
+
     def done(self) -> bool:
         if self.harness == "scissorhands":
             return sh_done(self.out, self.n_questions)
@@ -325,7 +331,13 @@ def vase_done(method_dir, vtask, budget):
 
 # ------------------------------------------------------------------ scheduler
 class Sweep:
-    """Run jobs on a pool of GPUs, one job per GPU, retrying failures; append each attempt to state.jsonl."""
+    """Run jobs on a pool of GPUs, one job per GPU, retrying failures; append each attempt to state.jsonl.
+
+    GPUs of one model still differ in energy for the same work, so the jobs of a comparison group (Job.group)
+    keep to one GPU where they can: a group is bound to the GPU its first job starts on, and a free GPU
+    takes, in order, the next job of a group bound to it, the next job of a group not bound yet (binding
+    it), or else any job, so no GPU sits idle. combine_results.py corrects comparisons whose jobs still
+    ran on different GPUs with each GPU's reference-work energy (measure_idle)."""
 
     def __init__(self, jobs, gpus, root, retries, poll_s=5.0, env=None):
         self.queue = deque(jobs)
@@ -336,6 +348,7 @@ class Sweep:
         self.env = env if env is not None else os.environ
         self.running = {}            # Popen -> (job, gpu, start, attempt)
         self.attempts = {}
+        self.bound = {}              # group -> GPU
         self.failed, self.finished = [], []
         os.makedirs(os.path.join(root, "logs"), exist_ok=True)
         self.state_path = os.path.join(root, "state.jsonl")
@@ -378,11 +391,22 @@ class Sweep:
                 print(f"[FAIL]  {job.id} (rc {proc.returncode}) after {attempt} attempts; "
                       f"log: logs/{job.id}.log", flush=True)
 
+    def pick(self, gpu):
+        """The next job for a free GPU (see the class docstring), removed from the queue."""
+        for want in ("bound here", "unbound", "any"):
+            for job in self.queue:
+                g = self.bound.get(job.group)
+                if want == "any" or (want == "bound here" and g == gpu) or (want == "unbound" and g is None):
+                    self.queue.remove(job)
+                    self.bound.setdefault(job.group, gpu)
+                    return job
+
     def run(self):
         while self.queue or self.running:
             self.reap()
             while self.queue and self.free:
-                self.start(self.queue.popleft(), self.free.popleft())
+                gpu = self.free.popleft()
+                self.start(self.pick(gpu), gpu)
             if self.running:
                 time.sleep(self.poll_s)
         return self.finished, self.failed
@@ -399,18 +423,43 @@ class Sweep:
 
 
 # ------------------------------------------------------------------ idle power
-IDLE_CODE = ("import json, sys\nfrom scissorhands.energy import EnergyMeter\n"
-             "m = EnergyMeter(enabled=True, idle_seconds=float(sys.argv[1]))\n"
-             "print(json.dumps({'idle_w': m.idle_w}))\n")
+# Idle power, then the energy of a fixed reference workload: bf16 matmuls (compute, like prefill) and
+# copies of a 256 MiB buffer (memory traffic, like decode), the same work on every GPU.
+IDLE_CODE = """import json, sys
+from scissorhands.energy import EnergyMeter
+m = EnergyMeter(enabled=True, idle_seconds=float(sys.argv[1]))
+out = {"idle_w": m.idle_w, "work_j": None, "work_s": None}
+iters = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+if m.enabled and iters > 0:
+    import torch
+    x = torch.randn(4096, 4096, device="cuda", dtype=torch.bfloat16)
+    src = torch.empty(256 * 2 ** 20, device="cuda", dtype=torch.uint8)
+    dst = torch.empty_like(src)
+    for _ in range(20):
+        x @ x
+        dst.copy_(src)
+    torch.cuda.synchronize()
+    m.begin("work")
+    for _ in range(iters):
+        x @ x
+        dst.copy_(src)
+    torch.cuda.synchronize()
+    e = m.end("work")
+    out.update(work_j=e["gpu_j"], work_s=e["s"])
+print(json.dumps(out))
+"""
+WORK_ITERS = 10000  # ~10 s on an A100
 
 
-def measure_idle(gpus, root, seconds, py=None):
-    """Idle power of each GPU, measured with Zeus before any job runs, into gpu_idle.json.
+def measure_idle(gpus, root, seconds, py=None, work_iters=WORK_ITERS):
+    """Idle power of each GPU, and its energy for a fixed reference workload, measured with Zeus
+    before any job runs, into gpu_idle.json.
 
-    combine_results.py subtracts idle W x time from VaSE's energy to get its dynamic energy (VaSE
-    has no idle measurement). scissorhands-kv measures idle itself at the start of every job, with
-    the same EnergyMeter. GPUs already in the file are not measured again (a resumed sweep would
-    measure them warm)."""
+    combine_results.py subtracts idle W x time from VaSE's and H2O's energy to get their dynamic
+    energy (they have no idle measurement), and scales a comparison between jobs on different GPUs by
+    each GPU's dynamic reference-work energy. scissorhands-kv measures idle itself at the start of
+    every job, with the same EnergyMeter. GPUs already in the file are not measured again (a resumed
+    sweep would measure them warm)."""
     path = os.path.join(root, "gpu_idle.json")
     idle = {}
     if os.path.exists(path):
@@ -420,22 +469,25 @@ def measure_idle(gpus, root, seconds, py=None):
     if not todo or seconds <= 0:
         return idle
     print(f"measuring idle power of GPUs {todo} for {seconds:g} s", flush=True)
-    procs = {g: subprocess.Popen([py or sys.executable, "-c", IDLE_CODE, str(seconds)], cwd=SH_DIR,
+    procs = {g: subprocess.Popen([py or sys.executable, "-c", IDLE_CODE, str(seconds), str(work_iters)], cwd=SH_DIR,
                                  env={**os.environ, "CUDA_VISIBLE_DEVICES": str(g)},
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
              for g in todo}
     for g, p in procs.items():
         out, err = p.communicate()
         try:
-            w = json.loads(out.strip().splitlines()[-1])["idle_w"]
+            res = json.loads(out.strip().splitlines()[-1])
+            w = res["idle_w"]
         except (IndexError, ValueError, KeyError):
-            w = None
+            res, w = {}, None
         if w is None:
             print(f"  GPU {g}: idle power unavailable (Zeus/NVML); VaSE dynamic energy will be blank\n"
                   f"  {err.strip()[-300:]}", flush=True)
             continue
-        idle[str(g)] = {"idle_w": w, "seconds": seconds, "measured": time.strftime("%Y-%m-%d %H:%M:%S")}
-        print(f"  GPU {g}: {w:.1f} W", flush=True)
+        idle[str(g)] = {"idle_w": w, "seconds": seconds, "work_j": res.get("work_j"), "work_s": res.get("work_s"),
+                        "work_iters": work_iters, "measured": time.strftime("%Y-%m-%d %H:%M:%S")}
+        work = f", reference work {res['work_j']:.0f} J in {res['work_s']:.1f} s" if res.get("work_j") else ""
+        print(f"  GPU {g}: {w:.1f} W idle{work}", flush=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(idle, f, indent=2)
     return idle
@@ -562,7 +614,7 @@ def main(argv=None):
         with open(os.path.join(root, "sweep_config.json"), "w", encoding="utf-8") as f:
             json.dump({"config": cfg, "filter": a.filter, "started": time.strftime("%Y-%m-%d %H:%M:%S")}, f, indent=2)
         if todo:
-            measure_idle(cfg["gpus"], root, cfg.get("idle_seconds", 10))
+            measure_idle(cfg["gpus"], root, cfg.get("idle_seconds", 10), work_iters=cfg.get("work_iters", WORK_ITERS))
         sweep = Sweep(todo, cfg["gpus"], root, cfg["retries"])
         signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
         try:

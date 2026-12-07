@@ -51,14 +51,15 @@ Leave out `--config` to run the full sweep in `sweeps/full.toml`.
 
 - **Filters:** `--filter` takes `harness=`, `model=`, `task=`, `method=` and `budget=`. Separate terms with commas, and alternative values with `|`, e.g. `task=math500|gsm8k`.
 - **GPUs:** `--gpus 1,2,3` overrides the config. GPU 0 is left out by default because it reads high on energy (VaSE `Findings.md`, finding 8).
+- **Same GPU for a comparison:** GPUs of one model still differ in energy for the same work, so each comparison group (one harness's methods and budgets for one model and task) keeps to the GPU its first job ran on. A free GPU takes a job of its own group first, then starts a group that has no GPU yet, and only then takes another group's job, so no GPU sits idle. Before the first job, the orchestrator measures each GPU's idle power and its energy for a fixed reference workload (`work_iters`) into `gpu_idle.json`. When a config still ran on a different GPU from its baseline, `dyn_energy_saved_pct` divides each side's energy by its GPU's factor (`gpu_energy_factor`, the GPU's reference-work energy over the median GPU's), and `combined.md` marks it with †. The reference workload mixes matmuls and memory copies, so the correction is approximate; `same_gpu_as_baseline` says which rows rely on it.
 - **Resume:** to resume a stopped sweep, run the same command again. Finished jobs are skipped. scissorhands-kv and VaSE resume half-done jobs; H2O writes its file at the end, so a stopped H2O job starts over.
 - **Failures:** a failed job is retried `retries` times (default 1). After that it is reported and the sweep moves on.
 - **Logs and state:** each job's output goes to `logs/<job>.log` under the results root. `state.jsonl` records every attempt: GPU, return code and times.
 - **Combined table:** at the end, `combine_results.py` writes `combined.csv` and `combined.md`. They have one row per (model, task, harness, method, budget), and every harness fills the same columns (H2O leaves the needle and kept-position columns blank; see below):
   - Accuracy, and its standard error over questions (`accuracy_se`; a question's score is the mean of its answers).
   - GPU energy: total J per answer; dynamic J per answer and per correct answer (dynamic = total minus idle power × time); dynamic prefill and decode J per answer; idle power.
-  - Time per answer and generated tokens.
-  - KV cache: tokens seen (prompt + generated), peak tokens held per head, and % evicted.
+  - Time per answer, split into prefill (the prompt and the first token) and decode, and generated tokens.
+  - KV cache: tokens seen (prompt + generated), peak tokens held per head, % evicted, and `peak_kv_mb_per_answer`: the peak tokens × the model's KV bytes per token per head (K and V, every layer and KV head, bf16). It is the cache one answer needed at its peak, so unlike `peak_gpu_mb` it compares across harnesses. Use it, not the budget, to compare cache size: the harnesses evict on different schedules, so the same budget doesn't give the same peak.
   - `peak_gpu_mb`: the most GPU memory allocated while generating (weights, KV cache and activations), measured in both harnesses. scissorhands-kv holds one answer at a time and VaSE a batch of rollouts, so compare it within a harness.
   - Eviction: time spent evicting per answer (all layers).
   - Planted needle: `needle_seen_end`, the share of (layer, KV head) pairs whose cache still held the planted fact when the answer's last token was produced.
@@ -70,9 +71,10 @@ Leave out `--config` to run the full sweep in `sweeps/full.toml`.
     - `dyn_energy_saved_pct`: 100 × (1 − dynamic J per answer ÷ the baseline's), on the same questions.
     - `dyn_energy_saved_se`: its standard error from the per-question energies (a paired ratio estimate). It covers question-to-question variation, not run-to-run or GPU-to-GPU variation.
     - `same_questions_as_baseline`: False when one side lacks questions the other answered (for example, out-of-memory errors). The plain accuracy and energy columns then cover different questions, and `combined.md` marks the row with *.
+  - GPU: `same_gpu_as_baseline` and `gpu_energy_factor` (see **Same GPU for a comparison** above).
   - Bookkeeping: errors, GPU index and source file.
 - **Left out on purpose:**
-  - Columns that follow from the ones above: J per correct answer (J per answer ÷ accuracy), J per generated token, average power (J per answer ÷ s per answer), compression ratio (tokens seen ÷ peak), peak KV MB (peak × the model's KV bytes per token), J per prompt or decode token.
+  - Columns that follow from the ones above: J per correct answer (J per answer ÷ accuracy), J per generated token, average power (J per answer ÷ s per answer), compression ratio (tokens seen ÷ peak), tokens per second (generated tokens ÷ decode seconds), J per prompt or decode token.
   - Low-value columns: eviction count (set by answer length and budget), the needle after prefill (always 1.0 in VaSE, which never evicts during prefill), total prefill and decode energy (dynamic shows the method's effect), and the protocol text (in `combined.md`'s header).
   - The per-harness outputs still hold these: scissorhands-kv's per-question rows and VaSE's `metrics.json`.
 - **Measured vs computed:**

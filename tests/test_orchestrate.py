@@ -317,6 +317,21 @@ def test_sweep_never_puts_two_jobs_on_one_gpu(tmp_path):
     assert sum(spans.values()) == 5
 
 
+def job(name, harness="vase", task="math500"):
+    return O.Job(name, harness, "Qwen/Qwen3-0.6B", task, "m", "512", [], ".", name, 1, 1.0)
+
+
+def test_sweep_keeps_a_group_on_its_gpu_and_never_idles(tmp_path):
+    a1, a2, b1, c1, a3 = job("a1"), job("a2"), job("b1", task="gpqa"), job("c1", "h2o"), job("a3")
+    sweep = O.Sweep([a1, a2, b1, c1, a3], [0, 1], str(tmp_path), retries=0)
+    assert sweep.pick(0) is a1                     # binds group a to GPU 0
+    assert sweep.pick(1) is b1                     # GPU 1 starts a group not bound yet
+    assert sweep.pick(0) is a2                     # GPU 0 keeps to its group
+    assert sweep.pick(1) is c1                     # another unbound group
+    assert sweep.pick(1) is a3                     # nothing else left: GPU 1 takes group a's job
+    assert sweep.bound == {a1.group: 0, b1.group: 1, c1.group: 1}
+
+
 def test_main_resumes_skipping_done_jobs(cfg_path, tmp_path, monkeypatch, capsys):
     # Every job already complete: main runs nothing and still writes the combined table.
     cfg = O.load_config(cfg_path)
@@ -410,7 +425,13 @@ def test_combine_gives_both_harnesses_the_same_columns(tmp_path):
 
     s = got[("scissorhands", "random", "512")]
     va = got[("vase", "attn", "512")]
-    assert set(s) == set(va) == set(C.COLUMNS) and len(C.COLUMNS) == 33
+    assert set(s) == set(va) == set(C.COLUMNS) and len(C.COLUMNS) == 38
+    # time by phase; peak KV MB = peak tokens x Qwen3-0.6B's 2 x 28 layers x 8 KV heads x 128 x 2 bytes
+    assert s["prefill_s_per_answer"] == 1 and s["decode_s_per_answer"] == 4
+    assert s["peak_kv_mb_per_answer"] == pytest.approx(100 * 2 * 28 * 8 * 128 * 2 / 2 ** 20)
+    assert s["same_gpu_as_baseline"] is None  # the baseline's GPU isn't in state.jsonl
+    assert va["prefill_s_per_answer"] == 2 / 16 and va["decode_s_per_answer"] == 18 / 16
+    assert va["same_gpu_as_baseline"] is True and va["gpu_energy_factor"] is None
     assert s["task"] == "math500" and s["n_questions"] == 2 and s["accuracy"] == 0.5 and s["errors"] == 1
     assert s["j_per_answer"] == 20
     assert s["dyn_j_per_answer"] == 10 and s["dyn_j_per_correct"] == 20 and s["idle_w"] == 50
@@ -514,3 +535,31 @@ def test_combine_h2o_rows_against_dense(tmp_path):
     assert old["eviction_s_per_answer"] is None and old["dyn_prefill_j_per_answer"] is None
     md = (root / "combined.md").read_text(encoding="utf-8")
     assert "| h2o | dense | dense |" in md and "| h2o | h2o | 512 |" in md
+
+
+def test_energy_saved_is_corrected_when_the_baseline_ran_on_another_gpu(tmp_path):
+    root = tmp_path / "res"
+    d = root / "h2o" / "Qwen3-0.6B" / "math500"
+
+    def q(sid, j, s):
+        return {"status": "completed", "sample_id": sid, "correct": True, "gpu_energy_joules": j,
+                "latency_seconds": s, "input_tokens": 50, "output_tokens": 100}
+
+    write_h2o(str(d / "dense_bdense.jsonl"), [q("a", 300.0, 2.0), q("b", 500.0, 4.0)])
+    write_h2o(str(d / "h2o_b512.jsonl"), [q("a", 200.0, 2.0), q("b", 400.0, 4.0)])
+    with open(root / "state.jsonl", "w") as f:
+        for name, gpu in (("dense_bdense.jsonl", 2), ("h2o_b512.jsonl", 3)):
+            f.write(json.dumps({"job": name, "done": True, "gpu": gpu, "out": str(d / name)}) + "\n")
+    # dynamic reference work: GPU 2 550 J, GPU 3 1,100 J; median 825, so factors 2/3 and 4/3
+    (root / "gpu_idle.json").write_text(json.dumps({
+        "2": {"idle_w": 50.0, "work_j": 1050.0, "work_s": 10.0},
+        "3": {"idle_w": 50.0, "work_j": 1600.0, "work_s": 10.0}}))
+    got = {(r["method"], r["budget"]): r for r in C.combine(str(root))}
+    h, base = got[("h2o", "512")], got[("dense", "dense")]
+    assert h["same_gpu_as_baseline"] is False and base["same_gpu_as_baseline"] is True
+    assert h["gpu_energy_factor"] == pytest.approx(4 / 3) and base["gpu_energy_factor"] == pytest.approx(2 / 3)
+    # dynamic J: 100 + 200 on GPU 3 against 200 + 300 on GPU 2 -> 40% as measured, 70% corrected
+    assert h["dyn_j_per_answer"] == 150
+    assert h["dyn_energy_saved_pct"] == pytest.approx(100 * (1 - (300 / (4 / 3)) / (500 / (2 / 3))))
+    md = (root / "combined.md").read_text(encoding="utf-8")
+    assert "70 ±" in md and "†" in md
