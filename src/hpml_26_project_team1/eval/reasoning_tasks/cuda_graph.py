@@ -78,10 +78,12 @@ class GraphedDecode:
         self.static_ids = input_ids.clone()
         self.static_pos = torch.tensor([layers[0].get_seq_length()], device=input_ids.device)
         graph = torch.cuda.CUDAGraph()
+        # position_ids too: newer transformers derive positions from cache.get_seq_length() (a host
+        # int, frozen at capture) when position_ids is not given, and ignore cache_position.
         with torch.cuda.graph(graph, stream=self.stream):
             self.static_logits = self.model(
                 self.static_ids, past_key_values=self.cache, use_cache=True, logits_to_keep=1,
-                cache_position=self.static_pos).logits
+                cache_position=self.static_pos, position_ids=self.static_pos.unsqueeze(0)).logits
         for layer, (cum, cur) in zip(layers, saved):
             layer.cumulative_length, layer._cur_len = cum, cur
         self.graph, self.graph_batch = graph, input_ids.shape[0]
