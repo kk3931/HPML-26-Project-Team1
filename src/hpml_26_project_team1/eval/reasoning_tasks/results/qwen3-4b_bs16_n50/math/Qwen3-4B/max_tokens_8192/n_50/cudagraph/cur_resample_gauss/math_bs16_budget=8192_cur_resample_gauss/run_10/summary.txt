@@ -1,5 +1,0 @@
-Acc: 0.8600
-Average generate length: 4002.86
-Max generate length: 8140
-Total time (min): 83.7
-

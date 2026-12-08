@@ -55,8 +55,9 @@ with `config.json` (parameters and provenance: git commit, `git_dirty`, GPU inde
 energy summary), `per_question.jsonl` (per question: `correct[]`, `generate_len[]` per rollout, and `energy` for the
 batch with prefill/decode split and `prefill_tokens`; the prompt length is `prefill_tokens / rollouts` and a
 rollout is cut off when its length reaches `max_tokens` minus the prompt length), `run_<k>/other_info.json`
-(batch times and energies, lengths) and `run_<k>/completions.jsonl` (the full text including the prompt; not in
-git, kept locally and on the GPU machine). `plot.py --results <root>` redraws the per-root figures into
+(batch times and energies, lengths) and `run_<k>/completions.jsonl` (the full text including the prompt); the
+per-run files (`run_<k>/` contents and `total_is_correct_arr.npy`) are not in git for results added from the
+batch-16 runs on (older roots still have them committed), and are kept locally and on the GPU machine. `plot.py --results <root>` redraws the per-root figures into
 `<root>/figures/`; `aggregate_results.py <folder>` prints a table per config. The tables and cross-run figures in
 this file come from analysis scripts kept outside the repo (`HPML/scratch/`: `an50.py` tables, bootstrap
 intervals, energy fit and oracle; `bs_table.py` the batch-size table; `loops_n50.py` loop shares; `det_sim.py`
