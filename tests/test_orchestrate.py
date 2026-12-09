@@ -279,6 +279,44 @@ def test_vase_done_matches_its_config_dir(tmp_path):
     assert O.vase_done(str(tmp_path / "dense"), "math", "dense")
 
 
+def test_scissorhands_done_and_stale_follow_cuda_graph(tmp_path):
+    p = str(tmp_path / "a.jsonl")
+    assert O.sh_stale(p, True) is None                            # nothing there yet
+    with open(p, "w", encoding="utf-8") as f:
+        for i in ("q1", "q2"):
+            f.write(json.dumps({"_id": i, "judge": True, "run": {"budget": 512}}) + "\n")
+    assert O.sh_done(p, 2) and O.sh_stale(p) is None
+    assert not O.sh_done(p, 2, cuda_graph=True)                   # eager rows don't finish a graphed job
+    assert "2 rows decoded without CUDA graphs" in O.sh_stale(p, True)
+    with open(p, "w", encoding="utf-8") as f:
+        for i in ("q1", "q2"):
+            f.write(json.dumps({"_id": i, "run": {"budget": 512, "cuda_graph": True}}) + "\n")
+        f.write(json.dumps({"_id": "q3", "error": "OOM"}) + "\n")  # retried on resume, whatever its settings
+    assert O.sh_done(p, 2, cuda_graph=True) and O.sh_stale(p, True) is None
+    assert "2 rows decoded with CUDA graphs" in O.sh_stale(p, False)
+
+
+def test_vase_done_and_stale_follow_rollouts_and_greedy(tmp_path):
+    d = tmp_path / "attn"
+    old = d / "math_bs8_budget=512_attn_smooth"                   # an earlier sweep's: 8 sampled rollouts
+    old.mkdir(parents=True)
+    (old / "metrics.json").write_text("{}")
+    (old / "config.json").write_text(json.dumps({"params": {"bs": 8}}))
+    assert O.vase_done(str(d), "math", "512", 8, False) and O.vase_stale(str(d), "math", "512", 8, False) is None
+    assert not O.vase_done(str(d), "math", "512", 1, True)
+    why = O.vase_stale(str(d), "math", "512", 1, True)
+    assert "math_bs8_budget=512_attn_smooth (8 rollouts, sampled)" in why and "1 rollouts, greedy" in why
+    assert O.vase_stale(str(d), "math", "1024", 1, True) is None  # another budget's job
+    new = d / "math_bs1_budget=512_attn_smooth"
+    new.mkdir()
+    (new / "config.json").write_text(json.dumps({"params": {"bs": 1, "greedy": True}}))
+    assert not O.vase_done(str(d), "math", "512", 1, True)        # no metrics.json yet
+    (new / "metrics.json").write_text("{}")
+    assert O.vase_done(str(d), "math", "512", 1, True)
+    # same rollouts, other decoding: the job's own dir, whose config.json VaSE refuses to resume
+    assert "math_bs1_budget=512_attn_smooth (1 rollouts, greedy)" in O.vase_stale(str(d), "math", "512", 1, False)
+
+
 # ------------------------------------------------------------------ scheduler
 FAKE = r"""
 import json, os, sys, time
@@ -364,7 +402,8 @@ def test_main_resumes_skipping_done_jobs(cfg_path, tmp_path, monkeypatch, capsys
         if j.harness == "scissorhands":
             write_rows(j.out, [f"q{i}" for i in range(j.n_questions)])
         else:
-            name = f"{O.VASE_TASK.get(j.task, j.task)}_bs8_" + ("dense" if j.budget == "dense" else f"budget={j.budget}_attn")
+            name = (f"{O.VASE_TASK.get(j.task, j.task)}_bs{O.VASE_ROLLOUTS[j.task]}_"
+                    + ("dense" if j.budget == "dense" else f"budget={j.budget}_attn"))
             os.makedirs(os.path.join(j.out, name), exist_ok=True)
             with open(os.path.join(j.out, name, "metrics.json"), "w") as f:
                 json.dump({"n_examples": j.n_questions, "total_run": 8, "acc_mean": 0.5, "energy": None}, f)
@@ -373,6 +412,22 @@ def test_main_resumes_skipping_done_jobs(cfg_path, tmp_path, monkeypatch, capsys
     out = capsys.readouterr().out
     assert "14 already done, 0 to run" in out and "aggregated" in out
     assert not os.path.exists(os.path.join(cfg["results_root"], "orchestrate.lock"))
+
+
+def test_main_refuses_results_made_with_other_settings(cfg_path, capsys):
+    cfg = O.load_config(cfg_path)
+    j = next(j for j in O.build_jobs(cfg) if j.harness == "scissorhands")
+    os.makedirs(os.path.dirname(j.out))
+    with open(j.out, "w", encoding="utf-8") as f:                 # this sweep decodes eagerly
+        f.write(json.dumps({"_id": "q0", "run": {"cuda_graph": True}}) + "\n")
+    assert O.main(["--config", cfg_path, "--dry_run"]) == 0
+    out = capsys.readouterr().out
+    assert "stale" in out and "1 jobs have results made with other settings" in out
+    with pytest.raises(SystemExit, match="refusing to mix"):
+        O.main(["--config", cfg_path])
+    out = capsys.readouterr().out
+    assert j.id in out and "1 rows decoded with CUDA graphs" in out
+    assert not os.path.exists(os.path.join(cfg["results_root"], "sweep_config.json"))  # nothing written
 
 
 # ------------------------------------------------------------------ idle power
@@ -450,13 +505,14 @@ def test_combine_gives_both_harnesses_the_same_columns(tmp_path):
 
     s = got[("scissorhands", "random", "512")]
     va = got[("vase", "attn", "512")]
-    assert set(s) == set(va) == set(C.COLUMNS) and len(C.COLUMNS) == 45
+    assert set(s) == set(va) == set(C.COLUMNS) and len(C.COLUMNS) == 47
     # decode path: VaSE graphs its eviction cache under impl cudagraph, never dense; these rows predate
     # scissorhands-kv's --cuda_graph
     assert va["decode"] == "cudagraph" and got[("vase", "dense", "dense")]["decode"] == "eager"
     assert s["decode"] == "eager" and s["graph_captures"] is None and s["idle_w_job"] == 50
     # against attn's control, which here has the same per-question scores and energy
     assert va["acc_delta_vs_control"] == 0 and va["dyn_energy_saved_vs_control_pct"] == 0
+    assert va["same_questions_as_control"] is True and va["same_gpu_as_control"] is True
     assert got[("vase", "attn", "control")]["acc_delta_vs_control"] is None
     assert s["acc_delta_vs_control"] is None and s["dyn_energy_saved_vs_control_pct"] is None
     # time by phase; peak KV MB = peak tokens x Qwen3-0.6B's 2 x 28 layers x 8 KV heads x 128 x 2 bytes
@@ -542,6 +598,64 @@ def test_combine_scissorhands_uses_the_sweeps_idle_power_and_records_graphs(tmp_
     assert s["dyn_energy_saved_pct"] == pytest.approx(0)
     md = (root / "combined.md").read_text(encoding="utf-8")
     assert "| scissorhands | random | 512 | cudagraph | 2 |" in md
+
+
+def test_combine_choice_mode_decodes_nothing_and_a_task_reads_idle_power_one_way(tmp_path):
+    root = tmp_path / "res"
+    d = root / "scissorhands" / "Qwen3-0.6B" / "planted"
+    d.mkdir(parents=True)
+    # choice mode, run with cuda_graph on: the answer is read from the prefill's logits
+    row = {"_id": "a", "judge": True, "energy_total_j": 10.0, "energy_dynamic_j": 6.0, "gpu_idle_w": 50.0,
+           "prefill_s": 0.08, "decode_s": 0.0, "new_tokens": 0, "run": {"mode": "choice", "cuda_graph": True}}
+    (d / "full_bfull.jsonl").write_text(json.dumps(row) + "\n")
+    (d / "random_b512.jsonl").write_text(json.dumps(row) + "\n")
+    # the sweep read the baseline's GPU, but state.jsonl doesn't say where the random job ran
+    (root / "state.jsonl").write_text(json.dumps({"job": "x", "done": True, "gpu": 3,
+                                                  "out": str(d / "full_bfull.jsonl")}) + "\n")
+    (root / "gpu_idle.json").write_text(json.dumps({"3": {"idle_w": 25.0}}))
+    got = {r["method"]: r for r in C.combine(str(root))}
+    assert got["random"]["decode"] == got["full"]["decode"] == "none" and got["random"]["graph_captures"] is None
+    # both subtract their jobs' own 50 W: 25 W on one side and 50 W on the other would make the same
+    # answer look 25% cheaper (6 J against 10 - 25 x 0.08 = 8 J)
+    assert got["full"]["idle_w"] == got["random"]["idle_w"] == 50
+    assert got["random"]["dyn_energy_saved_pct"] == pytest.approx(0)
+    assert "| scissorhands | random | 512 | none |" in (root / "combined.md").read_text(encoding="utf-8")
+
+
+def write_vase_config(method_dir, name, gpu, questions, bs=8, greedy=False):
+    """A finished VaSE config dir: every question half right, 100 J and 1 s per batch of rollouts."""
+    (method_dir / name).mkdir(parents=True)
+    (method_dir / name / "metrics.json").write_text(json.dumps({"n_examples": len(questions), "total_run": bs,
+                                                                "acc_mean": 0.5}))
+    (method_dir / name / "config.json").write_text(json.dumps({"params": {"greedy": greedy},
+                                                               "provenance": {"gpu_index": gpu}}))
+    with open(method_dir / name / "per_question.jsonl", "w") as f:
+        for q in questions:
+            f.write(json.dumps({"question": q, "run_group": 0, "correct": ([True, False] * bs)[:bs],
+                                "generate_len": [100] * bs,
+                                "energy": {"prefill_tokens": 10 * bs, "time_s": 1.0, "gpu_energy_j": 100.0,
+                                           "prefill": {"time_s": 0.1, "gpu_energy_j": 10.0},
+                                           "decode": {"time_s": 0.9, "gpu_energy_j": 90.0}}}) + "\n")
+
+
+def test_combine_marks_control_comparisons_and_pairs_vase_by_rollouts(tmp_path):
+    root = tmp_path / "res"
+    v = root / "vase" / "math" / "Qwen3-0.6B" / "max_tokens_8192" / "n_2" / "cudagraph"
+    write_vase_config(v / "attn", "math_bs8_budget=512_attn_smooth", "4", [0, 1])
+    write_vase_config(v / "attn", "math_bs8_budget=8192_attn_smooth", "5", [0])  # control: other GPU, one question
+    write_vase_config(v / "dense", "math_bs8_dense", "4", [0, 1])
+    # another sweep's config in the same root, one greedy answer per question: no reference of its own
+    write_vase_config(v / "attn", "math_bs1_budget=512_attn_smooth", "4", [0, 1], bs=1, greedy=True)
+    (root / "gpu_idle.json").write_text(json.dumps({"4": {"idle_w": 40.0}, "5": {"idle_w": 40.0}}))
+    got = {(r["method"], r["budget"], r["answers_per_question"]): r for r in C.combine(str(root))}
+    a8, a1 = got[("attn", "512", 8)], got[("attn", "512", 1)]
+    assert a8["acc_delta"] == 0 and a8["acc_delta_vs_control"] == 0
+    assert a8["same_questions_as_control"] is False and a8["same_gpu_as_control"] is False
+    assert a1["acc_delta"] is None and a1["acc_delta_vs_control"] is None
+    md = (root / "combined.md").read_text(encoding="utf-8")
+    cells = next(c for c in ([x.strip() for x in line.strip("|").split("|")] for line in md.splitlines()
+                             if line.startswith("| vase | attn | 512 |")) if c[6] == "8")
+    assert cells[11].endswith(" *") and cells[12].endswith(" †")   # Δacc and dyn saved vs control
 
 
 def test_combine_h2o_rows_against_dense(tmp_path):

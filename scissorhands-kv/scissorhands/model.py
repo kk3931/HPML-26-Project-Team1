@@ -22,8 +22,10 @@ The loop also makes no per-step GPU->CPU sync, as VaSE's impl nosync (_decode_no
 picks the next token on the GPU and feeds it to the next step itself, and the host reads the
 tokens back every CHECK_EVERY steps to look for a stop token. Steps run past a stop token are
 undone (cache.rollback); a check also runs before any step that would evict, so those steps
-never evict and undoing them is exact. Their time and energy stay in the measurement (at most
-CHECK_EVERY - 1 steps per answer), as in VaSE.
+never evict and undoing them is exact, and before any step past a sliding window, which the eager
+loop only reaches when no stop token came first. Their time and energy stay in the measurement
+(at most CHECK_EVERY steps per answer: a stop token produced right after a check is read back
+CHECK_EVERY steps later), as in VaSE.
 """
 from __future__ import annotations
 
@@ -100,6 +102,22 @@ class _DecodeState:
         self.tokens[0] = first.view(())
 
 
+def _capture_error(exc: BaseException) -> BaseException:
+    """What to raise for an error from a CUDA graph capture. torch.cuda.graph ends the capture on its
+    way out even after an error, and ending a broken capture can raise a CUDA error in place of the
+    out-of-memory error that broke it; the eval scripts catch OutOfMemoryError to record the answer
+    as OOM and go on, so an out-of-memory error anywhere in the chain is raised as one."""
+    seen, e = set(), exc
+    while e is not None and id(e) not in seen:
+        seen.add(id(e))
+        if isinstance(e, torch.cuda.OutOfMemoryError) or "out of memory" in str(e).lower():
+            # a new error, not e itself: e is in exc's chain, and raising it from exc would make a cycle
+            return exc if e is exc and isinstance(exc, torch.cuda.OutOfMemoryError) \
+                else torch.cuda.OutOfMemoryError(str(e))
+        e = e.__cause__ or e.__context__
+    return exc
+
+
 class _GraphedDecode:
     """Replays _decode_step from a CUDA graph. The first step runs eagerly (warmup: kernel
     selection, cuBLAS workspaces), the next one is captured (capture records kernels without
@@ -127,8 +145,14 @@ class _GraphedDecode:
             else:
                 if self.graph is None:
                     graph = torch.cuda.CUDAGraph()
-                    with torch.cuda.graph(graph, stream=self.stream):
-                        self.lm._decode_step(self.cache, self.state)
+                    try:
+                        with torch.cuda.graph(graph, stream=self.stream):
+                            self.lm._decode_step(self.cache, self.state)
+                    except Exception as e:  # capture records kernels without running them: no state changed
+                        err = _capture_error(e)
+                        if err is e:
+                            raise
+                        raise err from e
                     self.graph = graph
                     self.captures += 1
                 self.graph.replay()
@@ -252,8 +276,14 @@ class ScissorhandsLM:
                     return lo + j
             return None
 
+        window = self.sliding_window
         while fed < max_new_tokens:
-            if fed - checked >= self.check_every or cache.would_compress():
+            # Read the tokens back every check_every steps, and before any step that evicts (steps run past
+            # a stop token are undone, which is only exact if they didn't evict) or that crosses a sliding
+            # window (the eager loop never feeds a token past its stop token, so it only raises there when
+            # no stop token came first).
+            if (fed - checked >= self.check_every or cache.would_compress()
+                    or (window is not None and T + fed + 1 > window)):
                 cut = first_stop(checked, fed + 1)   # through the token about to be fed
                 if cut is not None:
                     break

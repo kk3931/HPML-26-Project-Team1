@@ -295,7 +295,9 @@ def parse_args():
     ap.add_argument("--limit", type=int, default=None, help="evaluate only the first N examples")
     ap.add_argument("--no_energy", action="store_true", help="disable Zeus energy measurement")
     ap.add_argument("--cuda_graph", action="store_true",
-                    help="replay each decode step from a CUDA graph (scissorhands/model.py); same tokens and evictions")
+                    help="replay each decode step from a CUDA graph (scissorhands/model.py). The same algorithm "
+                         "as the eager loop, but attention over the whole static buffer can round "
+                         "differently, so a greedy near-tie can pick another token")
     ap.add_argument("--energy_cpu", action="store_true",
                     help="also measure CPU/DRAM via RAPL (needs root / zeusd; usually unavailable on GCE VMs)")
     ap.add_argument("--energy_idle_s", type=float, default=5.0,

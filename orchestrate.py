@@ -15,8 +15,10 @@ the harness's own entry point:
 The longest jobs start first. A job that fails is retried (scissorhands and VaSE resume where they
 stopped; H2O writes its file at the end, so it starts over) up to `retries` times, then left failed;
 the sweep carries on. Rerunning the same command skips the
-jobs that are complete, so a stopped sweep is resumed by starting it again. At the end (or with
---aggregate) combine_results.py writes combined.csv and combined.md under the results root.
+jobs that are complete, so a stopped sweep is resumed by starting it again. A sweep refuses to start
+over results its jobs made with other settings (scissorhands cuda_graph, VaSE rollouts or greedy):
+give it another results root. At the end (or with --aggregate) combine_results.py writes combined.csv
+and combined.md under the results root.
 
 usage (in tmux, on the GPU machine, from the repo root):
     uv run python orchestrate.py --prepare                      # models, datasets, exported tasks, H2O env
@@ -103,6 +105,9 @@ class Job:
     n_questions: int
     est_hours: float
     baseline: bool = False
+    # Settings the job's outputs record and the done checks compare: scissorhands cuda_graph; VaSE
+    # rollouts (its config dir's bs) and greedy
+    settings: dict = dataclasses.field(default_factory=dict)
 
     @property
     def group(self):
@@ -112,10 +117,22 @@ class Job:
 
     def done(self) -> bool:
         if self.harness == "scissorhands":
-            return sh_done(self.out, self.n_questions)
+            return sh_done(self.out, self.n_questions, self.settings.get("cuda_graph", False))
         if self.harness == "h2o":
             return h2o_done(self.out)
-        return vase_done(self.out, VASE_TASK.get(self.task, self.task), self.budget)
+        return vase_done(self.out, VASE_TASK.get(self.task, self.task), self.budget,
+                         self.settings.get("rollouts"), self.settings.get("greedy"))
+
+    def stale(self) -> Optional[str]:
+        """What is wrong with this job's outputs on disk, if they were made with other settings than the
+        job's (None if there are none, or they match). The job can't resume them, and they mustn't be
+        combined with the sweep's other results."""
+        if self.harness == "scissorhands":
+            return sh_stale(self.out, self.settings.get("cuda_graph", False))
+        if self.harness == "vase":
+            return vase_stale(self.out, VASE_TASK.get(self.task, self.task), self.budget,
+                              self.settings.get("rollouts"), self.settings.get("greedy"))
+        return None
 
 
 # ------------------------------------------------------------------ config and job list
@@ -178,7 +195,8 @@ def sh_jobs(cfg, model, task):
             cmd = base + ["--budget", "none" if b == "full" else b,
                           "--policy", "scissorhands" if method == "full" else method, "--out", out]
             jobs.append(Job(f"scissorhands__{model_name(model)}__{task}__{method}__{b}", "scissorhands", model,
-                            task, method, b, cmd, SH_DIR, out, nq, hours, baseline=method == "full"))
+                            task, method, b, cmd, SH_DIR, out, nq, hours, baseline=method == "full",
+                            settings={"cuda_graph": bool(sc.get("cuda_graph"))}))
     return jobs
 
 
@@ -206,16 +224,19 @@ def vase_jobs(cfg, model, task):
     for method in vc["methods"]:
         out = os.path.join(root, "vase", vtask, model_name(model), f"max_tokens_{max_tokens}", f"n_{nq}",
                            vc["impl"], method)
+        settings = {"rollouts": rollouts, "greedy": bool(vc.get("greedy"))}
         if method == "dense":
             jobs.append(Job(f"vase__{model_name(model)}__{task}__dense__dense", "vase", model, task, method,
-                            "dense", base + ["--methods", "dense"], VASE_DIR, out, nq, hours, baseline=True))
+                            "dense", base + ["--methods", "dense"], VASE_DIR, out, nq, hours, baseline=True,
+                            settings=dict(settings)))
             continue
         # control: budget = max_tokens, so nothing is ever evicted, on the eviction code path
         budgets = [str(b) for b in cfg["budgets"]] + (["control"] if vc.get("control", True) else [])
         for b in budgets:
             value = str(max_tokens) if b == "control" else b
             jobs.append(Job(f"vase__{model_name(model)}__{task}__{method}__{b}", "vase", model, task, method,
-                            value, base + ["--methods", method, "--budgets", value], VASE_DIR, out, nq, hours))
+                            value, base + ["--methods", method, "--budgets", value], VASE_DIR, out, nq, hours,
+                            settings=dict(settings)))
     return jobs
 
 
@@ -289,11 +310,11 @@ def apply_filter(jobs, spec):
 
 
 # ------------------------------------------------------------------ done checks
-def sh_done(path, expected):
-    """Every question has a usable row (scissorhands drops and retries error rows on resume)."""
+def sh_rows(path):
+    """The usable rows of a scissorhands results file: parsed, without error rows (which it retries)."""
     if not os.path.exists(path):
-        return False
-    ids = set()
+        return []
+    rows = []
     with open(path, encoding="utf-8") as f:
         for line in f:
             try:
@@ -301,8 +322,28 @@ def sh_done(path, expected):
             except json.JSONDecodeError:
                 continue
             if not r.get("error"):
-                ids.add(r.get("_id"))
-    return len(ids) >= expected
+                rows.append(r)
+    return rows
+
+
+def sh_graphed(row):
+    """The row's answer was decoded with --cuda_graph (its run settings record it only when set)."""
+    return bool((row.get("run") or {}).get("cuda_graph"))
+
+
+def sh_done(path, expected, cuda_graph=False):
+    """Every question has a usable row (scissorhands drops and retries error rows on resume), decoded
+    with the job's cuda_graph setting."""
+    return len({r.get("_id") for r in sh_rows(path) if sh_graphed(r) == cuda_graph}) >= expected
+
+
+def sh_stale(path, cuda_graph=False):
+    """Rows decoded with the other cuda_graph setting: eval_*.py refuses to resume their file."""
+    n = sum(sh_graphed(r) != cuda_graph for r in sh_rows(path))
+    if not n:
+        return None
+    return (f"{n} rows decoded {'without' if cuda_graph else 'with'} CUDA graphs "
+            f"(this sweep: cuda_graph = {'true' if cuda_graph else 'false'})")
 
 
 def h2o_done(path):
@@ -322,18 +363,63 @@ def h2o_done(path):
     return summary is not None and not summary.get("failed_samples")
 
 
-def vase_done(method_dir, vtask, budget):
-    """summary_results.py wrote metrics.json for this config (it runs after every rollout finished)."""
+def vase_config_dirs(method_dir, vtask, budget):
+    """[(name, bs, greedy)] of the config dirs of `budget` in a VaSE method dir: {task}_bs{bs}_{config},
+    bs being the rollouts per question. greedy is from the dir's config.json; a dir without one (or
+    without the key) was written before VaSE had the option, so it sampled."""
     if not os.path.isdir(method_dir):
-        return False
-    for d in os.listdir(method_dir):
-        if not d.startswith(f"{vtask}_bs"):
+        return []
+    found = []
+    for d in sorted(os.listdir(method_dir)):
+        m = re.fullmatch(re.escape(vtask) + r"_bs(\d+)_(.+)", d)
+        if not m or not ((budget == "dense" and m.group(2) == "dense") or m.group(2).startswith(f"budget={budget}_")):
             continue
-        cfg = d[len(vtask) + 3:].split("_", 1)[-1]  # after "{task}_bs{bs}_"
-        if (budget == "dense" and cfg == "dense") or cfg.startswith(f"budget={budget}_"):
-            if os.path.exists(os.path.join(method_dir, d, "metrics.json")):
-                return True
-    return False
+        greedy = False
+        try:
+            with open(os.path.join(method_dir, d, "config.json"), encoding="utf-8") as f:
+                greedy = bool(json.load(f).get("params", {}).get("greedy"))
+        except (OSError, ValueError):
+            pass
+        found.append((d, int(m.group(1)), greedy))
+    return found
+
+
+def vase_done(method_dir, vtask, budget, rollouts=None, greedy=None):
+    """summary_results.py wrote metrics.json for this config (it runs after every rollout finished),
+    with the job's rollouts and decoding (None: any)."""
+    return any(os.path.exists(os.path.join(method_dir, d, "metrics.json"))
+               for d, bs, g in vase_config_dirs(method_dir, vtask, budget)
+               if rollouts in (None, bs) and greedy in (None, g))
+
+
+def vase_stale(method_dir, vtask, budget, rollouts, greedy):
+    """Config dirs of this budget made with other rollouts or decoding. One with other rollouts sits
+    beside the job's (bs is in its name) and would be combined with the sweep's results; one with the
+    same rollouts but other decoding is the job's own dir, whose config.json VaSE refuses to resume."""
+    if rollouts is None:
+        return None
+    other = [f"{d} ({bs} rollouts, {'greedy' if g else 'sampled'})"
+             for d, bs, g in vase_config_dirs(method_dir, vtask, budget) if (bs, g) != (rollouts, bool(greedy))]
+    if not other:
+        return None
+    return f"{', '.join(other)}; this sweep: {rollouts} rollouts, {'greedy' if greedy else 'sampled'}"
+
+
+def check_stale(jobs, root):
+    """Refuse to run over outputs its jobs made with other settings (Job.stale): a scissorhands job
+    would refuse to resume its file on every retry, and finished ones would count as done and be
+    compared with the new ones as if they were one experiment."""
+    stale = [(j, why) for j in jobs for why in [j.stale()] if why]
+    if not stale:
+        return
+    print(f"{len(stale)} jobs already have results in {root} made with other settings than this sweep's:",
+          flush=True)
+    for j, why in stale[:20]:
+        print(f"  {j.id}: {why}")
+    if len(stale) > 20:
+        print(f"  ... and {len(stale) - 20} more")
+    raise SystemExit("refusing to mix them with this sweep's results: give the sweep another results root "
+                     "(--results_root, or results_root in its config), or move those results away")
 
 
 # ------------------------------------------------------------------ scheduler
@@ -568,9 +654,10 @@ def aggregate(root):
 # ------------------------------------------------------------------ main
 def print_table(jobs, gpus):
     print(f"{'job':<70} {'est h':>6}  done")
+    status = {j.id: "stale" if j.stale() else ("yes" if j.done() else "") for j in jobs}
     for j in jobs:
-        print(f"{j.id:<70} {j.est_hours:6.1f}  {'yes' if j.done() else ''}")
-    todo = [j for j in jobs if not j.done()]
+        print(f"{j.id:<70} {j.est_hours:6.1f}  {status[j.id]}")
+    todo = [j for j in jobs if status[j.id] != "yes"]
     total = sum(j.est_hours for j in todo)
     by = {}
     for j in jobs:
@@ -579,6 +666,10 @@ def print_table(jobs, gpus):
           f"{len(jobs) - len(todo)} done, {len(todo)} to run")
     print(f"rough estimate: {total:,.0f} GPU-hours, ~{total / max(1, len(gpus)) / 24:,.1f} days on "
           f"{len(gpus)} GPUs (calibrated on one A100 run; treat as an order of magnitude)")
+    n_stale = sum(v == "stale" for v in status.values())
+    if n_stale:
+        print(f"{n_stale} jobs have results made with other settings (stale): the sweep won't start over "
+              "them; give it another results root, or move them away")
 
 
 def parse_args(argv=None):
@@ -612,6 +703,7 @@ def main(argv=None):
     if a.dry_run:
         print_table(jobs, cfg["gpus"])
         return 0
+    check_stale(jobs, root)
     os.makedirs(root, exist_ok=True)
     lock = acquire_lock(root)
     try:
