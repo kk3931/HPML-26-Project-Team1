@@ -32,6 +32,8 @@ planted_file = "data/planted_qwen3.jsonl"
 
 [vase]
 methods = ["dense", "range_sink_sample_attn", "cur_resample_gauss", "cur_fixed_gauss", "attn_rkv", "attn"]
+rollouts = 1                    # one answer per question, like scissorhands-kv and H2O (default: 8-16 per task)
+greedy = true                   # greedy decoding, like the other two harnesses, so energy compares like for like
 control = true
 impl = "cudagraph"
 zeus = true

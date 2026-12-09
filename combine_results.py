@@ -93,7 +93,8 @@ PROTOCOL = {
     "scissorhands": "1 greedy answer per question; scissorhands-kv attention loop; grader scissorhands/grading.py"
                     "; long-document tasks: the last 'The correct answer is (X)' of a free-text answer "
                     "(or the A-D logits, with long_doc_mode = choice)",
-    "vase": "sampled rollouts per question (Qwen3 generation defaults), batched; flash-attn; "
+    "vase": "answers per question and decoding from the sweep config's [vase] rollouts / greedy (default: "
+            "8-16 sampled rollouts, Qwen3 generation defaults), batched; flash-attn; "
             "grader Utils/grader.py on \\boxed{}",
     "h2o": "1 greedy answer per question; vLLM (Tangram) with FlashAttention, batch 1; H2O heavy hitters "
            "scored over all prefill queries, re-evicting every 32 decode steps; grader baselines/h2o/evaluation/"

@@ -43,6 +43,7 @@ def parse_args():
     parser.add_argument("--use_batch_exist", action="store_true")
     parser.add_argument("--run_id", default=0, type=int)
     parser.add_argument("--verbose", action="store_true", help="whether to print verbose information or not")
+    parser.add_argument("--greedy", action="store_true", help="greedy decoding instead of sampling")
     parser.add_argument("--zeus", action="store_true", help="measure GPU energy per batch with Zeus")
     parser.add_argument("--impl", default="baseline", choices=IMPLS, help="decode-loop optimization level (impls.py)")
     parser.add_argument("--ex_start_i", default=0, type=int, help="Start example index for data parallelism")
@@ -207,7 +208,7 @@ def infer(args):
                 input_ids=batch_input_ids,
                 attention_mask=attention_mask,
                 max_length = args.max_tokens,
-                do_sample=True,
+                do_sample=not args.greedy,
                 verbose=args.verbose,
                 monitor=monitor,
                 energy_out=phase_energy,
@@ -221,7 +222,7 @@ def infer(args):
                 input_ids=batch_input_ids,
                 attention_mask=attention_mask,
                 max_length = args.max_tokens,
-                do_sample=True,
+                do_sample=not args.greedy,
                 num_return_sequences=1,
                 **forward_kwargs,
             )

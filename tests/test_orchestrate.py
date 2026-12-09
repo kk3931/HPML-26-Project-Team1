@@ -95,6 +95,20 @@ def test_vase_commands(cfg_path):
     assert flag(ctrl.cmd, "--budgets") == "40960" == flag(ctrl.cmd, "--max_tokens") == ctrl.budget
 
 
+
+def test_vase_rollouts_and_greedy_are_passed_only_when_configured(tmp_path):
+    plain = tmp_path / "plain.toml"
+    plain.write_text(SMALL.format(root=tmp_path / "r"))
+    assert all("--rollouts" not in j.cmd and "--greedy" not in j.cmd
+               for j in O.build_jobs(O.load_config(str(plain))) if j.harness == "vase")
+    one = tmp_path / "one.toml"
+    one.write_text(SMALL.format(root=tmp_path / "r").replace('[vase]\n', '[vase]\nrollouts = 1\ngreedy = true\n'))
+    jobs = {j.id: j for j in O.build_jobs(O.load_config(str(one)))}
+    v = jobs["vase__Qwen3-0.6B__math500__attn__512"]
+    assert flag(v.cmd, "--rollouts") == "1" and "--greedy" in v.cmd
+    sampled = {j.id: j for j in O.build_jobs(O.load_config(str(plain)))}["vase__Qwen3-0.6B__math500__attn__512"]
+    assert v.est_hours == pytest.approx(sampled.est_hours / 8)  # math500 samples 8 by default
+
 def test_n_examples_caps_and_is_passed(cfg_path):
     jobs = jobs_by_id(cfg_path, n_examples=200)
     sh = jobs["scissorhands__Qwen3-0.6B__planted__full__full"]

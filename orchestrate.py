@@ -188,11 +188,16 @@ def vase_max_tokens(cfg, task):
 def vase_jobs(cfg, model, task):
     vc, root = cfg["vase"], os.path.abspath(cfg["results_root"])
     vtask, nq, max_tokens = VASE_TASK.get(task, task), n_questions(cfg, task), vase_max_tokens(cfg, task)
-    hours = HOURS_PER_QUESTION * nq * LENGTH_FACTOR[task] * VASE_ROLLOUTS[task] / 8 * model_factor(model)
+    rollouts = vc.get("rollouts") or VASE_ROLLOUTS[task]
+    hours = HOURS_PER_QUESTION * nq * LENGTH_FACTOR[task] * rollouts / 8 * model_factor(model)
     base = [sys.executable, "vase.py", "--model", model, "--tasks", vtask, "--max_tokens", str(max_tokens),
             "--impl", vc["impl"], "--output_root", os.path.join(root, "vase")]
     if cfg.get("n_examples"):
         base += ["--n_examples", str(nq)]
+    if vc.get("rollouts"):
+        base += ["--rollouts", str(vc["rollouts"])]
+    if vc.get("greedy"):
+        base.append("--greedy")
     if vc.get("zeus", True):
         base.append("--zeus")
     jobs = []

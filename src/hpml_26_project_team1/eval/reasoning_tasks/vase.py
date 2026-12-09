@@ -62,6 +62,9 @@ def parse_args(argv=None):
     p.add_argument("--residual_length", type=int, default=64)
     p.add_argument("--max_tokens", type=int, default=32768)
     p.add_argument("--n_examples", type=int, default=None, help="first n questions per task; default: all")
+    p.add_argument("--rollouts", type=int, default=None,
+                   help="answers per question, decoded as one batch (default: the task's, 8-16 on reasoning tasks)")
+    p.add_argument("--greedy", action="store_true", help="greedy decoding instead of sampling")
     p.add_argument("--zeus", action="store_true", help="measure GPU energy per batch (needs Zeus + NVML)")
     p.add_argument("--impl", default="cudagraph", choices=IMPLS,
                    help="decode-loop optimization level (impls.py); baseline is VaSE's loop; part of the results path")
@@ -119,6 +122,10 @@ def build_commands(args):
                     "--num_gpus", "1", "--max_tokens", str(args.max_tokens)]
             if args.n_examples is not None:
                 base += ["--n_examples", str(args.n_examples)]
+            if args.rollouts is not None:
+                base += ["--rollouts", str(args.rollouts)]
+            if args.greedy:
+                base.append("--greedy")
             if args.zeus:
                 base.append("--zeus")
             base += ["--impl", args.impl]

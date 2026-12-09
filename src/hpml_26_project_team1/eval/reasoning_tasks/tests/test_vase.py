@@ -127,3 +127,9 @@ def test_default_impl_is_the_fastest():
 def test_unknown_impl_rejected():
     with pytest.raises(SystemExit):
         commands("--impl", "fast")
+
+
+def test_rollouts_and_greedy_are_passed_through_only_when_given():
+    assert all("--rollouts" not in c and "--greedy" not in c for c in commands())
+    cmds = commands("--rollouts", "1", "--greedy")
+    assert all(flag(c, "--rollouts") == "1" and "--greedy" in c for c in cmds)

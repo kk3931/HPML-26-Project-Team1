@@ -124,7 +124,7 @@ On one A100 the Qwen3-0.6B sweep is about 430 GPU-hours, roughly 18 days. On `a2
 
 Each harness keeps its own protocol, so compare methods within a harness first:
 - **scissorhands-kv:** one greedy answer per question. On LongBench v2 and planted, the model writes a free-text answer, thinking included, as VaSE's does. The answer is the last "The correct answer is (X)" in it. To read the A–D logits in one step instead, set `long_doc_mode = "choice"`, which is much faster.
-- **VaSE:** 8–16 sampled rollouts per question on the reasoning tasks, and 1 on the long-document tasks. Answers are graded from `\boxed{}`.
+- **VaSE:** by default 8–16 sampled rollouts per question on the reasoning tasks, and 1 on the long-document tasks. `sweeps/qwen3_0.6b.toml` sets `rollouts = 1` and `greedy = true` under `[vase]`, so every harness decodes one greedy answer per question and their energy compares like for like. Answers are graded from `\boxed{}`.
 - **H2O:** one greedy answer per question, in vLLM with batch 1, graded by `baselines/h2o/evaluation/adapters.py` (math answers from the last `oxed{}`, compared with math-verify; multiple-choice answers from the boxed letter). Its prompts are VaSE's: the question as written, plus VaSE's step-by-step `oxed{}` line on the math tasks.
 
 The tasks one harness lacked come from the other harness:
