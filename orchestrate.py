@@ -167,6 +167,8 @@ def sh_jobs(cfg, model, task):
         hours = HOURS_PER_QUESTION * nq * LENGTH_FACTOR[task]
     if cfg.get("n_examples"):
         base += ["--limit", str(nq)]
+    if sc.get("cuda_graph"):  # decode replayed from a CUDA graph, as VaSE (impl cudagraph) and vLLM's H2O do
+        base += ["--cuda_graph"]
     hours *= model_factor(model)
     jobs = []
     for method in sc["methods"]:
@@ -460,11 +462,11 @@ def measure_idle(gpus, root, seconds, py=None, work_iters=WORK_ITERS):
     """Idle power of each GPU, and its energy for a fixed reference workload, measured with Zeus
     before any job runs, into gpu_idle.json.
 
-    combine_results.py subtracts idle W x time from VaSE's and H2O's energy to get their dynamic
-    energy (they have no idle measurement), and scales a comparison between jobs on different GPUs by
-    each GPU's dynamic reference-work energy. scissorhands-kv measures idle itself at the start of
-    every job, with the same EnergyMeter. GPUs already in the file are not measured again (a resumed
-    sweep would measure them warm)."""
+    combine_results.py subtracts idle W x time from every harness's energy to get its dynamic energy,
+    so all three subtract the same figure on a GPU, and scales a comparison between jobs on different
+    GPUs by each GPU's dynamic reference-work energy. scissorhands-kv also measures idle itself at the
+    start of every job (same EnergyMeter); the table uses that only for a GPU missing from this file.
+    GPUs already in the file are not measured again (a resumed sweep would measure them warm)."""
     path = os.path.join(root, "gpu_idle.json")
     idle = {}
     if os.path.exists(path):

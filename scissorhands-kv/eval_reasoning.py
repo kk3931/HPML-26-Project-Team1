@@ -115,6 +115,8 @@ def run_settings(a, model, ds):
     data = {"data_file": os.path.basename(path), "data_sha256": file_sha256(path)} if path else {}
     if a.ratio_ref:
         data["ratio_ref"] = os.path.basename(a.ratio_ref)
+    if a.cuda_graph:  # only when set, so results files from before the flag still resume
+        data["cuda_graph"] = True
     return {**{k: getattr(a, k) for k in keys}, **data,
             "model_revision": getattr(model.config, "_commit_hash", None) or a.model_revision,
             "dataset_revision": None if path else dataset_revision(ds, a.dataset_revision),
@@ -154,6 +156,8 @@ def parse_args(argv=None):
                     help="default: 2048 for math500, 1024 for gsm8k, 8192 for gpqa, aime25, aime26 and hmmt")
     ap.add_argument("--limit", type=int, default=None, help="only the first N problems")
     ap.add_argument("--no_energy", action="store_true")
+    ap.add_argument("--cuda_graph", action="store_true",
+                    help="replay each decode step from a CUDA graph (scissorhands/model.py); same tokens and evictions")
     ap.add_argument("--energy_idle_s", type=float, default=5.0)
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
@@ -187,7 +191,7 @@ def main(argv=None):
         kw["quantization_config"] = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
                                                        bnb_4bit_compute_dtype=getattr(torch, a.dtype))
     model = AutoModelForCausalLM.from_pretrained(a.model, **kw).eval()
-    lm = ScissorhandsLM(model, tok)
+    lm = ScissorhandsLM(model, tok, cuda_graph=a.cuda_graph)
     meter = EnergyMeter(enabled=not a.no_energy, idle_seconds=a.energy_idle_s)
     print(f"energy: {'Zeus on' if meter.enabled else 'off'}"
           + (f", idle GPU power {meter.idle_w:.1f} W" if meter.idle_w is not None else ""), flush=True)

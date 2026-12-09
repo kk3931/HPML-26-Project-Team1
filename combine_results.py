@@ -48,21 +48,40 @@ from plot import RESIDUAL, kv_stats  # noqa: E402  (VaSE's cache arithmetic)
 # CUDA events around the keep decision, score accumulation and compaction. Its kept positions stay
 # inside Tangram, so needle_seen_end and kept_by_position are blank (and it doesn't run planted). Its
 # errors count failed questions plus those excluded because the prompt and answer room didn't fit.
+# Decode path (decode, graph_captures): whether a config's decode steps were replayed from CUDA graphs.
+#   scissorhands  cudagraph when run with --cuda_graph (recorded in its rows' run settings), with the mean
+#                 graphs captured per answer (1, plus one per 512 tokens a full cache grows); else eager
+#   vase          cudagraph for the eviction methods under impl cudagraph; dense runs eagerly (VaSE graphs
+#                 only its eviction cache), so its "control" configs (an eviction method at budget = max
+#                 tokens: graphed, never evicting) are a graphed no-eviction reference as well
+#   h2o           cudagraph: vLLM's default, which the runner doesn't turn off. Not read from the run.
+# Graph capture runs inside each answer's measured time for scissorhands and VaSE (a capture is about
+# one step's work, against thousands of steps); vLLM captures once when the engine starts, outside it.
+# Comparison with VaSE's control (vase eviction rows only; blank elsewhere), the same as the baseline
+# columns but against the same method's control config: acc_delta_vs_control, acc_delta_vs_control_se,
+# dyn_energy_saved_vs_control_pct, dyn_energy_saved_vs_control_se. Against dense, VaSE's energy saved also
+# includes graph vs eager decoding; against control it is the eviction's effect alone.
+# Idle power, which dynamic energy subtracts: every harness uses orchestrate.py's per-GPU reading
+# (gpu_idle.json), so the three subtract the same figure for the same GPU. scissorhands-kv also measures
+# idle itself at the start of each job (idle_w_job); its rows fall back to that when gpu_idle.json has no
+# reading for their GPU.
 # Columns that follow from these are left out: J per correct answer (J/answer / accuracy), J per
 # generated token (J/answer / generated tokens), power (J/answer / s/answer), compression ratio
 # (tokens seen / peak tokens held), peak KV MB (peak tokens x the model's KV bytes per token). Also left
 # out as low value: eviction count (set by answer length and budget; evicted_pct says the same), the
 # planted fact after prefill (always 1 in VaSE, which never evicts in prefill), total energy by phase
 # (dynamic shows the method's effect), and the protocol text (in combined.md's header).
-COLUMNS = ["model", "task", "harness", "method", "budget", "n_questions", "answers_per_question",
-           "accuracy", "accuracy_se",
+COLUMNS = ["model", "task", "harness", "method", "budget", "decode", "graph_captures", "n_questions",
+           "answers_per_question", "accuracy", "accuracy_se",
            "j_per_answer", "dyn_j_per_answer", "dyn_j_per_correct",
-           "dyn_prefill_j_per_answer", "dyn_decode_j_per_answer", "idle_w",
+           "dyn_prefill_j_per_answer", "dyn_decode_j_per_answer", "idle_w", "idle_w_job",
            "s_per_answer", "prefill_s_per_answer", "decode_s_per_answer", "avg_generated_tokens",
            "tokens_seen_per_answer", "peak_kv_tokens_per_head", "peak_kv_mb_per_answer", "evicted_pct",
            "peak_gpu_mb",
            "eviction_s_per_answer", "needle_seen_end", "kept_by_position", "truncated_pct",
            "acc_delta", "acc_delta_se", "dyn_energy_saved_pct", "dyn_energy_saved_se",
+           "acc_delta_vs_control", "acc_delta_vs_control_se",
+           "dyn_energy_saved_vs_control_pct", "dyn_energy_saved_vs_control_se",
            "same_questions_as_baseline", "same_gpu_as_baseline", "gpu_energy_factor",
            "errors", "gpu_index", "source"]
 # Time by phase, per answer: prefill (the prompt and the first token) and decode (the rest), the same split
@@ -153,8 +172,23 @@ def gpu_by_output(root):
     return out
 
 
+def scissorhands_answer_dyn(r, idle_w):
+    """An answer's dynamic energy with idle power idle_w. The answer's measured window is recovered from
+    the row's own subtraction (dynamic = total - its idle x window); without one, prefill + decode time."""
+    total, own_dyn, own_idle = r.get("energy_total_j"), r.get("energy_dynamic_j"), r.get("gpu_idle_w")
+    if total is None or idle_w is None:
+        return own_dyn
+    if own_dyn is not None and own_idle:
+        s = (total - own_dyn) / own_idle
+    elif r.get("prefill_s") is not None and r.get("decode_s") is not None:
+        s = r["prefill_s"] + r["decode_s"]
+    else:
+        return own_dyn
+    return total - idle_w * s
+
+
 def scissorhands_rows(root, gpus):
-    rows = []
+    rows, idle = [], load_idle(root)
     for path in sorted(glob.glob(os.path.join(root, "scissorhands", "*", "*", "*_b*.jsonl"))):
         model = os.path.basename(os.path.dirname(os.path.dirname(path)))
         task = os.path.basename(os.path.dirname(path))
@@ -173,19 +207,28 @@ def scissorhands_rows(root, gpus):
         rs = list(good.values())
         if not rs:
             continue
-        total_j, dyn_j = total_or_none(rs, "energy_total_j"), total_or_none(rs, "energy_dynamic_j")
+        gpu = gpus.get(os.path.normcase(os.path.abspath(path)))
+        idle_job = mean([r.get("gpu_idle_w") for r in rs])
+        idle_w = idle.get(str(gpu)) if gpu is not None else None
+        if idle_w is None:
+            idle_w = idle_job  # no sweep reading for this GPU: the job's own
+        qdyn = {r["_id"]: scissorhands_answer_dyn(r, idle_w) for r in rs}
+        total_j = total_or_none(rs, "energy_total_j")
+        dyn_j = sum(qdyn.values()) if None not in qdyn.values() else None
+        graphed = any((r.get("run") or {}).get("cuda_graph") for r in rs)
         n_correct = sum(bool(r.get("judge")) for r in rs)
         new_tokens = sum(r.get("new_tokens") or 0 for r in rs)
         seen = sum((r.get("prompt_tokens") or 0) + (r.get("new_tokens") or 0) for r in rs)
         peak = sum(r.get("peak_kv_tokens_per_head") or 0 for r in rs)
         kept = sum(r.get("final_kv_tokens_per_head") or 0 for r in rs)
-        idle_w = mean([r.get("gpu_idle_w") for r in rs])
         rows.append({
             "model": model, "task": task, "harness": "scissorhands", "method": method, "budget": budget,
+            "decode": "cudagraph" if graphed else "eager",
+            "graph_captures": mean([r.get("graph_captures") for r in rs]) if graphed else None,
             "n_questions": len(rs), "answers_per_question": 1, "accuracy": n_correct / len(rs),
             "accuracy_se": std_error([float(bool(r.get("judge"))) for r in rs]),
             **energy_columns(total_j, dyn_j, len(rs), n_correct),
-            "idle_w": idle_w,
+            "idle_w": idle_w, "idle_w_job": idle_job,
             **phase_columns(len(rs), total_or_none(rs, "energy_prefill_j"), total_or_none(rs, "energy_decode_j"),
                             total_or_none(rs, "prefill_s"), total_or_none(rs, "decode_s"), idle_w),
             "s_per_answer": mean([(r.get("prefill_s") or 0) + (r.get("decode_s") or 0) for r in rs]),
@@ -202,8 +245,8 @@ def scissorhands_rows(root, gpus):
                                          else None for r in rs]) if any(r.get("hit_max_tokens") is not None
                                                                         for r in rs) else None,
             "_scores": {r["_id"]: float(bool(r.get("judge"))) for r in rs},
-            "_dyn": {r["_id"]: r.get("energy_dynamic_j") for r in rs},
-            "errors": errors, "gpu_index": gpus.get(os.path.normcase(os.path.abspath(path))),
+            "_dyn": qdyn,
+            "errors": errors, "gpu_index": gpu,
             "source": os.path.relpath(path, root),
         })
     return rows
@@ -343,7 +386,7 @@ def vase_rows(root):
     for path in sorted(glob.glob(pattern)):
         cfg_dir = os.path.dirname(path)
         parts = os.path.relpath(cfg_dir, os.path.join(root, "vase")).split(os.sep)
-        vtask, model, max_tokens, _, _impl, method, name = parts
+        vtask, model, max_tokens, _, impl, method, name = parts
         max_tokens = int(max_tokens.rsplit("_", 1)[1])  # max_tokens_8192
         m = re.search(r"_budget=(\d+)", name)
         budget = "dense" if m is None else ("control" if int(m.group(1)) >= max_tokens else m.group(1))
@@ -374,9 +417,12 @@ def vase_rows(root):
         cache = met.get("cache") or {}
         rows.append({
             "model": model, "task": TASK_FROM_VASE.get(vtask, vtask), "harness": "vase", "method": method,
-            "budget": budget, "n_questions": n, "answers_per_question": runs, "accuracy": met["acc_mean"],
+            "budget": budget,
+            # VaSE builds graphs only for its eviction cache (impls.impl_options): dense decodes eagerly
+            "decode": "cudagraph" if impl == "cudagraph" and method != "dense" else "eager",
+            "graph_captures": None, "n_questions": n, "answers_per_question": runs, "accuracy": met["acc_mean"],
             "accuracy_se": std_error(list(scores.values())),
-            **energy_columns(total_j, dyn_j, answers, n_correct), "idle_w": idle_w,
+            **energy_columns(total_j, dyn_j, answers, n_correct), "idle_w": idle_w, "idle_w_job": None,
             **phase_columns(answers, ph.get("prefill_j"), ph.get("decode_j"), ph.get("prefill_s"),
                             ph.get("decode_s"), idle_w),
             "s_per_answer": ratio(met.get("total_time_s"), answers),
@@ -429,9 +475,10 @@ def h2o_rows(root, gpus):
                    if measured and sum(seen) else None)
         rows.append({
             "model": model, "task": task, "harness": "h2o", "method": method, "budget": budget,
+            "decode": "cudagraph", "graph_captures": None,  # vLLM's default (not read from the run)
             "n_questions": len(rs), "answers_per_question": 1, "accuracy": n_correct / len(rs),
             "accuracy_se": std_error(list(score.values())),
-            **energy_columns(total_j, dyn_j, len(rs), n_correct), "idle_w": idle_w,
+            **energy_columns(total_j, dyn_j, len(rs), n_correct), "idle_w": idle_w, "idle_w_job": None,
             **phase_columns(len(rs), total_or_none(rs, "prefill_gpu_energy_joules"),
                             total_or_none(rs, "decode_gpu_energy_joules"),
                             total_or_none(rs, "prefill_window_seconds"),
@@ -452,46 +499,60 @@ def h2o_rows(root, gpus):
     return rows
 
 
-def add_baseline_columns(rows, factors=None):
-    """Fill the comparison columns from each row's per-question scores and dynamic energy (the
-    private _scores and _dyn, which are dropped here). factors: gpu_energy_factors()."""
-    factors = factors or {}
-    data = [(r.pop("_scores", {}), r.pop("_dyn", {})) for r in rows]
-    base = {(r["model"], r["task"], r["harness"]): i for i, r in enumerate(rows)
-            if r["method"] == BASELINE[r["harness"]]}
-    for r in rows:
-        r["gpu_energy_factor"] = factors.get(str(r["gpu_index"])) if r.get("gpu_index") is not None else None
-    for r, (scores, dyn) in zip(rows, data):
-        r.update(acc_delta=None, acc_delta_se=None, dyn_energy_saved_pct=None, dyn_energy_saved_se=None,
-                 same_questions_as_baseline=None, same_gpu_as_baseline=None)
-        i = base.get((r["model"], r["task"], r["harness"]))
-        if i is None:
-            continue
-        b_scores, b_dyn = data[i]
-        b = rows[i]
-        scale_mine = scale_theirs = 1.0
-        if r.get("gpu_index") is not None and b.get("gpu_index") is not None:
-            r["same_gpu_as_baseline"] = str(r["gpu_index"]) == str(b["gpu_index"])
-            if not r["same_gpu_as_baseline"] and r["gpu_energy_factor"] and b["gpu_energy_factor"]:
-                scale_mine, scale_theirs = 1 / r["gpu_energy_factor"], 1 / b["gpu_energy_factor"]
-        common = sorted(set(scores) & set(b_scores), key=str)
-        r["same_questions_as_baseline"] = set(scores) == set(b_scores)
-        if not common:
-            continue
+def compare(r, b, scores, dyn, b_scores, b_dyn):
+    """Row r against reference row b, question by question: (acc_delta, acc_delta_se, dyn_energy_saved_pct,
+    dyn_energy_saved_se, same_questions, same_gpu). Energy is scaled by each GPU's factor when they differ."""
+    same_gpu = None
+    scale_mine = scale_theirs = 1.0
+    if r.get("gpu_index") is not None and b.get("gpu_index") is not None:
+        same_gpu = str(r["gpu_index"]) == str(b["gpu_index"])
+        if not same_gpu and r["gpu_energy_factor"] and b["gpu_energy_factor"]:
+            scale_mine, scale_theirs = 1 / r["gpu_energy_factor"], 1 / b["gpu_energy_factor"]
+    same_q = set(scores) == set(b_scores)
+    acc = acc_se = saved = saved_se = None
+    common = sorted(set(scores) & set(b_scores), key=str)
+    if common:
         d = [scores[q] - b_scores[q] for q in common]
-        r["acc_delta"] = sum(d) / len(d)
-        r["acc_delta_se"] = std_error(d)
+        acc, acc_se = sum(d) / len(d), std_error(d)
         mine, theirs = [dyn.get(q) for q in common], [b_dyn.get(q) for q in common]
         if None not in mine and None not in theirs and sum(theirs):
             mine = [m * scale_mine for m in mine]
             theirs = [t * scale_theirs for t in theirs]
             ratio_ = sum(mine) / sum(theirs)
-            r["dyn_energy_saved_pct"] = 100 * (1 - ratio_)
+            saved = 100 * (1 - ratio_)
             n = len(common)
             if n >= 2:
                 # ratio estimator: SE(R) = sqrt(sum (m - R b)^2 / (n (n - 1))) / mean(b)
                 resid = sum((m - ratio_ * b) ** 2 for m, b in zip(mine, theirs))
-                r["dyn_energy_saved_se"] = 100 * (resid / (n * (n - 1))) ** 0.5 / abs(sum(theirs) / n)
+                saved_se = 100 * (resid / (n * (n - 1))) ** 0.5 / abs(sum(theirs) / n)
+    return acc, acc_se, saved, saved_se, same_q, same_gpu
+
+
+def add_baseline_columns(rows, factors=None):
+    """Fill the comparison columns from each row's per-question scores and dynamic energy (the
+    private _scores and _dyn, which are dropped here): against the harness's no-eviction baseline, and
+    for VaSE's eviction configs also against the same method's control. factors: gpu_energy_factors()."""
+    factors = factors or {}
+    data = [(r.pop("_scores", {}), r.pop("_dyn", {})) for r in rows]
+    base = {(r["model"], r["task"], r["harness"]): i for i, r in enumerate(rows)
+            if r["method"] == BASELINE[r["harness"]]}
+    control = {(r["model"], r["task"], r["method"]): i for i, r in enumerate(rows)
+               if r["harness"] == "vase" and r["budget"] == "control"}
+    for r in rows:
+        r["gpu_energy_factor"] = factors.get(str(r["gpu_index"])) if r.get("gpu_index") is not None else None
+    for r, (scores, dyn) in zip(rows, data):
+        r.update(acc_delta=None, acc_delta_se=None, dyn_energy_saved_pct=None, dyn_energy_saved_se=None,
+                 same_questions_as_baseline=None, same_gpu_as_baseline=None,
+                 acc_delta_vs_control=None, acc_delta_vs_control_se=None,
+                 dyn_energy_saved_vs_control_pct=None, dyn_energy_saved_vs_control_se=None)
+        i = base.get((r["model"], r["task"], r["harness"]))
+        if i is not None:
+            (r["acc_delta"], r["acc_delta_se"], r["dyn_energy_saved_pct"], r["dyn_energy_saved_se"],
+             r["same_questions_as_baseline"], r["same_gpu_as_baseline"]) = compare(r, rows[i], scores, dyn, *data[i])
+        j = control.get((r["model"], r["task"], r["method"])) if r["harness"] == "vase" else None
+        if j is not None and str(r["budget"]).isdigit():
+            (r["acc_delta_vs_control"], r["acc_delta_vs_control_se"], r["dyn_energy_saved_vs_control_pct"],
+             r["dyn_energy_saved_vs_control_se"], _, _) = compare(r, rows[j], scores, dyn, *data[j])
 
 
 def sort_key(r):
@@ -516,9 +577,10 @@ def write_md(rows, path):
              f"h2o: {PROTOCOL['h2o']}).", "",
              "dyn = dynamic energy, total minus idle power x time. tokens seen = prompt + generated tokens; peak "
              "= the most KV tokens a head held; evicted % = share of the tokens written to the cache that "
-             "eviction removed. scissorhands-kv measures peak and idle power; for VaSE peak and evicted % are "
-             "computed from answer lengths and the budget, with idle power measured per GPU at the start of the "
-             "sweep. needle end = share of (layer, KV head) pairs holding the planted fact at the last token.", "",
+             "eviction removed. scissorhands-kv and H2O measure peak; for VaSE peak and evicted % are "
+             "computed from answer lengths and the budget. Idle power is measured per GPU at the start of the "
+             "sweep and is the same for every harness on a GPU (scissorhands-kv falls back to its own reading "
+             "when the sweep has none). needle end = share of (layer, KV head) pairs holding the planted fact at the last token.", "",
              "Δacc vs base = accuracy minus the no-eviction baseline's (scissorhands: full, vase and h2o: dense), in "
              "points, "
              "over the questions both answered, with its paired standard error; * = the two configs answered "
@@ -529,9 +591,16 @@ def write_md(rows, path):
              "per token per head, the cache one answer needed, comparable across harnesses. truncated % = "
              "answers cut off at the generation limit. prefill / decode s = time per answer by phase (prefill "
              "includes the first token). † = the config and its baseline ran on different GPUs; the energy "
-             "saved is corrected by each GPU's energy for a fixed reference workload (GPU factor).", ""]
-    head = ["harness", "method", "budget", "n", "ans/q", "acc ± se", "Δacc vs base ± se", "dyn energy saved % ± se",
-            "truncated %", "J/answer", "dyn J/answer", "dyn J/correct",
+             "saved is corrected by each GPU's energy for a fixed reference workload (GPU factor).", "",
+             "decode = whether decode steps were replayed from CUDA graphs (cudagraph) or launched from Python "
+             "(eager); graphs = graphs captured per answer (scissorhands-kv). VaSE graphs only its eviction "
+             "cache, so its dense baseline decodes eagerly and its energy saved vs dense includes graph vs "
+             "eager decoding; vs control compares against the same method at budget = max tokens (graphed, "
+             "never evicting), the eviction's effect alone. H2O's cudagraph is vLLM's default, not read from "
+             "the run. Graph capture is inside each answer's time for scissorhands-kv and VaSE (about one "
+             "step's work per capture); vLLM captures once at engine start, outside it.", ""]
+    head = ["harness", "method", "budget", "decode", "graphs", "n", "ans/q", "acc ± se", "Δacc vs base ± se",
+            "dyn energy saved % ± se", "truncated %", "Δacc vs control ± se", "dyn saved vs control % ± se", "J/answer", "dyn J/answer", "dyn J/correct",
             "dyn prefill J/ans", "dyn decode J/ans", "idle W", "s/answer", "prefill s/ans", "decode s/ans",
             "gen tokens", "tokens seen", "peak KV/head", "peak KV MB", "evicted %", "peak GPU MB", "evict s/ans",
             "needle end", "kept 1st/last tenth", "errors", "GPU", "GPU factor"]
@@ -558,8 +627,16 @@ def write_md(rows, path):
             saved += f" ± {r['dyn_energy_saved_se']:.1f}"
         if saved and r.get("same_gpu_as_baseline") is False:
             saved += " †"
-        cells = [r["harness"], r["method"], r["budget"], r["n_questions"], r["answers_per_question"], acc,
-                 delta, saved, fmt(r["truncated_pct"]), fmt(r["j_per_answer"]), fmt(r["dyn_j_per_answer"]), fmt(r["dyn_j_per_correct"]),
+        c_delta = ""
+        if r.get("acc_delta_vs_control") is not None:
+            c_delta = f"{100 * r['acc_delta_vs_control']:+.1f}"
+            if r.get("acc_delta_vs_control_se") is not None:
+                c_delta += f" ± {100 * r['acc_delta_vs_control_se']:.1f}"
+        c_saved = fmt(r["dyn_energy_saved_vs_control_pct"])
+        if c_saved and r.get("dyn_energy_saved_vs_control_se") is not None:
+            c_saved += f" ± {r['dyn_energy_saved_vs_control_se']:.1f}"
+        cells = [r["harness"], r["method"], r["budget"], r["decode"], fmt(r["graph_captures"]), r["n_questions"],
+                 r["answers_per_question"], acc, delta, saved, fmt(r["truncated_pct"]), c_delta, c_saved, fmt(r["j_per_answer"]), fmt(r["dyn_j_per_answer"]), fmt(r["dyn_j_per_correct"]),
                  fmt(r["dyn_prefill_j_per_answer"]), fmt(r["dyn_decode_j_per_answer"]), fmt(r["idle_w"]),
                  fmt(r["s_per_answer"]), fmt(r["prefill_s_per_answer"]), fmt(r["decode_s_per_answer"]),
                  fmt(r["avg_generated_tokens"], 4), fmt(r["tokens_seen_per_answer"], 4),

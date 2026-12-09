@@ -236,6 +236,8 @@ def run_settings(a, model, ds):
         data["protect_question"] = True
     if a.normalize_scores:
         data["normalize_scores"] = True
+    if a.cuda_graph:
+        data["cuda_graph"] = True
     return {**{k: getattr(a, k) for k in keys}, **data,
             "model_revision": getattr(model.config, "_commit_hash", None) or a.model_revision,
             "dataset_revision": None if a.data_file else dataset_revision(ds, a.dataset_revision),
@@ -292,6 +294,8 @@ def parse_args():
     ap.add_argument("--difficulty", default=None, choices=["easy", "hard"], help="filter")
     ap.add_argument("--limit", type=int, default=None, help="evaluate only the first N examples")
     ap.add_argument("--no_energy", action="store_true", help="disable Zeus energy measurement")
+    ap.add_argument("--cuda_graph", action="store_true",
+                    help="replay each decode step from a CUDA graph (scissorhands/model.py); same tokens and evictions")
     ap.add_argument("--energy_cpu", action="store_true",
                     help="also measure CPU/DRAM via RAPL (needs root / zeusd; usually unavailable on GCE VMs)")
     ap.add_argument("--energy_idle_s", type=float, default=5.0,
@@ -331,7 +335,7 @@ def main():
         kw["quantization_config"] = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
                                                        bnb_4bit_compute_dtype=getattr(torch, a.dtype))
     model = AutoModelForCausalLM.from_pretrained(a.model, **kw).eval()
-    lm = ScissorhandsLM(model, tok, fp32_attention=a.fp32_attention)
+    lm = ScissorhandsLM(model, tok, fp32_attention=a.fp32_attention, cuda_graph=a.cuda_graph)
     meter = EnergyMeter(enabled=not a.no_energy, measure_cpu=a.energy_cpu, idle_seconds=a.energy_idle_s)
     print(f"energy: {'Zeus on' if meter.enabled else 'off'}"
           + (f", idle GPU power {meter.idle_w:.1f} W" if meter.idle_w is not None else ""), flush=True)

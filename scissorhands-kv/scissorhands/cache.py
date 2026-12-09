@@ -24,6 +24,14 @@ extra compute is amortised.
 
 With GQA models one KV head is shared by several query heads; the low-score counts
 of all query heads in a group are summed, and eviction happens per KV head.
+
+Static mode (make_static, for decode replayed from a CUDA graph; model.py) keeps every layer in
+buffers that don't move: a graph replays kernels on fixed addresses and can't read the host. Each
+layer holds B + 1 slots (a full cache grows by STATIC_GROW, and the graph is then recaptured),
+writes each new token at a slot index kept on the GPU, and masks the slots past it. The stored
+queries become a ring of w slots (unused ones at position -1, which no key is visible to). Eviction
+then rewrites the buffers in place, and runs after the step's forward, which gives the same result
+as compressing each layer inside the pass: a layer's compression only touches that layer.
 """
 from __future__ import annotations
 
@@ -85,10 +93,12 @@ class ScissorhandsConfig:
 
 
 GROW = 256  # spare token slots a layer's buffers get when they grow, so decoding doesn't copy every step
+STATIC_GROW = 512  # static mode, full cache: slots added when a layer fills up (each costs a graph recapture)
 
 
 class _LayerState:
-    __slots__ = ("kbuf", "vbuf", "pbuf", "n", "q_hist", "q_pos", "budget", "n_compressions", "evicted", "tied")
+    __slots__ = ("kbuf", "vbuf", "pbuf", "n", "q_hist", "q_pos", "budget", "n_compressions", "evicted", "tied",
+                 "static", "n_dev", "slots", "q_next", "q_count")
 
     def __init__(self, budget: Optional[int]):
         # k, v, pos below are the first n slots of these buffers, which have room to grow
@@ -102,6 +112,12 @@ class _LayerState:
         self.n_compressions = 0
         self.evicted = 0                            # tokens evicted, summed over heads
         self.tied = 0                               # of those, how many tied with the worst token kept
+        # static mode (ScissorhandsCache.make_static)
+        self.static = False
+        self.n_dev: Optional[torch.Tensor] = None   # (1,) n on the GPU: the slot the next token is written to
+        self.slots: Optional[torch.Tensor] = None   # (capacity,) 0..capacity-1, to mask the slots past n
+        self.q_next: Optional[torch.Tensor] = None  # (1,) ring slot the next query is written to
+        self.q_count = 0                            # queries stored so far (the ring holds min(q_count, w))
 
     @property
     def k(self) -> Optional[torch.Tensor]:          # (b, Hkv, n, d)
@@ -116,8 +132,26 @@ class _LayerState:
         return None if self.pbuf is None else self.pbuf[:, :, :self.n]
 
     def replace(self, k, v, pos):
-        """Hold exactly these tensors (e.g. the tokens a compression kept); the next append regrows."""
+        """Hold exactly these tensors (e.g. the tokens a compression kept); the next append regrows.
+        In static mode they're copied into the start of the existing buffers instead."""
+        if self.static:
+            n = k.shape[2]
+            self.kbuf[:, :, :n], self.vbuf[:, :, :n], self.pbuf[:, :, :n] = k, v, pos
+            self.n = n
+            self.n_dev.fill_(n)
+            return
         self.kbuf, self.vbuf, self.pbuf, self.n = k, v, pos, k.shape[2]
+
+    def resize(self, capacity: int):
+        """Static mode: move to buffers of `capacity` slots (the first n kept), so a graph must be recaptured."""
+        n = self.n
+        b, hkv, _, d = self.kbuf.shape
+        # zeros, not empty: a masked slot gets weight 0, and 0 * NaN in uninitialised memory is still NaN
+        kbuf, vbuf = self.kbuf.new_zeros(b, hkv, capacity, d), self.vbuf.new_zeros(b, hkv, capacity, self.vbuf.shape[3])
+        pbuf = self.pbuf.new_full((b, hkv, capacity), -1)
+        kbuf[:, :, :n], vbuf[:, :, :n], pbuf[:, :, :n] = self.k, self.v, self.pos
+        self.kbuf, self.vbuf, self.pbuf = kbuf, vbuf, pbuf
+        self.slots = torch.arange(capacity, device=kbuf.device)
 
     def append(self, k, v, pos):
         n, L = self.n, k.shape[2]
@@ -129,6 +163,7 @@ class _LayerState:
             if n:
                 kbuf[:, :, :n], vbuf[:, :, :n], pbuf[:, :, :n] = self.k, self.v, self.pos
             self.kbuf, self.vbuf, self.pbuf = kbuf, vbuf, pbuf
+        assert not self.static, "static mode writes with append_static"
         self.kbuf[:, :, n:n + L], self.vbuf[:, :, n:n + L], self.pbuf[:, :, n:n + L] = k, v, pos
         self.n = n + L
 
@@ -190,6 +225,7 @@ class ScissorhandsCache:
         st = self.layers[layer_idx]
         if st.budget is None or self.cfg.policy != "scissorhands":
             return
+        assert not st.static, "static mode records with append_static"
         w = self.cfg.history_window
         q = q[:, :, -w:].detach()
         positions = positions[-w:].to(q.device)
@@ -210,7 +246,112 @@ class ScissorhandsCache:
             return
         m = max(1, int(self.cfg.drop_frac * st.budget))
         drop = max(m, n - st.budget)          # chunked prefill may overshoot by more than m
+        if st.static:  # compression rewrites the buffers attended_pos is a view of
+            self.attended_pos[layer_idx] = st.pos.clone()
         self._compress(st, drop, current_pos)
+
+    # ------------------------------------------------------------------ static mode (CUDA graph decode)
+    def records_queries(self, st: _LayerState) -> bool:
+        return st.budget is not None and self.cfg.policy == "scissorhands"
+
+    def make_static(self):
+        """Move every layer to fixed buffers (see the module docstring). Call after prefill."""
+        w = self.cfg.history_window
+        for st in self.layers:
+            if st.static:
+                continue
+            st.static = True
+            st.n_dev = torch.tensor([st.n], device=st.kbuf.device)
+            st.resize(st.budget + 1 if st.budget is not None else st.n + STATIC_GROW)
+            if self.records_queries(st):
+                b, H, l, d = st.q_hist.shape
+                ring = st.q_hist.new_zeros(b, H, w, d)
+                ring_pos = st.q_pos.new_full((w,), -1)
+                ring[:, :, :l], ring_pos[:l] = st.q_hist, st.q_pos
+                st.q_hist, st.q_pos, st.q_count = ring, ring_pos, l
+                st.q_next = torch.tensor([l % w], device=ring.device)
+
+    def grow_static(self) -> bool:
+        """Before a static step: give a full layer STATIC_GROW more slots. True if any buffer moved."""
+        moved = False
+        for st in self.layers:
+            if st.n + 1 > st.kbuf.shape[2]:
+                assert st.budget is None, "a budgeted layer compresses before it fills its B + 1 slots"
+                st.resize(st.n + 1 + STATIC_GROW)
+                moved = True
+        return moved
+
+    def append_static(self, layer_idx: int, k, v, q, pos):
+        """One decode token (k, v: (b, Hkv, 1, d); q: (b, H, 1, d); pos: (1,) on the GPU), with no host
+        reads or host state, so a CUDA graph can replay it. Returns the whole K, V buffers and a
+        (capacity,) mask of the slots in use, this token's included. Host counters: after_static_step."""
+        st = self.layers[layer_idx]
+        b, hkv = k.shape[:2]
+        st.kbuf.index_copy_(2, st.n_dev, k)
+        st.vbuf.index_copy_(2, st.n_dev, v)
+        st.pbuf.index_copy_(2, st.n_dev, pos.view(1, 1, 1).expand(b, hkv, 1))
+        valid = st.slots <= st.n_dev
+        st.n_dev.add_(1)
+        if self.records_queries(st):
+            st.q_hist.index_copy_(2, st.q_next, q.detach())
+            st.q_pos.index_copy_(0, st.q_next, pos)
+            st.q_next.add_(1).remainder_(self.cfg.history_window)
+        return st.kbuf, st.vbuf, valid
+
+    def after_static_step(self, current_pos: int):
+        """The host side of a static step: advance the counters, then compress the layers over budget,
+        in layer order as the eager pass does (so peak_bytes sees the same states).
+
+        peak_bytes is kept with running totals: every layer holds the same (b, Hkv, d) per token,
+        so kv_bytes() + q_bytes() is (tokens held) x per-token bytes, updated as each layer changes.
+        Calling them for every layer would rescan all layers per layer, L^2 Python steps per token,
+        which can take as long as the graphed step itself. The totals are the same integers."""
+        w = self.cfg.history_window
+        st0 = self.layers[0]
+        kv_unit = 2 * st0.kbuf[:, :, :1].numel() * st0.kbuf.element_size()
+        kv = sum(st.n for st in self.layers) * kv_unit
+        q, q_unit = 0, 0
+        for st in self.layers:
+            if self.records_queries(st):
+                q_unit = st.q_hist[:, :, :1].numel() * st.q_hist.element_size()
+                q += min(st.q_count, w) * q_unit
+        for i, st in enumerate(self.layers):
+            st.n += 1
+            kv += kv_unit
+            if self.records_queries(st):
+                if st.q_count < w:
+                    q += q_unit
+                st.q_count += 1
+            self.peak_tokens = max(self.peak_tokens, st.n)
+            self.attended_tokens = st.n if i == 0 else max(self.attended_tokens, st.n)
+            self.attended_pos[i] = st.pos
+            self.peak_bytes = max(self.peak_bytes, kv + q)
+            before = st.n
+            self.maybe_compress(i, current_pos)
+            kv -= (before - st.n) * kv_unit
+
+    def would_compress(self) -> bool:
+        """Whether the next static step compresses some layer (it reaches B + 1 tokens)."""
+        return any(st.budget is not None and st.n + 1 > st.budget for st in self.layers)
+
+    def snapshot(self):
+        """The host-side stats a static step changes, for rollback()."""
+        return self.peak_tokens, self.attended_tokens, self.peak_bytes, list(self.attended_pos)
+
+    def rollback(self, steps: int, snap):
+        """Undo the last `steps` static steps, none of which compressed (the caller makes sure): the
+        layers forget their last tokens and stored queries, and the stats return to `snap`, taken
+        before the first of them. The slots past n are masked, so what was written there is inert.
+        The ring slots those queries overwrote are lost, so nothing may compress after this."""
+        w = self.cfg.history_window
+        for st in self.layers:
+            st.n -= steps
+            st.n_dev.fill_(st.n)
+            if self.records_queries(st):
+                st.q_count -= steps
+                st.q_next.fill_(st.q_count % w)
+        self.peak_tokens, self.attended_tokens, self.peak_bytes, pos = snap
+        self.attended_pos = list(pos)
 
     # ------------------------------------------------------------------ Algorithm 2
     @torch.no_grad()
@@ -294,7 +435,12 @@ class ScissorhandsCache:
 
     def q_bytes(self) -> int:
         """Stored queries, which exist only for scoring but take memory just as the KV does."""
-        return sum(st.q_hist.numel() * st.q_hist.element_size() for st in self.layers if st.q_hist is not None)
+        tot = 0
+        for st in self.layers:
+            if st.q_hist is not None:  # static mode: count the ring's filled slots, not its size
+                rows = min(st.q_count, st.q_hist.shape[2]) if st.static else st.q_hist.shape[2]
+                tot += st.q_hist[:, :, :rows].numel() * st.q_hist.element_size()
+        return tot
 
     def compressions(self) -> int:
         return sum(st.n_compressions for st in self.layers)

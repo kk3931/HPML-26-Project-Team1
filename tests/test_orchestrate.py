@@ -58,6 +58,17 @@ def test_grid_size_and_harness_split(cfg_path):
     assert sum(j.harness == "vase" for j in jobs.values()) == 6
 
 
+def test_scissorhands_cuda_graph_flag(cfg_path, tmp_path):
+    sh = [j for j in O.build_jobs(O.load_config(cfg_path)) if j.harness == "scissorhands"]
+    assert sh and not any("--cuda_graph" in j.cmd for j in sh)
+    p = tmp_path / "graph.toml"
+    p.write_text(open(cfg_path).read().replace('long_doc_mode = "choice"', 'long_doc_mode = "choice"\ncuda_graph = true'))
+    sh = [j for j in O.build_jobs(O.load_config(str(p))) if j.harness == "scissorhands"]
+    assert sh and all("--cuda_graph" in j.cmd for j in sh)
+    for cfg in ("qwen3_0.6b.toml", "full.toml"):  # the sweeps graph every harness's decode
+        assert O.load_config(os.path.join(ROOT, "sweeps", cfg))["scissorhands"]["cuda_graph"] is True
+
+
 def test_scissorhands_commands(cfg_path):
     jobs = jobs_by_id(cfg_path)
     full = jobs["scissorhands__Qwen3-0.6B__math500__full__full"]
@@ -439,7 +450,15 @@ def test_combine_gives_both_harnesses_the_same_columns(tmp_path):
 
     s = got[("scissorhands", "random", "512")]
     va = got[("vase", "attn", "512")]
-    assert set(s) == set(va) == set(C.COLUMNS) and len(C.COLUMNS) == 38
+    assert set(s) == set(va) == set(C.COLUMNS) and len(C.COLUMNS) == 45
+    # decode path: VaSE graphs its eviction cache under impl cudagraph, never dense; these rows predate
+    # scissorhands-kv's --cuda_graph
+    assert va["decode"] == "cudagraph" and got[("vase", "dense", "dense")]["decode"] == "eager"
+    assert s["decode"] == "eager" and s["graph_captures"] is None and s["idle_w_job"] == 50
+    # against attn's control, which here has the same per-question scores and energy
+    assert va["acc_delta_vs_control"] == 0 and va["dyn_energy_saved_vs_control_pct"] == 0
+    assert got[("vase", "attn", "control")]["acc_delta_vs_control"] is None
+    assert s["acc_delta_vs_control"] is None and s["dyn_energy_saved_vs_control_pct"] is None
     # time by phase; peak KV MB = peak tokens x Qwen3-0.6B's 2 x 28 layers x 8 KV heads x 128 x 2 bytes
     assert s["prefill_s_per_answer"] == 1 and s["decode_s_per_answer"] == 4
     assert s["peak_kv_mb_per_answer"] == pytest.approx(100 * 2 * 28 * 8 * 128 * 2 / 2 ** 20)
@@ -496,6 +515,35 @@ def test_combine_gives_both_harnesses_the_same_columns(tmp_path):
     assert lines[0].startswith("model,task,harness") and '"[0.3, 0.3' in "".join(lines)
 
 
+def test_combine_scissorhands_uses_the_sweeps_idle_power_and_records_graphs(tmp_path):
+    root = tmp_path / "res"
+    d = root / "scissorhands" / "Qwen3-0.6B" / "math500"
+    d.mkdir(parents=True)
+    graph = {"cuda_graph": True}
+    # own idle 50 W: dynamic 6 of 10 J means a 0.08 s window; the sweep read 25 W on this GPU: 10 - 2 = 8 J
+    rows = [{"_id": "a", "judge": True, "energy_total_j": 10.0, "energy_dynamic_j": 6.0, "gpu_idle_w": 50.0,
+             "prefill_s": 0.01, "decode_s": 0.06, "energy_prefill_j": 2.0, "energy_decode_j": 8.0,
+             "graph_captures": 1, "run": graph},
+            {"_id": "b", "judge": True, "energy_total_j": 20.0, "energy_dynamic_j": 10.0, "gpu_idle_w": 50.0,
+             "prefill_s": 0.02, "decode_s": 0.17, "energy_prefill_j": 2.0, "energy_decode_j": 18.0,
+             "graph_captures": 3, "run": graph}]
+    (d / "full_bfull.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (d / "random_b512.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    with open(root / "state.jsonl", "w") as f:
+        for name in ("full_bfull.jsonl", "random_b512.jsonl"):
+            f.write(json.dumps({"job": name, "done": True, "gpu": 3, "out": str(d / name)}) + "\n")
+    (root / "gpu_idle.json").write_text(json.dumps({"3": {"idle_w": 25.0}}))
+    got = {r["method"]: r for r in C.combine(str(root))}
+    s = got["random"]
+    assert s["decode"] == "cudagraph" and s["graph_captures"] == 2
+    assert s["idle_w"] == 25 and s["idle_w_job"] == 50
+    assert s["dyn_j_per_answer"] == pytest.approx((8 + 15) / 2)  # 20 - 25 x 0.2 = 15
+    assert s["dyn_prefill_j_per_answer"] == pytest.approx((4 - 25 * 0.03) / 2)
+    assert s["dyn_energy_saved_pct"] == pytest.approx(0)
+    md = (root / "combined.md").read_text(encoding="utf-8")
+    assert "| scissorhands | random | 512 | cudagraph | 2 |" in md
+
+
 def test_combine_h2o_rows_against_dense(tmp_path):
     root = tmp_path / "res"
     d = root / "h2o" / "Qwen3-0.6B" / "math500"
@@ -526,7 +574,7 @@ def test_combine_h2o_rows_against_dense(tmp_path):
 
     got = {(r["harness"], r["method"], r["budget"]): r for r in C.combine(str(root))}
     h, base = got[("h2o", "h2o", "512")], got[("h2o", "dense", "dense")]
-    assert set(h) == set(C.COLUMNS)
+    assert set(h) == set(C.COLUMNS) and h["decode"] == "cudagraph"
     assert h["task"] == "math500" and h["n_questions"] == 2 and h["accuracy"] == 0.5 and h["errors"] == 1
     assert h["j_per_answer"] == 300 and h["idle_w"] == 50 and h["gpu_index"] == 2
     # dynamic: 200 - 50 x 2 = 100 and 400 - 50 x 4 = 200, against the baseline's 200 and 300

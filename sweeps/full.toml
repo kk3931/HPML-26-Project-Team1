@@ -8,7 +8,7 @@ results_root = "sweep_results/full"
 gpus = [1, 2, 3, 4, 5, 6, 7]
 retries = 1             # a failed job runs again this many times (both harnesses resume where they stopped)
 n_examples = 0          # first N questions per task; 0 = all
-idle_seconds = 10      # Zeus idle-power reading per GPU before the first job (VaSE's and H2O's dynamic energy); 0 = skip
+idle_seconds = 10      # Zeus idle-power reading per GPU before the first job (every harness's dynamic energy); 0 = skip
 work_iters = 10000     # then a fixed reference workload per GPU (~10 s on an A100), to correct comparisons across GPUs; 0 = skip
 
 harnesses = ["scissorhands", "vase", "h2o"]
@@ -24,9 +24,12 @@ long_doc_prompt_tokens = 32000  # longbench_v2 / planted: longer prompts keep th
 methods = ["full", "scissorhands", "random", "recent"]   # full = the full-cache reference
 long_doc_mode = "generate"      # free text, thinking included, like VaSE (up to long_doc_max_tokens - long_doc_prompt_tokens new tokens); "choice" reads the A-D logits in one step
 planted_file = "data/planted_qwen3.jsonl"                 # under scissorhands-kv/, made by --prepare
+cuda_graph = true              # decode replayed from a CUDA graph, like VaSE (impl cudagraph) and H2O (vLLM)
 
 [vase]
 methods = ["dense", "range_sink_sample_attn", "cur_resample_gauss", "cur_fixed_gauss", "attn_rkv", "attn"]
+rollouts = 1                    # one answer per question, like scissorhands-kv and H2O (default: 8-16 per task)
+greedy = true                   # greedy decoding, like the other two harnesses, so energy compares like for like
 control = true                  # each eviction method also at budget = max_tokens (no eviction)
 impl = "cudagraph"
 zeus = true
