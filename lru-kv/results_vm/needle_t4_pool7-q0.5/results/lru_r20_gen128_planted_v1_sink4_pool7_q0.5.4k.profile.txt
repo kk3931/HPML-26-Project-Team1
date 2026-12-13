@@ -1,0 +1,46 @@
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                                   Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg     Self CUDA   Self CUDA %    CUDA total  CUDA time avg    # of Calls  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                                prefill         0.00%       0.000us         0.00%       0.000us       0.000us        3.500s       178.20%        3.500s        3.500s             1  
+                                                 decode         0.00%       0.000us         0.00%       0.000us       0.000us        1.544s        78.62%        1.544s        1.544s             1  
+                                      prefill/attention         0.00%       0.000us         0.00%       0.000us       0.000us     826.813ms        42.10%     826.813ms     717.720us          1152  
+                                               aten::mm         1.47%      74.436ms         2.06%     103.874ms      42.139us     789.430ms        40.20%     789.430ms     320.256us          2465  
+                                        prefill/out_mlp         0.00%       0.000us         0.00%       0.000us       0.000us     737.437ms        37.55%     737.437ms       2.561ms           288  
+         turing_fp16_s1688gemm_fp16_128x128_ldg8_f2f_tn         0.00%       0.000us         0.00%       0.000us       0.000us     552.317ms        28.12%     552.317ms     547.933us          1008  
+                                          prefill/evict         0.00%       0.000us         0.00%       0.000us       0.000us     479.628ms        24.42%     479.628ms       1.665ms           288  
+                                           decode/evict         0.00%       0.000us         0.00%       0.000us       0.000us     464.189ms        23.64%     464.189ms       1.612ms           288  
+                                        prefill/q_score         0.00%       0.000us         0.00%       0.000us       0.000us     429.962ms        21.89%     429.962ms       1.493ms           288  
+                                      prefill/lru_track         0.00%       0.000us         0.00%       0.000us       0.000us     413.325ms        21.05%     413.325ms     287.031us          1440  
+                                         decode/out_mlp         0.00%       0.000us         0.00%       0.000us       0.000us     269.288ms        13.71%     269.288ms     935.028us           288  
+                                            aten::copy_         4.09%     206.417ms         9.42%     475.519ms      19.734us     238.983ms        12.17%     239.046ms       9.921us         24096  
+                                       decode/attention         0.00%       0.000us         0.00%       0.000us       0.000us     221.151ms        11.26%     221.151ms     767.887us           288  
+                                             decode/qkv         0.00%       0.000us         0.00%       0.000us       0.000us     168.770ms         8.59%     168.770ms     586.008us           288  
+std::enable_if<!(false), void>::type internal::gemvx...         0.00%       0.000us         0.00%       0.000us       0.000us     153.722ms         7.83%     153.722ms     174.485us           881  
+                                            prefill/qkv         0.00%       0.000us         0.00%       0.000us       0.000us     142.937ms         7.28%     142.937ms     496.308us           288  
+                                              aten::mul         3.22%     162.715ms         5.08%     256.398ms      22.944us     112.828ms         5.74%     112.832ms      10.097us         11175  
+                                              aten::bmm         4.40%     222.143ms         5.12%     258.663ms      79.834us     104.033ms         5.30%     104.033ms      32.109us          3240  
+                                       decode/lru_track         0.00%       0.000us         0.00%       0.000us       0.000us      99.138ms         5.05%      99.138ms     172.114us           576  
+void at::native::unrolled_elementwise_kernel<at::nat...         0.00%       0.000us         0.00%       0.000us       0.000us      80.972ms         4.12%      80.972ms       9.091us          8907  
+                                            aten::addmm         1.02%      51.708ms         1.47%      74.454ms      40.552us      72.745ms         3.70%      72.745ms      39.621us          1836  
+                                         aten::_softmax         0.47%      23.669ms         0.73%      36.625ms      20.762us      72.256ms         3.68%      72.256ms      40.961us          1764  
+                                     aten::masked_fill_         0.75%      38.009ms         1.43%      71.972ms      19.040us      69.185ms         3.52%      69.185ms      18.303us          3780  
+                         Memcpy DtoD (Device -> Device)         0.00%       0.000us         0.00%       0.000us       0.000us      68.523ms         3.49%      68.523ms      11.741us          5836  
+void (anonymous namespace)::softmax_warp_forward<flo...         0.00%       0.000us         0.00%       0.000us       0.000us      66.704ms         3.40%      66.704ms      52.939us          1260  
+void at::native::elementwise_kernel<128, 2, at::nati...         0.00%       0.000us         0.00%       0.000us       0.000us      65.823ms         3.35%      65.823ms      37.315us          1764  
+                                            aten::where         0.58%      29.339ms         1.18%      59.499ms      33.596us      65.803ms         3.35%      65.803ms      37.156us          1771  
+void at::native::elementwise_kernel<128, 2, at::nati...         0.00%       0.000us         0.00%       0.000us       0.000us      65.803ms         3.35%      65.803ms      37.156us          1771  
+std::enable_if<!(false), void>::type internal::gemvx...         0.00%       0.000us         0.00%       0.000us       0.000us      54.758ms         2.79%      54.758ms      63.377us           864  
+void at::native::vectorized_elementwise_kernel<4, at...         0.00%       0.000us         0.00%       0.000us       0.000us      53.768ms         2.74%      53.768ms      19.545us          2751  
+                                       question/out_mlp         0.00%       0.000us         0.00%       0.000us       0.000us      48.261ms         2.46%      48.261ms       1.341ms            36  
+                                               aten::ge         1.51%      76.258ms         2.31%     116.403ms      24.641us      45.184ms         2.30%      45.221ms       9.573us          4724  
+void cutlass::Kernel2<cutlass_75_tensorop_f16_s1688g...         0.00%       0.000us         0.00%       0.000us       0.000us      44.219ms         2.25%      44.219ms      45.493us           972  
+void at::native::radixSortKVInPlace<2, -1, 32, 32, l...         0.00%       0.000us         0.00%       0.000us       0.000us      42.968ms         2.19%      42.968ms      37.298us          1152  
+                                             aten::amax         0.79%      39.772ms         1.29%      65.126ms      43.621us      42.736ms         2.18%      42.736ms      28.624us          1493  
+                                      aten::bitwise_and         1.90%      95.985ms         2.82%     142.142ms      21.089us      42.699ms         2.17%      42.699ms       6.335us          6740  
+                                             aten::topk         0.27%      13.452ms         0.43%      21.686ms      37.649us      41.158ms         2.10%      41.158ms      71.455us           576  
+void at::native::reduce_kernel<128, 4, at::native::R...         0.00%       0.000us         0.00%       0.000us       0.000us      40.708ms         2.07%      40.708ms      35.337us          1152  
+void at::native::vectorized_elementwise_kernel<4, at...         0.00%       0.000us         0.00%       0.000us       0.000us      40.421ms         2.06%      40.421ms      33.544us          1205  
+void cutlass::Kernel2<cutlass_75_tensorop_f16_s1688g...         0.00%       0.000us         0.00%       0.000us       0.000us      40.339ms         2.05%      40.339ms      40.019us          1008  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+Self CPU time total: 5.049s
+Self CUDA time total: 1.964s

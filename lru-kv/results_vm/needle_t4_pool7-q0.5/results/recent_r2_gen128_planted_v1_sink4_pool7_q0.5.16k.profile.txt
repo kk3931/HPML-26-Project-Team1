@@ -1,0 +1,46 @@
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                                   Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg     Self CUDA   Self CUDA %    CUDA total  CUDA time avg    # of Calls  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                                prefill         0.00%       0.000us         0.00%       0.000us       0.000us       26.821s       100.37%       26.821s       26.821s             1  
+                                      prefill/attention         0.00%       0.000us         0.00%       0.000us       0.000us       12.125s        45.38%       12.125s       2.695ms          4500  
+                                      prefill/lru_track         0.00%       0.000us         0.00%       0.000us       0.000us        7.801s        29.19%        7.801s       1.380ms          5652  
+                                    Command Buffer Full        52.43%       14.795s        52.43%       14.795s     285.901us        7.254s        27.15%        7.254s     140.182us         51747  
+                                            aten::copy_         1.90%     536.798ms        13.81%        3.897s      67.356us        6.099s        22.83%        7.172s     123.959us         57857  
+                                        prefill/out_mlp         0.00%       0.000us         0.00%       0.000us       0.000us        3.319s        12.42%        3.319s       2.881ms          1152  
+                                               aten::mm         0.65%     182.937ms         1.12%     314.709ms      54.260us        3.058s        11.44%        3.341s     575.975us          5800  
+         turing_fp16_s1688gemm_fp16_128x128_ldg8_f2f_tn         0.00%       0.000us         0.00%       0.000us       0.000us        2.598s         9.72%        2.598s     743.905us          3492  
+                                              aten::bmm         2.36%     666.784ms         3.17%     894.287ms      87.778us        2.428s         9.09%        2.654s     260.511us         10188  
+                                     aten::masked_fill_         0.32%      89.554ms         2.69%     757.923ms      97.923us        2.371s         8.87%        2.945s     380.442us          7740  
+void at::native::elementwise_kernel<128, 2, at::nati...         0.00%       0.000us         0.00%       0.000us       0.000us        2.366s         8.85%        2.366s     438.150us          5400  
+                                         aten::_softmax         0.27%      76.635ms         1.23%     347.416ms      64.336us        2.231s         8.35%        2.535s     469.465us          5400  
+                                            aten::where         0.33%      93.312ms         4.32%        1.219s     224.506us        2.209s         8.27%        3.288s     605.423us          5431  
+void at::native::elementwise_kernel<128, 2, at::nati...         0.00%       0.000us         0.00%       0.000us       0.000us        2.209s         8.27%        2.209s     406.768us          5431  
+                         Memcpy DtoD (Device -> Device)         0.00%       0.000us         0.00%       0.000us       0.000us        2.181s         8.16%        2.181s     167.763us         13000  
+void at::native::unrolled_elementwise_kernel<at::nat...         0.00%       0.000us         0.00%       0.000us       0.000us        2.038s         7.63%        2.038s     102.326us         19920  
+                                        prefill/q_score         0.00%       0.000us         0.00%       0.000us       0.000us        1.863s         6.97%        1.863s       3.044ms           612  
+                                      aten::bitwise_and         0.96%     270.407ms         7.78%        2.195s     120.498us        1.615s         6.04%        2.197s     120.636us         18212  
+void at::native::elementwise_kernel<128, 4, at::nati...         0.00%       0.000us         0.00%       0.000us       0.000us        1.608s         6.02%        1.608s     109.190us         14724  
+                                               aten::ge         0.64%     182.000ms         2.51%     707.267ms      65.952us        1.498s         5.61%        1.792s     167.070us         10724  
+void at::native::elementwise_kernel<128, 4, at::nati...         0.00%       0.000us         0.00%       0.000us       0.000us        1.483s         5.55%        1.483s     309.818us          4788  
+void at::native::(anonymous namespace)::cunn_SoftMax...         0.00%       0.000us         0.00%       0.000us       0.000us        1.461s         5.47%        1.461s     541.243us          2700  
+void at::native::vectorized_elementwise_kernel<4, at...         0.00%       0.000us         0.00%       0.000us       0.000us        1.448s         5.42%        1.448s     185.933us          7788  
+                                                 decode         0.00%       0.000us         0.00%       0.000us       0.000us        1.395s         5.22%        1.395s        1.395s             1  
+turing_fp16_s1688gemm_fp16_128x128_ldg8_f2f_stages_3...         0.00%       0.000us         0.00%       0.000us       0.000us        1.098s         4.11%        1.098s     246.016us          4464  
+                                             aten::amax         0.51%     142.589ms         2.32%     655.488ms     135.768us        1.017s         3.81%        1.542s     319.338us          4828  
+                                            aten::fill_         0.19%      54.010ms         2.23%     628.510ms      90.812us        1.004s         3.76%        1.413s     204.132us          6921  
+void at::native::vectorized_elementwise_kernel<4, at...         0.00%       0.000us         0.00%       0.000us       0.000us        1.004s         3.76%        1.004s     146.664us          6843  
+void at::native::reduce_kernel<128, 4, at::native::R...         0.00%       0.000us         0.00%       0.000us       0.000us        1.004s         3.76%        1.004s     224.808us          4464  
+turing_fp16_s1688gemm_fp16_128x128_ldg8_f2f_stages_3...         0.00%       0.000us         0.00%       0.000us       0.000us     794.128ms         2.97%     794.128ms     216.266us          3672  
+                                            prefill/qkv         0.00%       0.000us         0.00%       0.000us       0.000us     715.194ms         2.68%     715.194ms     620.828us          1152  
+                                              aten::mul         1.46%     412.778ms         6.14%        1.732s      65.744us     661.789ms         2.48%     936.565ms      35.559us         26338  
+                                          prefill/evict         0.00%       0.000us         0.00%       0.000us       0.000us     580.754ms         2.17%     580.754ms     948.945us           612  
+                                           decode/evict         0.00%       0.000us         0.00%       0.000us       0.000us     453.771ms         1.70%     453.771ms       1.801ms           252  
+                                              aten::sum         0.82%     232.457ms         3.77%        1.065s     100.617us     436.721ms         1.63%     903.876ms      85.400us         10584  
+void at::native::unrolled_elementwise_kernel<at::nat...         0.00%       0.000us         0.00%       0.000us       0.000us     324.346ms         1.21%     324.346ms      67.741us          4788  
+                                            aten::addmm         0.80%     225.435ms         1.34%     378.593ms      87.637us     320.397ms         1.20%     341.706ms      79.099us          4320  
+void at::native::reduce_kernel<512, 1, at::native::R...         0.00%       0.000us         0.00%       0.000us       0.000us     288.408ms         1.08%     288.408ms      60.235us          4788  
+                                             aten::topk         0.35%      99.951ms         5.07%        1.432s       1.657ms     281.576ms         1.05%        1.531s       1.772ms           864  
+turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_3...         0.00%       0.000us         0.00%       0.000us       0.000us     261.213ms         0.98%     261.213ms     302.330us           864  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+Self CPU time total: 28.218s
+Self CUDA time total: 26.722s

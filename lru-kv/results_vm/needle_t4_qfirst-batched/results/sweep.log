@@ -1,0 +1,727 @@
+
+=== results/full_gen128_planted_v1_sink4_qfirst_bs32.jsonl ===
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Fetching 2 files:   0%|          | 0/2 [00:00<?, ?it/s]Fetching 2 files:  50%|█████     | 1/2 [00:26<00:26, 26.57s/it]Fetching 2 files: 100%|██████████| 2/2 [00:40<00:00, 18.99s/it]Fetching 2 files: 100%|██████████| 2/2 [00:40<00:00, 20.13s/it]
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<03:06,  2.32it/s]Loading weights:  15%|█▍        | 63/434 [00:00<00:02, 147.97it/s]Loading weights:  21%|██▏       | 93/434 [00:00<00:02, 165.71it/s]Loading weights:  27%|██▋       | 119/434 [00:00<00:01, 177.08it/s]Loading weights:  33%|███▎      | 143/434 [00:00<00:01, 190.14it/s]Loading weights:  38%|███▊      | 167/434 [00:01<00:01, 187.91it/s]Loading weights:  44%|████▎     | 189/434 [00:01<00:01, 192.60it/s]Loading weights:  49%|████▊     | 211/434 [00:01<00:01, 195.52it/s]Loading weights:  53%|█████▎    | 232/434 [00:01<00:01, 193.45it/s]Loading weights:  59%|█████▉    | 256/434 [00:01<00:00, 202.60it/s]Loading weights:  64%|██████▍   | 279/434 [00:01<00:00, 207.41it/s]Loading weights:  69%|██████▉   | 301/434 [00:01<00:00, 210.77it/s]Loading weights:  74%|███████▍  | 323/434 [00:01<00:00, 206.78it/s]Loading weights:  79%|███████▉  | 344/434 [00:01<00:00, 201.42it/s]Loading weights:  84%|████████▍ | 365/434 [00:02<00:00, 185.99it/s]Loading weights:  89%|████████▉ | 387/434 [00:02<00:00, 194.54it/s]Loading weights:  95%|█████████▍| 411/434 [00:02<00:00, 179.90it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 184.50it/s]
+idle GPU power: 30.1 W
+120 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': None, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': False, 'max_new_tokens': 128, 'forced': True, 'task': 'planted', 'warmup': 1, 'repeat': 1, 'weights_mb': 5885.9619140625, 'question_first': True, 'batch_size': 32, 'batch_tokens': 80000, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+29 batches, sizes [19, 11, 9, 9, 9, 4, 4, 4, 4, 4, 4, 4, 4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1]
+warm-up: 1 run(s), 74.3 s
+USDT:2026-12-05 20:31:40 1488:1488 SyncActivityProfilerHandler.cpp:52] profiler_start
+USDT:2026-12-05 20:32:56 1488:1488 SyncActivityProfilerHandler.cpp:59] profiler_stop
+profile: 67280 kernel launches, 34 syncs, GPU busy 100% -> full_gen128_planted_v1_sink4_qfirst_bs32.profile.json
+  19/120 acc=1.000 batch=19 tok=4138 J/row=267 (77 s)
+  30/120 acc=1.000 batch=11 tok=4147 J/row=271 (45 s)
+  39/120 acc=1.000 batch=9 tok=8117 J/row=827 (113 s)
+  48/120 acc=1.000 batch=9 tok=8131 J/row=835 (114 s)
+  57/120 acc=1.000 batch=9 tok=8145 J/row=837 (114 s)
+  61/120 acc=1.000 batch=4 tok=15941 J/row=2686 (163 s)
+  65/120 acc=1.000 batch=4 tok=16084 J/row=2867 (174 s)
+  69/120 acc=1.000 batch=4 tok=16120 J/row=2878 (175 s)
+  73/120 acc=1.000 batch=4 tok=16130 J/row=2881 (175 s)
+  77/120 acc=1.000 batch=4 tok=16132 J/row=2893 (176 s)
+  81/120 acc=1.000 batch=4 tok=16136 J/row=2885 (175 s)
+  85/120 acc=1.000 batch=4 tok=16142 J/row=2891 (175 s)
+  89/120 acc=1.000 batch=4 tok=16147 J/row=2884 (175 s)
+  91/120 acc=1.000 batch=2 tok=30501 J/row=10000 (303 s)
+  93/120 acc=0.989 batch=2 tok=31387 J/row=10885 (330 s)
+  95/120 acc=0.979 batch=2 tok=31571 J/row=11015 (334 s)
+  97/120 acc=0.979 batch=2 tok=31581 J/row=11010 (334 s)
+  99/120 acc=0.980 batch=2 tok=31597 J/row=11022 (334 s)
+  101/120 acc=0.980 batch=2 tok=31621 J/row=11040 (335 s)
+  103/120 acc=0.971 batch=2 tok=31624 J/row=11044 (335 s)
+  105/120 acc=0.971 batch=2 tok=31633 J/row=11047 (335 s)
+  107/120 acc=0.963 batch=2 tok=31633 J/row=11034 (335 s)
+  109/120 acc=0.963 batch=2 tok=31637 J/row=11053 (335 s)
+  111/120 acc=0.964 batch=2 tok=31639 J/row=11046 (335 s)
+  113/120 acc=0.965 batch=2 tok=31639 J/row=11028 (334 s)
+  115/120 acc=0.965 batch=2 tok=31642 J/row=11037 (335 s)
+  117/120 acc=0.966 batch=2 tok=31643 J/row=11078 (336 s)
+  119/120 acc=0.966 batch=2 tok=31644 J/row=11061 (335 s)
+  120/120 acc=0.967 batch=1 tok=31645 J/row=10995 (167 s)
+
+done: 116/120 correct -> results/full_gen128_planted_v1_sink4_qfirst_bs32.jsonl
+
+=== results/closedbook_gen128_planted_v1_sink4_qfirst_bs32.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<03:23,  2.13it/s]Loading weights:  15%|█▍        | 63/434 [00:00<00:02, 131.28it/s]Loading weights:  20%|██        | 88/434 [00:00<00:02, 146.22it/s]Loading weights:  26%|██▌       | 111/434 [00:00<00:02, 155.22it/s]Loading weights:  31%|███       | 135/434 [00:01<00:01, 168.43it/s]Loading weights:  37%|███▋      | 159/434 [00:01<00:01, 180.32it/s]Loading weights:  42%|████▏     | 183/434 [00:01<00:01, 179.32it/s]Loading weights:  48%|████▊     | 207/434 [00:01<00:01, 177.01it/s]Loading weights:  53%|█████▎    | 231/434 [00:01<00:01, 186.23it/s]Loading weights:  58%|█████▊    | 251/434 [00:01<00:00, 188.00it/s]Loading weights:  62%|██████▏   | 271/434 [00:01<00:00, 188.35it/s]Loading weights:  67%|██████▋   | 291/434 [00:01<00:00, 162.69it/s]Loading weights:  73%|███████▎  | 316/434 [00:01<00:00, 176.90it/s]Loading weights:  78%|███████▊  | 339/434 [00:02<00:00, 180.52it/s]Loading weights:  84%|████████▎ | 363/434 [00:02<00:00, 194.07it/s]Loading weights:  88%|████████▊ | 383/434 [00:02<00:00, 193.31it/s]Loading weights:  93%|█████████▎| 403/434 [00:02<00:00, 185.53it/s]Loading weights:  97%|█████████▋| 423/434 [00:02<00:00, 160.18it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 166.15it/s]
+idle GPU power: 32.8 W
+120 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': None, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': True, 'max_new_tokens': 128, 'forced': True, 'task': 'planted', 'warmup': 1, 'repeat': 1, 'weights_mb': 5885.9619140625, 'question_first': True, 'batch_size': 32, 'batch_tokens': 80000, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+4 batches, sizes [32, 32, 32, 24]
+warm-up: 1 run(s), 3.2 s
+USDT:2026-12-05 22:30:45 3175:3175 SyncActivityProfilerHandler.cpp:52] profiler_start
+USDT:2026-12-05 22:30:59 3175:3175 SyncActivityProfilerHandler.cpp:59] profiler_stop
+profile: 242590 kernel launches, 135 syncs, GPU busy 39% -> closedbook_gen128_planted_v1_sink4_qfirst_bs32.profile.json
+  32/120 acc=0.188 batch=32 tok=128 J/row=19 (10 s)
+  64/120 acc=0.188 batch=32 tok=129 J/row=19 (9 s)
+  96/120 acc=0.198 batch=32 tok=130 J/row=5 (3 s)
+  120/120 acc=0.208 batch=24 tok=132 J/row=27 (10 s)
+
+done: 25/120 correct -> results/closedbook_gen128_planted_v1_sink4_qfirst_bs32.jsonl
+
+=== results/lru_r2_gen128_planted_v1_sink4_qfirst_bs32.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<03:13,  2.24it/s]Loading weights:  15%|█▍        | 63/434 [00:00<00:02, 148.13it/s]Loading weights:  22%|██▏       | 96/434 [00:00<00:01, 175.59it/s]Loading weights:  29%|██▉       | 125/434 [00:00<00:01, 164.75it/s]Loading weights:  34%|███▍      | 149/434 [00:01<00:01, 174.59it/s]Loading weights:  40%|███▉      | 173/434 [00:01<00:01, 186.84it/s]Loading weights:  45%|████▌     | 197/434 [00:01<00:01, 198.48it/s]Loading weights:  51%|█████     | 220/434 [00:01<00:01, 192.20it/s]Loading weights:  56%|█████▌    | 243/434 [00:01<00:01, 178.34it/s]Loading weights:  62%|██████▏   | 269/434 [00:01<00:00, 191.79it/s]Loading weights:  67%|██████▋   | 291/434 [00:01<00:00, 187.38it/s]Loading weights:  73%|███████▎  | 315/434 [00:01<00:00, 188.01it/s]Loading weights:  81%|████████  | 351/434 [00:01<00:00, 214.94it/s]Loading weights:  86%|████████▋ | 375/434 [00:02<00:00, 218.44it/s]Loading weights:  92%|█████████▏| 398/434 [00:02<00:00, 216.89it/s]Loading weights:  97%|█████████▋| 420/434 [00:02<00:00, 204.02it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 183.05it/s]
+idle GPU power: 32.2 W
+120 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': 2.0, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': False, 'max_new_tokens': 128, 'forced': True, 'task': 'planted', 'warmup': 1, 'repeat': 1, 'weights_mb': 5885.9619140625, 'question_first': True, 'batch_size': 32, 'batch_tokens': 80000, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+29 batches, sizes [19, 11, 9, 9, 9, 4, 4, 4, 4, 4, 4, 4, 4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1]
+warm-up: 1 run(s), 72.1 s
+USDT:2026-12-05 22:35:33 3893:3893 SyncActivityProfilerHandler.cpp:52] profiler_start
+USDT:2026-12-05 22:36:59 3893:3893 SyncActivityProfilerHandler.cpp:59] profiler_stop
+profile: 404440 kernel launches, 857 syncs, GPU busy 88% -> lru_r2_gen128_planted_v1_sink4_qfirst_bs32.profile.json
+  19/120 acc=0.737 batch=19 tok=4138 J/row=261 (76 s)
+  30/120 acc=0.633 batch=11 tok=4147 J/row=242 (40 s)
+  39/120 acc=0.615 batch=9 tok=8117 J/row=807 (110 s)
+  48/120 acc=0.604 batch=9 tok=8131 J/row=746 (102 s)
+  57/120 acc=0.649 batch=9 tok=8145 J/row=698 (95 s)
+  61/120 acc=0.639 batch=4 tok=15941 J/row=2234 (136 s)
+  65/120 acc=0.646 batch=4 tok=16084 J/row=2520 (153 s)
+  69/120 acc=0.623 batch=4 tok=16120 J/row=2552 (155 s)
+  73/120 acc=0.644 batch=4 tok=16130 J/row=2376 (144 s)
+  77/120 acc=0.662 batch=4 tok=16132 J/row=2496 (152 s)
+  81/120 acc=0.667 batch=4 tok=16136 J/row=2596 (158 s)
+  85/120 acc=0.682 batch=4 tok=16142 J/row=2560 (155 s)
+  89/120 acc=0.697 batch=4 tok=16147 J/row=2359 (143 s)
+  91/120 acc=0.692 batch=2 tok=30501 J/row=7876 (238 s)
+  93/120 acc=0.688 batch=2 tok=31387 J/row=8468 (256 s)
+  95/120 acc=0.674 batch=2 tok=31571 J/row=8616 (261 s)
+  97/120 acc=0.670 batch=2 tok=31581 J/row=8782 (267 s)
+  99/120 acc=0.677 batch=2 tok=31597 J/row=8746 (265 s)
+  101/120 acc=0.683 batch=2 tok=31621 J/row=8738 (265 s)
+  103/120 acc=0.680 batch=2 tok=31624 J/row=8606 (261 s)
+  105/120 acc=0.676 batch=2 tok=31633 J/row=8719 (264 s)
+  107/120 acc=0.673 batch=2 tok=31633 J/row=8792 (267 s)
+  109/120 acc=0.679 batch=2 tok=31637 J/row=8755 (266 s)
+  111/120 acc=0.676 batch=2 tok=31639 J/row=8543 (258 s)
+  113/120 acc=0.681 batch=2 tok=31639 J/row=8525 (258 s)
+  115/120 acc=0.678 batch=2 tok=31642 J/row=8733 (265 s)
+  117/120 acc=0.667 batch=2 tok=31643 J/row=8652 (262 s)
+  119/120 acc=0.664 batch=2 tok=31644 J/row=8587 (260 s)
+  120/120 acc=0.658 batch=1 tok=31645 J/row=8710 (132 s)
+
+done: 79/120 correct -> results/lru_r2_gen128_planted_v1_sink4_qfirst_bs32.jsonl
+
+=== results/lru_r5_gen128_planted_v1_sink4_qfirst_bs32.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<02:57,  2.43it/s]Loading weights:  14%|█▍        | 60/434 [00:00<00:02, 153.77it/s]Loading weights:  22%|██▏       | 95/434 [00:00<00:02, 165.88it/s]Loading weights:  28%|██▊       | 123/434 [00:00<00:01, 179.63it/s]Loading weights:  34%|███▍      | 148/434 [00:00<00:01, 172.17it/s]Loading weights:  39%|███▉      | 171/434 [00:01<00:01, 183.44it/s]Loading weights:  44%|████▍     | 193/434 [00:01<00:01, 189.25it/s]Loading weights:  50%|████▉     | 215/434 [00:01<00:01, 192.36it/s]Loading weights:  54%|█████▍    | 236/434 [00:01<00:01, 187.97it/s]Loading weights:  59%|█████▉    | 256/434 [00:01<00:00, 189.17it/s]Loading weights:  64%|██████▎   | 276/434 [00:01<00:00, 191.91it/s]Loading weights:  68%|██████▊   | 296/434 [00:01<00:00, 188.33it/s]Loading weights:  73%|███████▎  | 316/434 [00:01<00:00, 185.53it/s]Loading weights:  78%|███████▊  | 339/434 [00:02<00:00, 177.60it/s]Loading weights:  84%|████████▎ | 363/434 [00:02<00:00, 182.68it/s]Loading weights:  89%|████████▉ | 387/434 [00:02<00:00, 195.66it/s]Loading weights:  95%|█████████▍| 411/434 [00:02<00:00, 201.87it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 179.59it/s]
+idle GPU power: 32.9 W
+120 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': 5.0, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': False, 'max_new_tokens': 128, 'forced': True, 'task': 'planted', 'warmup': 1, 'repeat': 1, 'weights_mb': 5885.9619140625, 'question_first': True, 'batch_size': 32, 'batch_tokens': 80000, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+29 batches, sizes [19, 11, 9, 9, 9, 4, 4, 4, 4, 4, 4, 4, 4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1]
+warm-up: 1 run(s), 57.0 s
+USDT:2026-12-06 00:16:35 4362:4362 SyncActivityProfilerHandler.cpp:52] profiler_start
+USDT:2026-12-06 00:17:44 4362:4362 SyncActivityProfilerHandler.cpp:59] profiler_stop
+profile: 373151 kernel launches, 858 syncs, GPU busy 85% -> lru_r5_gen128_planted_v1_sink4_qfirst_bs32.profile.json
+  19/120 acc=0.053 batch=19 tok=4138 J/row=194 (58 s)
+  30/120 acc=0.133 batch=11 tok=4147 J/row=268 (50 s)
+  39/120 acc=0.103 batch=9 tok=8117 J/row=564 (79 s)
+  48/120 acc=0.104 batch=9 tok=8131 J/row=553 (78 s)
+  57/120 acc=0.105 batch=9 tok=8145 J/row=576 (83 s)
+  61/120 acc=0.098 batch=4 tok=15941 J/row=1311 (80 s)
+  65/120 acc=0.092 batch=4 tok=16084 J/row=1385 (84 s)
+  69/120 acc=0.087 batch=4 tok=16120 J/row=1353 (82 s)
+  73/120 acc=0.096 batch=4 tok=16130 J/row=1395 (85 s)
+  77/120 acc=0.091 batch=4 tok=16132 J/row=1391 (85 s)
+  81/120 acc=0.099 batch=4 tok=16136 J/row=1568 (96 s)
+  85/120 acc=0.129 batch=4 tok=16142 J/row=1390 (85 s)
+  89/120 acc=0.124 batch=4 tok=16147 J/row=1515 (93 s)
+  91/120 acc=0.121 batch=2 tok=30501 J/row=4228 (128 s)
+  93/120 acc=0.129 batch=2 tok=31387 J/row=4507 (136 s)
+  95/120 acc=0.126 batch=2 tok=31571 J/row=4553 (138 s)
+  97/120 acc=0.134 batch=2 tok=31581 J/row=4545 (137 s)
+  99/120 acc=0.131 batch=2 tok=31597 J/row=4465 (135 s)
+  101/120 acc=0.129 batch=2 tok=31621 J/row=4578 (138 s)
+  103/120 acc=0.136 batch=2 tok=31624 J/row=4571 (138 s)
+  105/120 acc=0.133 batch=2 tok=31633 J/row=4570 (138 s)
+  107/120 acc=0.131 batch=2 tok=31633 J/row=4587 (139 s)
+  109/120 acc=0.128 batch=2 tok=31637 J/row=4446 (135 s)
+  111/120 acc=0.126 batch=2 tok=31639 J/row=4493 (136 s)
+  113/120 acc=0.124 batch=2 tok=31639 J/row=4475 (135 s)
+  115/120 acc=0.122 batch=2 tok=31642 J/row=4568 (138 s)
+  117/120 acc=0.120 batch=2 tok=31643 J/row=4563 (138 s)
+  119/120 acc=0.118 batch=2 tok=31644 J/row=4555 (138 s)
+  120/120 acc=0.117 batch=1 tok=31645 J/row=4648 (70 s)
+
+done: 14/120 correct -> results/lru_r5_gen128_planted_v1_sink4_qfirst_bs32.jsonl
+
+=== results/lru_r20_gen128_planted_v1_sink4_qfirst_bs32.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<02:55,  2.47it/s]Loading weights:  12%|█▏        | 52/434 [00:00<00:02, 133.16it/s]Loading weights:  19%|█▊        | 81/434 [00:00<00:02, 151.55it/s]Loading weights:  24%|██▍       | 105/434 [00:00<00:01, 169.11it/s]Loading weights:  30%|██▉       | 129/434 [00:00<00:01, 181.25it/s]Loading weights:  35%|███▌      | 152/434 [00:01<00:01, 185.36it/s]Loading weights:  40%|████      | 174/434 [00:01<00:01, 178.41it/s]Loading weights:  45%|████▍     | 195/434 [00:01<00:01, 178.01it/s]Loading weights:  51%|█████     | 220/434 [00:01<00:01, 192.61it/s]Loading weights:  56%|█████▌    | 243/434 [00:01<00:00, 192.84it/s]Loading weights:  61%|██████    | 264/434 [00:01<00:00, 193.27it/s]Loading weights:  65%|██████▌   | 284/434 [00:01<00:00, 191.00it/s]Loading weights:  70%|███████   | 304/434 [00:01<00:00, 176.58it/s]Loading weights:  75%|███████▌  | 327/434 [00:01<00:00, 189.30it/s]Loading weights:  81%|████████  | 351/434 [00:02<00:00, 179.25it/s]Loading weights:  87%|████████▋ | 376/434 [00:02<00:00, 193.91it/s]Loading weights:  92%|█████████▏| 399/434 [00:02<00:00, 198.98it/s]Loading weights:  97%|█████████▋| 423/434 [00:02<00:00, 197.22it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 176.82it/s]
+idle GPU power: 32.8 W
+120 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': 20.0, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': False, 'max_new_tokens': 128, 'forced': True, 'task': 'planted', 'warmup': 1, 'repeat': 1, 'weights_mb': 5885.9619140625, 'question_first': True, 'batch_size': 32, 'batch_tokens': 80000, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+29 batches, sizes [19, 11, 9, 9, 9, 4, 4, 4, 4, 4, 4, 4, 4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1]
+warm-up: 1 run(s), 46.5 s
+USDT:2026-12-06 01:15:05 4649:4649 SyncActivityProfilerHandler.cpp:52] profiler_start
+USDT:2026-12-06 01:16:13 4649:4649 SyncActivityProfilerHandler.cpp:59] profiler_stop
+profile: 628983 kernel launches, 940 syncs, GPU busy 75% -> lru_r20_gen128_planted_v1_sink4_qfirst_bs32.profile.json
+  19/120 acc=0.000 batch=19 tok=4138 J/row=195 (61 s)
+  30/120 acc=0.000 batch=11 tok=4147 J/row=158 (27 s)
+  39/120 acc=0.000 batch=9 tok=8117 J/row=381 (54 s)
+  48/120 acc=0.000 batch=9 tok=8131 J/row=351 (49 s)
+  57/120 acc=0.000 batch=9 tok=8145 J/row=345 (48 s)
+  61/120 acc=0.000 batch=4 tok=15941 J/row=756 (46 s)
+  65/120 acc=0.015 batch=4 tok=16084 J/row=837 (52 s)
+  69/120 acc=0.014 batch=4 tok=16120 J/row=790 (49 s)
+  73/120 acc=0.014 batch=4 tok=16130 J/row=780 (47 s)
+  77/120 acc=0.013 batch=4 tok=16132 J/row=868 (54 s)
+  81/120 acc=0.012 batch=4 tok=16136 J/row=776 (47 s)
+  85/120 acc=0.024 batch=4 tok=16142 J/row=791 (49 s)
+  89/120 acc=0.022 batch=4 tok=16147 J/row=782 (48 s)
+  91/120 acc=0.022 batch=2 tok=30501 J/row=1848 (56 s)
+  93/120 acc=0.022 batch=2 tok=31387 J/row=2075 (64 s)
+  95/120 acc=0.021 batch=2 tok=31571 J/row=1994 (61 s)
+  97/120 acc=0.021 batch=2 tok=31581 J/row=2048 (62 s)
+  99/120 acc=0.020 batch=2 tok=31597 J/row=2049 (62 s)
+  101/120 acc=0.020 batch=2 tok=31621 J/row=2015 (61 s)
+  103/120 acc=0.019 batch=2 tok=31624 J/row=2186 (67 s)
+  105/120 acc=0.019 batch=2 tok=31633 J/row=2147 (66 s)
+  107/120 acc=0.019 batch=2 tok=31633 J/row=2269 (71 s)
+  109/120 acc=0.018 batch=2 tok=31637 J/row=2063 (63 s)
+  111/120 acc=0.018 batch=2 tok=31639 J/row=2086 (64 s)
+  113/120 acc=0.018 batch=2 tok=31639 J/row=2021 (61 s)
+  115/120 acc=0.017 batch=2 tok=31642 J/row=1997 (61 s)
+  117/120 acc=0.017 batch=2 tok=31643 J/row=1988 (60 s)
+  119/120 acc=0.017 batch=2 tok=31644 J/row=2042 (62 s)
+  120/120 acc=0.017 batch=1 tok=31645 J/row=2081 (32 s)
+
+done: 2/120 correct -> results/lru_r20_gen128_planted_v1_sink4_qfirst_bs32.jsonl
+
+=== results/recent_r2_gen128_planted_v1_sink4_qfirst_bs32.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<03:10,  2.27it/s]Loading weights:  15%|█▍        | 63/434 [00:00<00:02, 140.55it/s]Loading weights:  21%|██        | 90/434 [00:00<00:02, 154.30it/s]Loading weights:  26%|██▌       | 113/434 [00:00<00:01, 164.58it/s]Loading weights:  32%|███▏      | 137/434 [00:00<00:01, 179.55it/s]Loading weights:  37%|███▋      | 160/434 [00:01<00:01, 186.22it/s]Loading weights:  42%|████▏     | 183/434 [00:01<00:01, 194.75it/s]Loading weights:  48%|████▊     | 207/434 [00:01<00:01, 191.36it/s]Loading weights:  53%|█████▎    | 231/434 [00:01<00:01, 199.02it/s]Loading weights:  59%|█████▉    | 255/434 [00:01<00:00, 195.93it/s]Loading weights:  64%|██████▍   | 279/434 [00:01<00:00, 207.23it/s]Loading weights:  70%|███████   | 304/434 [00:01<00:00, 201.13it/s]Loading weights:  75%|███████▌  | 327/434 [00:01<00:00, 207.73it/s]Loading weights:  80%|████████  | 349/434 [00:01<00:00, 210.28it/s]Loading weights:  85%|████████▌ | 371/434 [00:02<00:00, 203.98it/s]Loading weights:  90%|█████████ | 392/434 [00:02<00:00, 184.93it/s]Loading weights:  95%|█████████▌| 413/434 [00:02<00:00, 187.07it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 179.85it/s]
+idle GPU power: 32.2 W
+120 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': 2.0, 'policy': 'recent', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': False, 'max_new_tokens': 128, 'forced': True, 'task': 'planted', 'warmup': 1, 'repeat': 1, 'weights_mb': 5885.9619140625, 'question_first': True, 'batch_size': 32, 'batch_tokens': 80000, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+29 batches, sizes [19, 11, 9, 9, 9, 4, 4, 4, 4, 4, 4, 4, 4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1]
+warm-up: 1 run(s), 71.5 s
+USDT:2026-12-06 01:50:36 4873:4873 SyncActivityProfilerHandler.cpp:52] profiler_start
+USDT:2026-12-06 01:51:57 4873:4873 SyncActivityProfilerHandler.cpp:59] profiler_stop
+profile: 284439 kernel launches, 846 syncs, GPU busy 91% -> recent_r2_gen128_planted_v1_sink4_qfirst_bs32.profile.json
+  19/120 acc=0.000 batch=19 tok=4138 J/row=262 (76 s)
+  30/120 acc=0.000 batch=11 tok=4147 J/row=260 (44 s)
+  39/120 acc=0.000 batch=9 tok=8117 J/row=733 (100 s)
+  48/120 acc=0.000 batch=9 tok=8131 J/row=730 (100 s)
+  57/120 acc=0.000 batch=9 tok=8145 J/row=694 (95 s)
+  61/120 acc=0.000 batch=4 tok=15941 J/row=2231 (135 s)
+  65/120 acc=0.015 batch=4 tok=16084 J/row=2436 (148 s)
+  69/120 acc=0.014 batch=4 tok=16120 J/row=2597 (158 s)
+  73/120 acc=0.014 batch=4 tok=16130 J/row=2416 (147 s)
+  77/120 acc=0.026 batch=4 tok=16132 J/row=2354 (143 s)
+  81/120 acc=0.025 batch=4 tok=16136 J/row=2335 (142 s)
+  85/120 acc=0.024 batch=4 tok=16142 J/row=2410 (146 s)
+  89/120 acc=0.022 batch=4 tok=16147 J/row=2481 (151 s)
+  91/120 acc=0.022 batch=2 tok=30501 J/row=7862 (238 s)
+  93/120 acc=0.022 batch=2 tok=31387 J/row=8489 (257 s)
+  95/120 acc=0.021 batch=2 tok=31571 J/row=8611 (261 s)
+  97/120 acc=0.021 batch=2 tok=31581 J/row=8907 (270 s)
+  99/120 acc=0.020 batch=2 tok=31597 J/row=8743 (265 s)
+  101/120 acc=0.020 batch=2 tok=31621 J/row=8747 (265 s)
+  103/120 acc=0.019 batch=2 tok=31624 J/row=8566 (259 s)
+  105/120 acc=0.019 batch=2 tok=31633 J/row=8705 (264 s)
+  107/120 acc=0.019 batch=2 tok=31633 J/row=8736 (265 s)
+  109/120 acc=0.018 batch=2 tok=31637 J/row=8923 (270 s)
+  111/120 acc=0.018 batch=2 tok=31639 J/row=8678 (263 s)
+  113/120 acc=0.018 batch=2 tok=31639 J/row=8657 (262 s)
+  115/120 acc=0.017 batch=2 tok=31642 J/row=8749 (265 s)
+  117/120 acc=0.017 batch=2 tok=31643 J/row=8610 (261 s)
+  119/120 acc=0.017 batch=2 tok=31644 J/row=8760 (265 s)
+  120/120 acc=0.017 batch=1 tok=31645 J/row=8767 (133 s)
+
+done: 2/120 correct -> results/recent_r2_gen128_planted_v1_sink4_qfirst_bs32.jsonl
+
+=== results/recent_r5_gen128_planted_v1_sink4_qfirst_bs32.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<03:00,  2.40it/s]Loading weights:  15%|█▍        | 63/434 [00:00<00:02, 138.50it/s]Loading weights:  21%|██        | 89/434 [00:00<00:02, 167.03it/s]Loading weights:  26%|██▋       | 114/434 [00:00<00:01, 186.65it/s]Loading weights:  32%|███▏      | 139/434 [00:00<00:01, 194.42it/s]Loading weights:  38%|███▊      | 163/434 [00:01<00:01, 193.76it/s]Loading weights:  43%|████▎     | 185/434 [00:01<00:01, 183.02it/s]Loading weights:  48%|████▊     | 209/434 [00:01<00:01, 193.63it/s]Loading weights:  53%|█████▎    | 232/434 [00:01<00:00, 203.00it/s]Loading weights:  59%|█████▉    | 255/434 [00:01<00:00, 192.63it/s]Loading weights:  64%|██████▍   | 279/434 [00:01<00:00, 183.49it/s]Loading weights:  70%|███████   | 304/434 [00:01<00:00, 199.92it/s]Loading weights:  76%|███████▌  | 328/434 [00:01<00:00, 206.12it/s]Loading weights:  81%|████████  | 351/434 [00:02<00:00, 186.09it/s]Loading weights:  86%|████████▋ | 375/434 [00:02<00:00, 198.46it/s]Loading weights:  92%|█████████▏| 399/434 [00:02<00:00, 198.11it/s]Loading weights:  97%|█████████▋| 420/434 [00:02<00:00, 200.46it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 183.44it/s]
+idle GPU power: 32.9 W
+120 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': 5.0, 'policy': 'recent', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': False, 'max_new_tokens': 128, 'forced': True, 'task': 'planted', 'warmup': 1, 'repeat': 1, 'weights_mb': 5885.9619140625, 'question_first': True, 'batch_size': 32, 'batch_tokens': 80000, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+29 batches, sizes [19, 11, 9, 9, 9, 4, 4, 4, 4, 4, 4, 4, 4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1]
+warm-up: 1 run(s), 56.7 s
+USDT:2026-12-06 03:30:10 5294:5294 SyncActivityProfilerHandler.cpp:52] profiler_start
+USDT:2026-12-06 03:31:18 5294:5294 SyncActivityProfilerHandler.cpp:59] profiler_stop
+profile: 366203 kernel launches, 872 syncs, GPU busy 86% -> recent_r5_gen128_planted_v1_sink4_qfirst_bs32.profile.json
+  19/120 acc=0.053 batch=19 tok=4138 J/row=215 (63 s)
+  30/120 acc=0.033 batch=11 tok=4147 J/row=233 (40 s)
+  39/120 acc=0.026 batch=9 tok=8117 J/row=577 (81 s)
+  48/120 acc=0.021 batch=9 tok=8131 J/row=530 (74 s)
+  57/120 acc=0.018 batch=9 tok=8145 J/row=507 (70 s)
+  61/120 acc=0.016 batch=4 tok=15941 J/row=1336 (81 s)
+  65/120 acc=0.031 batch=4 tok=16084 J/row=1627 (100 s)
+  69/120 acc=0.029 batch=4 tok=16120 J/row=1420 (87 s)
+  73/120 acc=0.027 batch=4 tok=16130 J/row=1460 (89 s)
+  77/120 acc=0.026 batch=4 tok=16132 J/row=1563 (95 s)
+  81/120 acc=0.037 batch=4 tok=16136 J/row=1372 (83 s)
+  85/120 acc=0.035 batch=4 tok=16142 J/row=1494 (91 s)
+  89/120 acc=0.034 batch=4 tok=16147 J/row=1376 (84 s)
+  91/120 acc=0.033 batch=2 tok=30501 J/row=4145 (125 s)
+  93/120 acc=0.032 batch=2 tok=31387 J/row=4470 (135 s)
+  95/120 acc=0.032 batch=2 tok=31571 J/row=4537 (137 s)
+  97/120 acc=0.031 batch=2 tok=31581 J/row=4555 (138 s)
+  99/120 acc=0.030 batch=2 tok=31597 J/row=4447 (134 s)
+  101/120 acc=0.030 batch=2 tok=31621 J/row=4552 (138 s)
+  103/120 acc=0.029 batch=2 tok=31624 J/row=4812 (146 s)
+  105/120 acc=0.038 batch=2 tok=31633 J/row=4648 (141 s)
+  107/120 acc=0.037 batch=2 tok=31633 J/row=4543 (137 s)
+  109/120 acc=0.037 batch=2 tok=31637 J/row=4516 (137 s)
+  111/120 acc=0.036 batch=2 tok=31639 J/row=4593 (139 s)
+  113/120 acc=0.035 batch=2 tok=31639 J/row=4581 (139 s)
+  115/120 acc=0.035 batch=2 tok=31642 J/row=4564 (138 s)
+  117/120 acc=0.034 batch=2 tok=31643 J/row=4541 (137 s)
+  119/120 acc=0.034 batch=2 tok=31644 J/row=4574 (138 s)
+  120/120 acc=0.033 batch=1 tok=31645 J/row=4609 (70 s)
+
+done: 4/120 correct -> results/recent_r5_gen128_planted_v1_sink4_qfirst_bs32.jsonl
+
+=== results/recent_r20_gen128_planted_v1_sink4_qfirst_bs32.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<03:09,  2.29it/s]Loading weights:  15%|█▍        | 64/434 [00:00<00:02, 154.55it/s]Loading weights:  23%|██▎       | 99/434 [00:00<00:02, 162.81it/s]Loading weights:  31%|███       | 133/434 [00:00<00:01, 202.88it/s]Loading weights:  38%|███▊      | 163/434 [00:01<00:01, 182.01it/s]Loading weights:  43%|████▎     | 188/434 [00:01<00:01, 191.94it/s]Loading weights:  49%|████▉     | 212/434 [00:01<00:01, 202.10it/s]Loading weights:  54%|█████▍    | 236/434 [00:01<00:00, 209.16it/s]Loading weights:  60%|█████▉    | 260/434 [00:01<00:00, 201.03it/s]Loading weights:  65%|██████▍   | 282/434 [00:01<00:00, 196.22it/s]Loading weights:  70%|██████▉   | 303/434 [00:01<00:00, 198.79it/s]Loading weights:  75%|███████▌  | 327/434 [00:01<00:00, 204.08it/s]Loading weights:  81%|████████  | 351/434 [00:01<00:00, 209.72it/s]Loading weights:  86%|████████▌ | 373/434 [00:02<00:00, 211.85it/s]Loading weights:  91%|█████████ | 395/434 [00:02<00:00, 203.68it/s]Loading weights:  96%|█████████▌| 416/434 [00:02<00:00, 194.45it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 187.71it/s]
+idle GPU power: 32.9 W
+120 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': 20.0, 'policy': 'recent', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': False, 'max_new_tokens': 128, 'forced': True, 'task': 'planted', 'warmup': 1, 'repeat': 1, 'weights_mb': 5885.9619140625, 'question_first': True, 'batch_size': 32, 'batch_tokens': 80000, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+29 batches, sizes [19, 11, 9, 9, 9, 4, 4, 4, 4, 4, 4, 4, 4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1]
+warm-up: 1 run(s), 46.8 s
+USDT:2026-12-06 04:28:39 5586:5586 SyncActivityProfilerHandler.cpp:52] profiler_start
+USDT:2026-12-06 04:29:40 5586:5586 SyncActivityProfilerHandler.cpp:59] profiler_stop
+profile: 466981 kernel launches, 904 syncs, GPU busy 79% -> recent_r20_gen128_planted_v1_sink4_qfirst_bs32.profile.json
+  19/120 acc=0.105 batch=19 tok=4138 J/row=183 (56 s)
+  30/120 acc=0.067 batch=11 tok=4147 J/row=157 (27 s)
+  39/120 acc=0.051 batch=9 tok=8117 J/row=398 (58 s)
+  48/120 acc=0.042 batch=9 tok=8131 J/row=384 (55 s)
+  57/120 acc=0.035 batch=9 tok=8145 J/row=352 (50 s)
+  61/120 acc=0.033 batch=4 tok=15941 J/row=762 (47 s)
+  65/120 acc=0.046 batch=4 tok=16084 J/row=789 (48 s)
+  69/120 acc=0.043 batch=4 tok=16120 J/row=801 (49 s)
+  73/120 acc=0.041 batch=4 tok=16130 J/row=881 (55 s)
+  77/120 acc=0.052 batch=4 tok=16132 J/row=851 (53 s)
+  81/120 acc=0.049 batch=4 tok=16136 J/row=792 (49 s)
+  85/120 acc=0.047 batch=4 tok=16142 J/row=837 (52 s)
+  89/120 acc=0.045 batch=4 tok=16147 J/row=760 (46 s)
+  91/120 acc=0.044 batch=2 tok=30501 J/row=1799 (55 s)
+  93/120 acc=0.054 batch=2 tok=31387 J/row=1994 (61 s)
+  95/120 acc=0.053 batch=2 tok=31571 J/row=1996 (61 s)
+  97/120 acc=0.052 batch=2 tok=31581 J/row=1975 (60 s)
+  99/120 acc=0.051 batch=2 tok=31597 J/row=2156 (66 s)
+  101/120 acc=0.050 batch=2 tok=31621 J/row=2107 (65 s)
+  103/120 acc=0.049 batch=2 tok=31624 J/row=2187 (67 s)
+  105/120 acc=0.048 batch=2 tok=31633 J/row=2122 (65 s)
+  107/120 acc=0.047 batch=2 tok=31633 J/row=1981 (60 s)
+  109/120 acc=0.046 batch=2 tok=31637 J/row=2101 (64 s)
+  111/120 acc=0.045 batch=2 tok=31639 J/row=1990 (60 s)
+  113/120 acc=0.044 batch=2 tok=31639 J/row=2022 (61 s)
+  115/120 acc=0.043 batch=2 tok=31642 J/row=1998 (61 s)
+  117/120 acc=0.043 batch=2 tok=31643 J/row=1991 (60 s)
+  119/120 acc=0.042 batch=2 tok=31644 J/row=2062 (63 s)
+  120/120 acc=0.042 batch=1 tok=31645 J/row=2193 (33 s)
+
+done: 5/120 correct -> results/recent_r20_gen128_planted_v1_sink4_qfirst_bs32.jsonl
+
+=== summary ===
+
+ACCURACY AND ENERGY
+setting                    budget    n err    acc   ±95%    J/ans    prefJ     decJ     dynJ   J/corr   J/tok  avg W reps  bs   E cv
+------------------------------------------------------------------------------------------------------------------------------------
+closedbook                   none  120   0  0.208  0.073     17.2      3.7     13.5      8.5     82.4   0.121   64.8    1  32      -
+full                         none  120   0  0.967  0.032   3848.2   3829.3     18.9   2091.9   3980.9   0.257   66.0    1  32      -
+lru_r20                ratio 20.0  120   0  0.017  0.023    869.8    816.8     53.1    431.1  52190.4   0.058   65.0    1  32      -
+lru_r2                  ratio 2.0  120   0  0.658  0.085   3113.7   3045.8     67.9   1592.6   4729.6   0.208   66.0    1  32      -
+lru_r5                  ratio 5.0  120   0  0.117  0.057   1726.4   1673.5     52.8    862.1  14797.3   0.115   65.7    1  32      -
+recent_r20             ratio 20.0  120   0  0.042  0.036    870.5    815.9     54.6    430.5  20891.7   0.058   65.0    1  32      -
+recent_r2               ratio 2.0  120   0  0.017  0.023   3104.5   3044.4     60.1   1589.4 186270.0   0.207   66.0    1  32      -
+recent_r5               ratio 5.0  120   0  0.033  0.032   1737.8   1670.5     67.3    868.4  52133.5   0.116   65.9    1  32      -
+J/corr = total joules / number correct. prefJ/decJ split J/ans into prefill and
+decode. ±95% is the accuracy interval half-width. E cv is the run-to-run spread
+of energy per prompt (std/mean) when --repeat > 1.
+
+ACCURACY BY GROUP (correct/total)
+setting                 early    end      4k      8k     16k     31k
+--------------------------------------------------------------------
+closedbook              0.200  0.250    7/30    4/30    7/30    7/30
+full                    0.970  0.950   30/30   30/30   30/30   26/30
+lru_r20                 0.020  0.000    0/30    0/30    2/30    0/30
+lru_r2                  0.710  0.400   19/30   19/30   24/30   17/30
+lru_r5                  0.130  0.050    4/30    2/30    5/30    3/30
+recent_r20              0.040  0.050    2/30    0/30    2/30    1/30
+recent_r2               0.020  0.000    0/30    0/30    2/30    0/30
+recent_r5               0.020  0.100    1/30    0/30    2/30    1/30
+Planted facts: haystack size; early = needles at 0-80% depth, the real test.
+MATH-500: difficulty level 1 (easy) to 5 (hard).
+
+GENERATION AND LENGTHS
+setting                 tok/s    out   p90   max  cap% unpars  prompt  p.max trunc  peakKV   KV MB    evict unused
+------------------------------------------------------------------------------------------------------------------
+closedbook               64.0     13     8   104   0.0      0     129    132     0     200     7.0        0      -
+full                     27.7      8     8     8   0.0      0   14983  31645     0   15314   538.4        0      -
+lru_r20                  16.6     17    35   124   0.0      0   14983  31645     0    1278    44.8  1026001  0.001
+lru_r2                   14.0     15    57   128   0.8      0   14983  31645     0    8165   286.9   540427  0.000
+lru_r5                   13.4     13    23   128   1.7      0   14983  31645     0    3574   125.5   863911  0.000
+recent_r20               15.8     16    50    92   0.0      0   14983  31645     0    1278    44.8  1025972  0.000
+recent_r2                13.2     12    35   119   0.0      0   14983  31645     0    8165   286.9   540248  0.000
+recent_r5                14.8     16    51   128   1.7      0   14983  31645     0    3574   125.5   864167  0.000
+out/p90/max: output tokens. cap% hit --max_new_tokens. prompt/p.max: prompt tokens;
+trunc: prompts cut to --max_len. KV MB: cache held at the end.
+
+GPU RESOURCES (NVML, mean over prompts)
+setting                util pf util dec mem% pf mem% dec   W pf  W dec  W max MHz dec  peak MB  weights
+-------------------------------------------------------------------------------------------------------
+closedbook                  90       49      41       40     67     65    118    1508     6389     5886
+full                       100       98      72       84     66     66     95    1008    12344     5886
+lru_r20                    100       41      57       27     66     53    103    1385     6921     5886
+lru_r2                     100       67      70       48     66     64    122    1429     9723     5886
+lru_r5                     100       49      64       34     66     58    115    1451     7856     5886
+recent_r20                 100       42      57       29     66     54     98    1406     6921     5886
+recent_r2                  100       64      69       46     66     64    118    1474     9723     5886
+recent_r5                  100       48      63       34     66     61    108    1529     7856     5886
+util = % of time a kernel ran; mem% = % of time the memory controller was busy.
+High util + low mem% = compute/launch-bound; high mem% = memory-bound.
+peak MB = most GPU memory allocated (weights + KV + temporaries).
+
+PROFILE (one untimed prompt per setting; decode time shares)
+setting                 busy  ms/tok sync/tok   launch  attn track evict   mlp   qkv append
+-------------------------------------------------------------------------------------------
+closedbook                39   132.4      1.5   242590   26%   13%    0%   37%   19%     5%
+full                     100   180.0      4.2    67280   42%    7%    0%   26%    6%    20%
+lru_r20                   75   196.3      7.6   628983   16%    8%   38%   24%   11%     3%
+lru_r2                    88   197.3     11.1   404440   16%    8%   38%   22%   13%     3%
+lru_r5                    85   200.6     12.4   373151   16%    8%   38%   23%   12%     3%
+recent_r20                79   193.3      9.9   466981   16%    8%   37%   24%   12%     3%
+recent_r2                 91   203.8     16.6   284439   16%    8%   37%   22%   13%     3%
+recent_r5                 86   194.7     12.8   366203   16%    8%   37%   24%   13%     3%
+busy = % of wall time the GPU ran kernels. Shares split decode GPU time across
+parts of each layer: attention, LRU tracking, eviction, MLP, projections, cache append.
+Full tables: <file>.profile.txt.
+
+=== results/full_gen128_planted_v1_sink4_qfirst.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<02:53,  2.49it/s]Loading weights:  15%|█▍        | 63/434 [00:00<00:02, 147.18it/s]Loading weights:  21%|██        | 89/434 [00:00<00:02, 163.25it/s]Loading weights:  26%|██▌       | 112/434 [00:00<00:01, 172.10it/s]Loading weights:  32%|███▏      | 137/434 [00:00<00:01, 187.53it/s]Loading weights:  37%|███▋      | 159/434 [00:01<00:01, 186.68it/s]Loading weights:  42%|████▏     | 184/434 [00:01<00:01, 190.52it/s]Loading weights:  50%|█████     | 219/434 [00:01<00:00, 222.03it/s]Loading weights:  56%|█████▌    | 243/434 [00:01<00:00, 194.28it/s]Loading weights:  62%|██████▏   | 267/434 [00:01<00:00, 203.19it/s]Loading weights:  67%|██████▋   | 291/434 [00:01<00:00, 206.01it/s]Loading weights:  72%|███████▏  | 313/434 [00:01<00:00, 206.31it/s]Loading weights:  77%|███████▋  | 335/434 [00:01<00:00, 206.28it/s]Loading weights:  82%|████████▏ | 357/434 [00:01<00:00, 202.32it/s]Loading weights:  87%|████████▋ | 378/434 [00:02<00:00, 195.75it/s]Loading weights:  92%|█████████▏| 399/434 [00:02<00:00, 199.07it/s]Loading weights:  98%|█████████▊| 424/434 [00:02<00:00, 209.42it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 188.12it/s]
+idle GPU power: 32.9 W
+120 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': None, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': False, 'max_new_tokens': 128, 'forced': True, 'task': 'planted', 'warmup': 1, 'repeat': 1, 'weights_mb': 5885.9619140625, 'question_first': True, 'batch_size': 1, 'batch_tokens': 80000, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+warm-up: 1 run(s), 5.1 s
+USDT:2026-12-06 05:01:11 5839:5839 SyncActivityProfilerHandler.cpp:52] profiler_start
+USDT:2026-12-06 05:01:17 5839:5839 SyncActivityProfilerHandler.cpp:59] profiler_stop
+profile: 63731 kernel launches, 16 syncs, GPU busy 84% -> full_gen128_planted_v1_sink4_qfirst.profile.json
+  1/120 acc=1.000 batch=1 tok=4070 J/row=324 (5 s)
+  2/120 acc=1.000 batch=1 tok=4084 J/row=333 (5 s)
+  3/120 acc=1.000 batch=1 tok=4097 J/row=346 (5 s)
+  4/120 acc=1.000 batch=1 tok=4102 J/row=357 (5 s)
+  5/120 acc=1.000 batch=1 tok=4102 J/row=345 (5 s)
+  6/120 acc=1.000 batch=1 tok=4108 J/row=335 (5 s)
+  7/120 acc=1.000 batch=1 tok=4113 J/row=329 (5 s)
+  8/120 acc=1.000 batch=1 tok=4113 J/row=323 (5 s)
+  9/120 acc=1.000 batch=1 tok=4120 J/row=316 (5 s)
+  10/120 acc=1.000 batch=1 tok=4126 J/row=317 (5 s)
+  11/120 acc=1.000 batch=1 tok=4127 J/row=303 (5 s)
+  12/120 acc=1.000 batch=1 tok=4128 J/row=316 (5 s)
+  13/120 acc=1.000 batch=1 tok=4129 J/row=318 (5 s)
+  14/120 acc=1.000 batch=1 tok=4129 J/row=317 (5 s)
+  15/120 acc=1.000 batch=1 tok=4129 J/row=323 (5 s)
+  16/120 acc=1.000 batch=1 tok=4131 J/row=323 (5 s)
+  17/120 acc=1.000 batch=1 tok=4133 J/row=336 (5 s)
+  18/120 acc=1.000 batch=1 tok=4136 J/row=334 (5 s)
+  19/120 acc=1.000 batch=1 tok=4138 J/row=341 (5 s)
+  20/120 acc=1.000 batch=1 tok=4138 J/row=334 (5 s)
+  21/120 acc=1.000 batch=1 tok=4140 J/row=335 (5 s)
+  22/120 acc=1.000 batch=1 tok=4141 J/row=329 (5 s)
+  23/120 acc=1.000 batch=1 tok=4141 J/row=316 (5 s)
+  24/120 acc=1.000 batch=1 tok=4143 J/row=329 (5 s)
+  25/120 acc=1.000 batch=1 tok=4144 J/row=317 (5 s)
+  26/120 acc=1.000 batch=1 tok=4145 J/row=316 (5 s)
+  27/120 acc=1.000 batch=1 tok=4146 J/row=317 (5 s)
+  28/120 acc=1.000 batch=1 tok=4146 J/row=323 (5 s)
+  29/120 acc=1.000 batch=1 tok=4147 J/row=322 (5 s)
+  30/120 acc=1.000 batch=1 tok=4147 J/row=330 (5 s)
+  31/120 acc=1.000 batch=1 tok=8079 J/row=893 (14 s)
+  32/120 acc=1.000 batch=1 tok=8090 J/row=906 (14 s)
+  33/120 acc=1.000 batch=1 tok=8093 J/row=906 (14 s)
+  34/120 acc=1.000 batch=1 tok=8099 J/row=902 (14 s)
+  35/120 acc=1.000 batch=1 tok=8106 J/row=895 (14 s)
+  36/120 acc=1.000 batch=1 tok=8112 J/row=894 (14 s)
+  37/120 acc=1.000 batch=1 tok=8112 J/row=900 (14 s)
+  38/120 acc=1.000 batch=1 tok=8116 J/row=906 (14 s)
+  39/120 acc=1.000 batch=1 tok=8117 J/row=907 (14 s)
+  40/120 acc=1.000 batch=1 tok=8117 J/row=906 (14 s)
+  41/120 acc=1.000 batch=1 tok=8118 J/row=907 (14 s)
+  42/120 acc=1.000 batch=1 tok=8123 J/row=901 (14 s)
+  43/120 acc=1.000 batch=1 tok=8124 J/row=902 (14 s)
+  44/120 acc=1.000 batch=1 tok=8128 J/row=902 (14 s)
+  45/120 acc=1.000 batch=1 tok=8129 J/row=893 (14 s)
+  46/120 acc=1.000 batch=1 tok=8129 J/row=901 (14 s)
+  47/120 acc=1.000 batch=1 tok=8129 J/row=900 (14 s)
+  48/120 acc=1.000 batch=1 tok=8131 J/row=907 (14 s)
+  49/120 acc=1.000 batch=1 tok=8133 J/row=902 (14 s)
+  50/120 acc=1.000 batch=1 tok=8133 J/row=907 (14 s)
+  51/120 acc=1.000 batch=1 tok=8137 J/row=906 (14 s)
+  52/120 acc=1.000 batch=1 tok=8139 J/row=913 (14 s)
+  53/120 acc=1.000 batch=1 tok=8140 J/row=907 (14 s)
+  54/120 acc=1.000 batch=1 tok=8141 J/row=915 (14 s)
+  55/120 acc=1.000 batch=1 tok=8144 J/row=905 (14 s)
+  56/120 acc=1.000 batch=1 tok=8144 J/row=906 (14 s)
+  57/120 acc=1.000 batch=1 tok=8145 J/row=913 (14 s)
+  58/120 acc=1.000 batch=1 tok=8146 J/row=913 (14 s)
+  59/120 acc=1.000 batch=1 tok=8147 J/row=914 (14 s)
+  60/120 acc=1.000 batch=1 tok=8148 J/row=918 (14 s)
+  61/120 acc=1.000 batch=1 tok=15941 J/row=2967 (45 s)
+  62/120 acc=1.000 batch=1 tok=16035 J/row=2995 (45 s)
+  63/120 acc=1.000 batch=1 tok=16037 J/row=3018 (46 s)
+  64/120 acc=1.000 batch=1 tok=16070 J/row=2996 (45 s)
+  65/120 acc=1.000 batch=1 tok=16084 J/row=3014 (46 s)
+  66/120 acc=1.000 batch=1 tok=16098 J/row=3028 (46 s)
+  67/120 acc=1.000 batch=1 tok=16119 J/row=3040 (46 s)
+  68/120 acc=1.000 batch=1 tok=16119 J/row=3040 (46 s)
+  69/120 acc=1.000 batch=1 tok=16120 J/row=3045 (46 s)
+  70/120 acc=1.000 batch=1 tok=16123 J/row=3050 (46 s)
+  71/120 acc=1.000 batch=1 tok=16125 J/row=3045 (46 s)
+  72/120 acc=1.000 batch=1 tok=16129 J/row=3056 (46 s)
+  73/120 acc=1.000 batch=1 tok=16130 J/row=3051 (46 s)
+  74/120 acc=1.000 batch=1 tok=16130 J/row=3049 (46 s)
+  75/120 acc=1.000 batch=1 tok=16131 J/row=3057 (46 s)
+  76/120 acc=1.000 batch=1 tok=16132 J/row=3053 (46 s)
+  77/120 acc=1.000 batch=1 tok=16132 J/row=3057 (46 s)
+  78/120 acc=1.000 batch=1 tok=16133 J/row=3047 (46 s)
+  79/120 acc=1.000 batch=1 tok=16133 J/row=3029 (46 s)
+  80/120 acc=1.000 batch=1 tok=16134 J/row=3021 (46 s)
+  81/120 acc=1.000 batch=1 tok=16136 J/row=3034 (46 s)
+  82/120 acc=1.000 batch=1 tok=16137 J/row=3048 (46 s)
+  83/120 acc=1.000 batch=1 tok=16139 J/row=3056 (46 s)
+  84/120 acc=1.000 batch=1 tok=16140 J/row=3058 (46 s)
+  85/120 acc=1.000 batch=1 tok=16142 J/row=3058 (46 s)
+  86/120 acc=1.000 batch=1 tok=16145 J/row=3051 (46 s)
+  87/120 acc=1.000 batch=1 tok=16145 J/row=3015 (46 s)
+  88/120 acc=1.000 batch=1 tok=16146 J/row=3028 (46 s)
+  89/120 acc=1.000 batch=1 tok=16147 J/row=3041 (46 s)
+  90/120 acc=1.000 batch=1 tok=16148 J/row=3047 (46 s)
+  91/120 acc=1.000 batch=1 tok=30501 J/row=10204 (155 s)
+  92/120 acc=1.000 batch=1 tok=31285 J/row=10689 (162 s)
+  93/120 acc=0.989 batch=1 tok=31387 J/row=10836 (164 s)
+  94/120 acc=0.979 batch=1 tok=31552 J/row=10899 (165 s)
+  95/120 acc=0.979 batch=1 tok=31571 J/row=10926 (165 s)
+  96/120 acc=0.979 batch=1 tok=31574 J/row=10925 (166 s)
+  97/120 acc=0.979 batch=1 tok=31581 J/row=10916 (165 s)
+  98/120 acc=0.980 batch=1 tok=31585 J/row=10911 (165 s)
+  99/120 acc=0.980 batch=1 tok=31597 J/row=10949 (166 s)
+  100/120 acc=0.980 batch=1 tok=31606 J/row=10950 (166 s)
+  101/120 acc=0.980 batch=1 tok=31621 J/row=10961 (166 s)
+  102/120 acc=0.971 batch=1 tok=31623 J/row=10954 (166 s)
+  103/120 acc=0.971 batch=1 tok=31624 J/row=10968 (166 s)
+  104/120 acc=0.971 batch=1 tok=31624 J/row=10975 (166 s)
+  105/120 acc=0.971 batch=1 tok=31633 J/row=10976 (166 s)
+  106/120 acc=0.972 batch=1 tok=31633 J/row=10965 (166 s)
+  107/120 acc=0.963 batch=1 tok=31633 J/row=10964 (166 s)
+  108/120 acc=0.963 batch=1 tok=31634 J/row=10958 (166 s)
+  109/120 acc=0.963 batch=1 tok=31637 J/row=11002 (167 s)
+  110/120 acc=0.964 batch=1 tok=31638 J/row=10983 (166 s)
+  111/120 acc=0.964 batch=1 tok=31639 J/row=10998 (167 s)
+  112/120 acc=0.964 batch=1 tok=31639 J/row=10949 (166 s)
+  113/120 acc=0.965 batch=1 tok=31639 J/row=10949 (166 s)
+  114/120 acc=0.965 batch=1 tok=31639 J/row=10969 (166 s)
+  115/120 acc=0.965 batch=1 tok=31642 J/row=10959 (166 s)
+  116/120 acc=0.966 batch=1 tok=31642 J/row=10971 (166 s)
+  117/120 acc=0.966 batch=1 tok=31643 J/row=10990 (167 s)
+  118/120 acc=0.966 batch=1 tok=31643 J/row=10970 (166 s)
+  119/120 acc=0.966 batch=1 tok=31644 J/row=11011 (167 s)
+  120/120 acc=0.967 batch=1 tok=31645 J/row=10973 (166 s)
+
+done: 116/120 correct -> results/full_gen128_planted_v1_sink4_qfirst.jsonl
+
+=== results/lru_r5_gen128_planted_v1_sink4_qfirst.jsonl ===
+Loading weights:   0%|          | 0/434 [00:00<?, ?it/s]Loading weights:   0%|          | 1/434 [00:00<02:52,  2.51it/s]Loading weights:  12%|█▏        | 51/434 [00:00<00:03, 119.41it/s]Loading weights:  18%|█▊        | 76/434 [00:00<00:02, 144.48it/s]Loading weights:  23%|██▎       | 101/434 [00:00<00:02, 165.56it/s]Loading weights:  29%|██▊       | 124/434 [00:00<00:01, 177.88it/s]Loading weights:  34%|███▍      | 147/434 [00:01<00:01, 184.96it/s]Loading weights:  39%|███▉      | 171/434 [00:01<00:01, 194.14it/s]Loading weights:  45%|████▍     | 195/434 [00:01<00:01, 202.79it/s]Loading weights:  50%|█████     | 219/434 [00:01<00:01, 189.23it/s]Loading weights:  56%|█████▋    | 245/434 [00:01<00:00, 202.05it/s]Loading weights:  62%|██████▏   | 267/434 [00:01<00:00, 202.66it/s]Loading weights:  67%|██████▋   | 291/434 [00:01<00:00, 198.09it/s]Loading weights:  72%|███████▏  | 312/434 [00:01<00:00, 198.04it/s]Loading weights:  77%|███████▋  | 333/434 [00:01<00:00, 193.74it/s]Loading weights:  81%|████████▏ | 353/434 [00:02<00:00, 187.81it/s]Loading weights:  87%|████████▋ | 377/434 [00:02<00:00, 196.69it/s]Loading weights:  94%|█████████▍| 407/434 [00:02<00:00, 220.23it/s]Loading weights:  99%|█████████▉| 430/434 [00:02<00:00, 205.18it/s]Loading weights: 100%|██████████| 434/434 [00:02<00:00, 181.12it/s]
+idle GPU power: 32.9 W
+120 questions to run: {'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'float16', 'max_len': 32000, 'budget': 'none', 'ratio': 5.0, 'policy': 'lru', 'keep_first': 4, 'prefill_chunk': 512, 'mode': 'generate', 'closed_book': False, 'max_new_tokens': 128, 'forced': True, 'task': 'planted', 'warmup': 1, 'repeat': 1, 'weights_mb': 5885.9619140625, 'question_first': True, 'batch_size': 1, 'batch_tokens': 80000, 'gpu': 'Tesla T4', 'git_sha': 'unknown'}
+warm-up: 1 run(s), 3.6 s
+USDT:2026-12-06 06:57:29 15948:15948 SyncActivityProfilerHandler.cpp:52] profiler_start
+USDT:2026-12-06 06:57:33 15948:15948 SyncActivityProfilerHandler.cpp:59] profiler_stop
+profile: 63800 kernel launches, 49 syncs, GPU busy 86% -> lru_r5_gen128_planted_v1_sink4_qfirst.profile.json
+  1/120 acc=0.000 batch=1 tok=4070 J/row=201 (3 s)
+  2/120 acc=0.000 batch=1 tok=4084 J/row=223 (3 s)
+  3/120 acc=0.000 batch=1 tok=4097 J/row=219 (3 s)
+  4/120 acc=0.000 batch=1 tok=4102 J/row=238 (4 s)
+  5/120 acc=0.000 batch=1 tok=4102 J/row=246 (4 s)
+  6/120 acc=0.000 batch=1 tok=4108 J/row=243 (4 s)
+  7/120 acc=0.000 batch=1 tok=4113 J/row=717 (13 s)
+  8/120 acc=0.000 batch=1 tok=4113 J/row=247 (4 s)
+  9/120 acc=0.000 batch=1 tok=4120 J/row=219 (3 s)
+  10/120 acc=0.000 batch=1 tok=4126 J/row=249 (4 s)
+  11/120 acc=0.091 batch=1 tok=4127 J/row=224 (3 s)
+  12/120 acc=0.083 batch=1 tok=4128 J/row=237 (4 s)
+  13/120 acc=0.077 batch=1 tok=4129 J/row=219 (3 s)
+  14/120 acc=0.071 batch=1 tok=4129 J/row=237 (4 s)
+  15/120 acc=0.067 batch=1 tok=4129 J/row=231 (4 s)
+  16/120 acc=0.062 batch=1 tok=4131 J/row=207 (3 s)
+  17/120 acc=0.059 batch=1 tok=4133 J/row=255 (4 s)
+  18/120 acc=0.056 batch=1 tok=4136 J/row=225 (3 s)
+  19/120 acc=0.053 batch=1 tok=4138 J/row=219 (3 s)
+  20/120 acc=0.050 batch=1 tok=4138 J/row=231 (4 s)
+  21/120 acc=0.048 batch=1 tok=4140 J/row=985 (19 s)
+  22/120 acc=0.045 batch=1 tok=4141 J/row=229 (4 s)
+  23/120 acc=0.043 batch=1 tok=4141 J/row=237 (4 s)
+  24/120 acc=0.083 batch=1 tok=4143 J/row=225 (3 s)
+  25/120 acc=0.120 batch=1 tok=4144 J/row=377 (6 s)
+  26/120 acc=0.115 batch=1 tok=4145 J/row=243 (4 s)
+  27/120 acc=0.148 batch=1 tok=4146 J/row=295 (5 s)
+  28/120 acc=0.143 batch=1 tok=4146 J/row=360 (6 s)
+  29/120 acc=0.138 batch=1 tok=4147 J/row=225 (3 s)
+  30/120 acc=0.133 batch=1 tok=4147 J/row=244 (4 s)
+  31/120 acc=0.129 batch=1 tok=8079 J/row=513 (8 s)
+  32/120 acc=0.125 batch=1 tok=8090 J/row=515 (8 s)
+  33/120 acc=0.121 batch=1 tok=8093 J/row=502 (8 s)
+  34/120 acc=0.118 batch=1 tok=8099 J/row=512 (8 s)
+  35/120 acc=0.114 batch=1 tok=8106 J/row=1017 (17 s)
+  36/120 acc=0.111 batch=1 tok=8112 J/row=533 (8 s)
+  37/120 acc=0.108 batch=1 tok=8112 J/row=545 (8 s)
+  38/120 acc=0.105 batch=1 tok=8116 J/row=545 (8 s)
+  39/120 acc=0.103 batch=1 tok=8117 J/row=1044 (18 s)
+  40/120 acc=0.125 batch=1 tok=8117 J/row=500 (8 s)
+  41/120 acc=0.122 batch=1 tok=8118 J/row=508 (8 s)
+  42/120 acc=0.119 batch=1 tok=8123 J/row=545 (8 s)
+  43/120 acc=0.116 batch=1 tok=8124 J/row=896 (15 s)
+  44/120 acc=0.114 batch=1 tok=8128 J/row=880 (14 s)
+  45/120 acc=0.111 batch=1 tok=8129 J/row=538 (8 s)
+  46/120 acc=0.109 batch=1 tok=8129 J/row=553 (8 s)
+  47/120 acc=0.106 batch=1 tok=8129 J/row=546 (8 s)
+  48/120 acc=0.104 batch=1 tok=8131 J/row=546 (8 s)
+  49/120 acc=0.102 batch=1 tok=8133 J/row=545 (8 s)
+  50/120 acc=0.100 batch=1 tok=8133 J/row=1336 (24 s)
+  51/120 acc=0.098 batch=1 tok=8137 J/row=532 (8 s)
+  52/120 acc=0.096 batch=1 tok=8139 J/row=539 (8 s)
+  53/120 acc=0.113 batch=1 tok=8140 J/row=551 (8 s)
+  54/120 acc=0.111 batch=1 tok=8141 J/row=564 (9 s)
+  55/120 acc=0.109 batch=1 tok=8144 J/row=546 (8 s)
+  56/120 acc=0.107 batch=1 tok=8144 J/row=515 (8 s)
+  57/120 acc=0.105 batch=1 tok=8145 J/row=510 (8 s)
+  58/120 acc=0.103 batch=1 tok=8146 J/row=538 (8 s)
+  59/120 acc=0.102 batch=1 tok=8147 J/row=533 (8 s)
+  60/120 acc=0.100 batch=1 tok=8148 J/row=537 (8 s)
+  61/120 acc=0.098 batch=1 tok=15941 J/row=1435 (22 s)
+  62/120 acc=0.097 batch=1 tok=16035 J/row=1450 (22 s)
+  63/120 acc=0.095 batch=1 tok=16037 J/row=1412 (21 s)
+  64/120 acc=0.094 batch=1 tok=16070 J/row=1471 (22 s)
+  65/120 acc=0.092 batch=1 tok=16084 J/row=1449 (22 s)
+  66/120 acc=0.091 batch=1 tok=16098 J/row=1427 (22 s)
+  67/120 acc=0.090 batch=1 tok=16119 J/row=1427 (22 s)
+  68/120 acc=0.088 batch=1 tok=16119 J/row=1446 (22 s)
+  69/120 acc=0.087 batch=1 tok=16120 J/row=1438 (22 s)
+  70/120 acc=0.086 batch=1 tok=16123 J/row=1431 (22 s)
+  71/120 acc=0.085 batch=1 tok=16125 J/row=1456 (22 s)
+  72/120 acc=0.083 batch=1 tok=16129 J/row=1458 (22 s)
+  73/120 acc=0.096 batch=1 tok=16130 J/row=1430 (22 s)
+  74/120 acc=0.095 batch=1 tok=16130 J/row=1438 (22 s)
+  75/120 acc=0.093 batch=1 tok=16131 J/row=1460 (22 s)
+  76/120 acc=0.092 batch=1 tok=16132 J/row=1424 (22 s)
+  77/120 acc=0.091 batch=1 tok=16132 J/row=1449 (22 s)
+  78/120 acc=0.090 batch=1 tok=16133 J/row=1437 (22 s)
+  79/120 acc=0.089 batch=1 tok=16133 J/row=1449 (22 s)
+  80/120 acc=0.087 batch=1 tok=16134 J/row=1488 (23 s)
+  81/120 acc=0.099 batch=1 tok=16136 J/row=1461 (22 s)
+  82/120 acc=0.098 batch=1 tok=16137 J/row=1440 (22 s)
+  83/120 acc=0.108 batch=1 tok=16139 J/row=1436 (22 s)
+  84/120 acc=0.119 batch=1 tok=16140 J/row=1449 (22 s)
+  85/120 acc=0.129 batch=1 tok=16142 J/row=1438 (22 s)
+  86/120 acc=0.128 batch=1 tok=16145 J/row=1946 (30 s)
+  87/120 acc=0.126 batch=1 tok=16145 J/row=1452 (22 s)
+  88/120 acc=0.125 batch=1 tok=16146 J/row=1477 (22 s)
+  89/120 acc=0.124 batch=1 tok=16147 J/row=1448 (22 s)
+  90/120 acc=0.122 batch=1 tok=16148 J/row=1529 (23 s)
+  91/120 acc=0.121 batch=1 tok=30501 J/row=4324 (65 s)
+  92/120 acc=0.120 batch=1 tok=31285 J/row=4520 (68 s)
+  93/120 acc=0.129 batch=1 tok=31387 J/row=4548 (69 s)
+  94/120 acc=0.128 batch=1 tok=31552 J/row=4584 (69 s)
+  95/120 acc=0.126 batch=1 tok=31571 J/row=4611 (70 s)
+  96/120 acc=0.125 batch=1 tok=31574 J/row=4617 (70 s)
+  97/120 acc=0.134 batch=1 tok=31581 J/row=4598 (70 s)
+  98/120 acc=0.133 batch=1 tok=31585 J/row=4605 (70 s)
+  99/120 acc=0.131 batch=1 tok=31597 J/row=4516 (68 s)
+  100/120 acc=0.130 batch=1 tok=31606 J/row=4571 (69 s)
+  101/120 acc=0.129 batch=1 tok=31621 J/row=4605 (70 s)
+  102/120 acc=0.127 batch=1 tok=31623 J/row=4674 (71 s)
+  103/120 acc=0.136 batch=1 tok=31624 J/row=4662 (71 s)
+  104/120 acc=0.135 batch=1 tok=31624 J/row=4636 (70 s)
+  105/120 acc=0.133 batch=1 tok=31633 J/row=4634 (70 s)
+  106/120 acc=0.132 batch=1 tok=31633 J/row=4634 (70 s)
+  107/120 acc=0.131 batch=1 tok=31633 J/row=4662 (70 s)
+  108/120 acc=0.130 batch=1 tok=31634 J/row=4606 (70 s)
+  109/120 acc=0.128 batch=1 tok=31637 J/row=4549 (69 s)
+  110/120 acc=0.127 batch=1 tok=31638 J/row=4624 (70 s)
+  111/120 acc=0.126 batch=1 tok=31639 J/row=4562 (69 s)
+  112/120 acc=0.125 batch=1 tok=31639 J/row=4583 (69 s)
+  113/120 acc=0.124 batch=1 tok=31639 J/row=4543 (69 s)
+  114/120 acc=0.123 batch=1 tok=31639 J/row=4590 (69 s)
+  115/120 acc=0.122 batch=1 tok=31642 J/row=4633 (70 s)
+  116/120 acc=0.121 batch=1 tok=31642 J/row=4604 (70 s)
+  117/120 acc=0.120 batch=1 tok=31643 J/row=4607 (70 s)
+  118/120 acc=0.119 batch=1 tok=31643 J/row=4625 (70 s)
+  119/120 acc=0.118 batch=1 tok=31644 J/row=4760 (72 s)
+  120/120 acc=0.117 batch=1 tok=31645 J/row=4654 (70 s)
+
+done: 14/120 correct -> results/lru_r5_gen128_planted_v1_sink4_qfirst.jsonl
+
+=== summary ===
+
+ACCURACY AND ENERGY
+setting                    budget    n err    acc   ±95%    J/ans    prefJ     decJ     dynJ   J/corr   J/tok  avg W reps  bs   E cv
+------------------------------------------------------------------------------------------------------------------------------------
+closedbook                   none  120   0  0.208  0.073     17.2      3.7     13.5      8.5     82.4   0.121   64.8    1  32      -
+full                         none  120   0  0.967  0.032   3797.5   3750.4     47.1   1903.8   3928.4   0.253   66.0    1   1      -
+full                         none  120   0  0.967  0.032   3848.2   3829.3     18.9   2091.9   3980.9   0.257   66.0    1  32      -
+lru_r20                ratio 20.0  120   0  0.017  0.023    869.8    816.8     53.1    431.1  52190.4   0.058   65.0    1  32      -
+lru_r2                  ratio 2.0  120   0  0.658  0.085   3113.7   3045.8     67.9   1592.6   4729.6   0.208   66.0    1  32      -
+lru_r5                  ratio 5.0  120   0  0.117  0.057   1740.7   1667.8     72.9    870.2  14920.2   0.116   65.7    1   1      -
+lru_r5                  ratio 5.0  120   0  0.117  0.057   1726.4   1673.5     52.8    862.1  14797.3   0.115   65.7    1  32      -
+recent_r20             ratio 20.0  120   0  0.042  0.036    870.5    815.9     54.6    430.5  20891.7   0.058   65.0    1  32      -
+recent_r2               ratio 2.0  120   0  0.017  0.023   3104.5   3044.4     60.1   1589.4 186270.0   0.207   66.0    1  32      -
+recent_r5               ratio 5.0  120   0  0.033  0.032   1737.8   1670.5     67.3    868.4  52133.5   0.116   65.9    1  32      -
+J/corr = total joules / number correct. prefJ/decJ split J/ans into prefill and
+decode. ±95% is the accuracy interval half-width. E cv is the run-to-run spread
+of energy per prompt (std/mean) when --repeat > 1.
+
+ACCURACY BY GROUP (correct/total)
+setting                 early    end      4k      8k     16k     31k
+--------------------------------------------------------------------
+closedbook              0.200  0.250    7/30    4/30    7/30    7/30
+full                    0.970  0.950   30/30   30/30   30/30   26/30
+full                    0.970  0.950   30/30   30/30   30/30   26/30
+lru_r20                 0.020  0.000    0/30    0/30    2/30    0/30
+lru_r2                  0.710  0.400   19/30   19/30   24/30   17/30
+lru_r5                  0.130  0.050    4/30    2/30    5/30    3/30
+lru_r5                  0.130  0.050    4/30    2/30    5/30    3/30
+recent_r20              0.040  0.050    2/30    0/30    2/30    1/30
+recent_r2               0.020  0.000    0/30    0/30    2/30    0/30
+recent_r5               0.020  0.100    1/30    0/30    2/30    1/30
+Planted facts: haystack size; early = needles at 0-80% depth, the real test.
+MATH-500: difficulty level 1 (easy) to 5 (hard).
+
+GENERATION AND LENGTHS
+setting                 tok/s    out   p90   max  cap% unpars  prompt  p.max trunc  peakKV   KV MB    evict unused
+------------------------------------------------------------------------------------------------------------------
+closedbook               64.0     13     8   104   0.0      0     129    132     0     200     7.0        0      -
+full                     11.2      8     8     8   0.0      0   14983  31645     0   14991   527.0        0      -
+full                     27.7      8     8     8   0.0      0   14983  31645     0   15314   538.4        0      -
+lru_r20                  16.6     17    35   124   0.0      0   14983  31645     0    1278    44.8  1026001  0.001
+lru_r2                   14.0     15    57   128   0.8      0   14983  31645     0    8165   286.9   540427  0.000
+lru_r5                    7.8     10    14   128   1.7      0   14983  31645     0    3509   105.4   863722  0.000
+lru_r5                   13.4     13    23   128   1.7      0   14983  31645     0    3574   125.5   863911  0.000
+recent_r20               15.8     16    50    92   0.0      0   14983  31645     0    1278    44.8  1025972  0.000
+recent_r2                13.2     12    35   119   0.0      0   14983  31645     0    8165   286.9   540248  0.000
+recent_r5                14.8     16    51   128   1.7      0   14983  31645     0    3574   125.5   864167  0.000
+out/p90/max: output tokens. cap% hit --max_new_tokens. prompt/p.max: prompt tokens;
+trunc: prompts cut to --max_len. KV MB: cache held at the end.
+
+GPU RESOURCES (NVML, mean over prompts)
+setting                util pf util dec mem% pf mem% dec   W pf  W dec  W max MHz dec  peak MB  weights
+-------------------------------------------------------------------------------------------------------
+closedbook                  90       49      41       40     67     65    118    1508     6389     5886
+full                        99       78      70       61     66     66    110    1341     8414     5886
+full                       100       98      72       84     66     66     95    1008    12344     5886
+lru_r20                    100       41      57       27     66     53    103    1385     6921     5886
+lru_r2                     100       67      70       48     66     64    122    1429     9723     5886
+lru_r5                      98       61      63       40     66     60    110    1509     6434     5886
+lru_r5                     100       49      64       34     66     58    115    1451     7856     5886
+recent_r20                 100       42      57       29     66     54     98    1406     6921     5886
+recent_r2                  100       64      69       46     66     64    118    1474     9723     5886
+recent_r5                  100       48      63       34     66     61    108    1529     7856     5886
+util = % of time a kernel ran; mem% = % of time the memory controller was busy.
+High util + low mem% = compute/launch-bound; high mem% = memory-bound.
+peak MB = most GPU memory allocated (weights + KV + temporaries).
+
+PROFILE (one untimed prompt per setting; decode time shares)
+setting                 busy  ms/tok sync/tok   launch  attn track evict   mlp   qkv append
+-------------------------------------------------------------------------------------------
+closedbook                39   132.4      1.5   242590   26%   13%    0%   37%   19%     5%
+full                      84   126.2      2.0    63731   27%   13%    0%   35%   20%     5%
+full                     100   180.0      4.2    67280   42%    7%    0%   26%    6%    20%
+lru_r20                   75   196.3      7.6   628983   16%    8%   38%   24%   11%     3%
+lru_r2                    88   197.3     11.1   404440   16%    8%   38%   22%   13%     3%
+lru_r5                    86   191.0     24.5    63800   17%    8%   35%   23%   14%     3%
+lru_r5                    85   200.6     12.4   373151   16%    8%   38%   23%   12%     3%
+recent_r20                79   193.3      9.9   466981   16%    8%   37%   24%   12%     3%
+recent_r2                 91   203.8     16.6   284439   16%    8%   37%   22%   13%     3%
+recent_r5                 86   194.7     12.8   366203   16%    8%   37%   24%   13%     3%
+busy = % of wall time the GPU ran kernels. Shares split decode GPU time across
+parts of each layer: attention, LRU tracking, eviction, MLP, projections, cache append.
+Full tables: <file>.profile.txt.

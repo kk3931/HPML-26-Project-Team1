@@ -1,0 +1,123 @@
+{
+ "prompt_tokens": 8073,
+ "new_tokens": 8,
+ "batch_size": 1,
+ "budget": 1615,
+ "policy": "recent",
+ "window": null,
+ "wall_s": 8.499554220998107,
+ "prefill_s": 7.003455863999989,
+ "decode_s": 1.4937897859999794,
+ "kernel_ms": 7126.863015999978,
+ "gpu_busy": 0.8384984471765705,
+ "kernel_launches": 158068,
+ "syncs": 55,
+ "memcpy_calls": 8659,
+ "launches_per_token": 19.560450439302066,
+ "syncs_per_decode_token": 6.875,
+ "decode_ms_per_token": 186.72372324999742,
+ "regions": {
+  "prefill": {
+   "calls": 2,
+   "cpu_ms": 6999.547841,
+   "gpu_ms": 7003.212726
+  },
+  "prefill/qkv": {
+   "calls": 1152,
+   "cpu_ms": 539.0259289999977,
+   "gpu_ms": 354.3759290000002,
+   "share_basis": "gpu_ms",
+   "share": 0.051796784670595085
+  },
+  "prefill/kv_append": {
+   "calls": 1152,
+   "cpu_ms": 138.6013860000078,
+   "gpu_ms": 31.661399999987857,
+   "share_basis": "gpu_ms",
+   "share": 0.004627737337568855
+  },
+  "prefill/attention": {
+   "calls": 4608,
+   "cpu_ms": 2181.989705999998,
+   "gpu_ms": 2723.4716419999922,
+   "share_basis": "gpu_ms",
+   "share": 0.3980718289620217
+  },
+  "prefill/lru_track": {
+   "calls": 5760,
+   "cpu_ms": 1150.2310300000127,
+   "gpu_ms": 1291.5550630000103,
+   "share_basis": "gpu_ms",
+   "share": 0.18877805746345813
+  },
+  "prefill/evict": {
+   "calls": 1044,
+   "cpu_ms": 913.7253979999887,
+   "gpu_ms": 218.58377799999468,
+   "share_basis": "gpu_ms",
+   "share": 0.03194894448248735
+  },
+  "prefill/out_mlp": {
+   "calls": 1152,
+   "cpu_ms": 472.919839000004,
+   "gpu_ms": 1669.5777280000027,
+   "share_basis": "gpu_ms",
+   "share": 0.24403112906700122
+  },
+  "prefill/q_score": {
+   "calls": 936,
+   "cpu_ms": 1185.0926480000057,
+   "gpu_ms": 552.4332860000476,
+   "share_basis": "gpu_ms",
+   "share": 0.08074551801686768
+  },
+  "decode": {
+   "calls": 2,
+   "cpu_ms": 1493.589517,
+   "gpu_ms": 1493.1296680000005
+  },
+  "decode/qkv": {
+   "calls": 576,
+   "cpu_ms": 253.91702900001033,
+   "gpu_ms": 168.39054199999572,
+   "share_basis": "gpu_ms",
+   "share": 0.14002199925705255
+  },
+  "decode/kv_append": {
+   "calls": 576,
+   "cpu_ms": 73.86597400000319,
+   "gpu_ms": 38.06147600000445,
+   "share_basis": "gpu_ms",
+   "share": 0.03164930702696522
+  },
+  "decode/attention": {
+   "calls": 576,
+   "cpu_ms": 247.23474200000987,
+   "gpu_ms": 221.86833300000896,
+   "share_basis": "gpu_ms",
+   "share": 0.18449045409267426
+  },
+  "decode/lru_track": {
+   "calls": 1152,
+   "cpu_ms": 143.05700699998624,
+   "gpu_ms": 102.62365499999653,
+   "share_basis": "gpu_ms",
+   "share": 0.08533477696250838
+  },
+  "decode/evict": {
+   "calls": 576,
+   "cpu_ms": 427.1985779999951,
+   "gpu_ms": 397.2109130000016,
+   "share_basis": "gpu_ms",
+   "share": 0.3302932902548696
+  },
+  "decode/out_mlp": {
+   "calls": 576,
+   "cpu_ms": 222.8391299999915,
+   "gpu_ms": 274.44569299999813,
+   "share_basis": "gpu_ms",
+   "share": 0.22821017240592997
+  }
+ },
+ "note": "profiled run is untimed and slower than measured runs; use shares, not absolutes"
+}
