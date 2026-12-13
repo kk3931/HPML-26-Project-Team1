@@ -5,8 +5,12 @@
 #   DATA_FILE=data/planted_v1.jsonl KEEP_FIRST=4 \
 #     POLICIES="lru recent random" RATIOS="2 3 5 20" \
 #     ./deploy/run_sweep.sh                                planted facts
+#   DATA_FILE=data/planted_v1.jsonl KEEP_FIRST=4 QFIRST=1 BATCH=32 \
+#     POLICIES="lru recent" RATIOS="2 5 20" ./deploy/run_sweep.sh   needle, question first, batched
 #   TASK=math PER_LEVEL=20 POLICIES="lru recent" BUDGETS="256 512" \
 #     ./deploy/run_sweep.sh                                MATH-500, 100 problems
+#   POOL=7 QSHARE=0.5 ... ./deploy/run_sweep.sh           span pooling + question-aware scoring
+#   EVICT_SLACK=1024 ... ./deploy/run_sweep.sh             batched eviction (cache grows 1024 past budget)
 #   LIMIT=10 ./deploy/run_sweep.sh                         smoke run, separate files
 #   MODE=choice ./deploy/run_sweep.sh                      old behaviour: no decode, faster
 #   NO_FORCE=1 MAX_NEW=1024 ./deploy/run_sweep.sh          free reasoning
@@ -36,6 +40,10 @@ LIMIT="${LIMIT:-}"
 DATA_FILE="${DATA_FILE:-}"       # a planted-facts jsonl, or empty for LongBench v2
 FULL="${FULL:-1}"                # also run the uncompressed reference
 CLOSED_BOOK="${CLOSED_BOOK:-}"   # 1 adds the no-document control (longbench/planted)
+QFIRST="${QFIRST:-}"             # 1 = question and choices before the document
+PROFILE_SIZES="${PROFILE_SIZES:-}"  # 1 = planted: profile one prompt per haystack size
+BATCH="${BATCH:-1}"              # most prompts decoded together (needle: by haystack size)
+BATCH_TOKENS="${BATCH_TOKENS:-80000}"  # most padded prompt tokens per batch
 WARMUP="${WARMUP:-1}"
 PROFILE_N="${PROFILE_N:-1}"
 REPEAT="${REPEAT:-3}"
@@ -60,16 +68,41 @@ else
           --warmup "$WARMUP" --profile_n "$PROFILE_N")
   [[ "$NO_FORCE" == "1" ]] && common+=(--no_force)
   [[ -n "$DATA_FILE" ]] && common+=(--data_file "$DATA_FILE")
+  [[ "$QFIRST" == "1" ]] && common+=(--question_first)
+  [[ "$PROFILE_SIZES" == "1" ]] && common+=(--profile_sizes)
+  (( BATCH > 1 )) && common+=(--batch_size "$BATCH" --batch_tokens "$BATCH_TOKENS")
   # Tags keep runs apart: a different dataset or setting never shares a file.
   tag=""
   [[ "$MODE" == "generate" ]] && tag="${tag}_gen${MAX_NEW}"
   [[ "$NO_FORCE" == "1" ]] && tag="${tag}_free"
   [[ -n "$DATA_FILE" ]] && tag="${tag}_$(basename "$DATA_FILE" .jsonl)"
   [[ "$KEEP_FIRST" != "0" ]] && tag="${tag}_sink${KEEP_FIRST}"
+  [[ "$QFIRST" == "1" ]] && tag="${tag}_qfirst"
+  (( BATCH > 1 )) && tag="${tag}_bs${BATCH}"
 fi
 if [[ -n "$LIMIT" ]]; then
   common+=(--limit "$LIMIT")
   tag="${tag}_lim${LIMIT}"
+fi
+# ATTN_FP32=1: the old all-fp32 attention, to compare against the default (model dtype)
+if [[ "${ATTN_FP32:-}" == "1" ]]; then
+  common+=(--attn_fp32)
+  tag="${tag}_fp32attn"
+fi
+# POOL=7: span pooling. QSHARE=0.5: question-aware scoring keeps half the budget for
+# the tokens the question attends to most (needle/longbench, question last).
+if [[ -n "${POOL:-}" && "${POOL}" != "0" ]]; then
+  common+=(--pool "$POOL")
+  tag="${tag}_pool${POOL}"
+fi
+if [[ -n "${QSHARE:-}" && "${QSHARE}" != "0" ]]; then
+  common+=(--question_share "$QSHARE")
+  tag="${tag}_q${QSHARE}"
+fi
+# EVICT_SLACK=N: batched eviction, the cache grows N tokens past the budget before a cut
+if [[ -n "${EVICT_SLACK:-}" && "${EVICT_SLACK}" != "0" ]]; then
+  common+=(--evict_slack "$EVICT_SLACK")
+  tag="${tag}_slack${EVICT_SLACK}"
 fi
 
 run() {   # run <name> <extra flags...>
@@ -114,8 +147,9 @@ echo
 echo "=== summary ==="
 uv run python summarize.py results/*"${tag}"*.jsonl
 
-# Marker the boot script checks, so a restart doesn't rerun a finished sweep.
-touch results/SWEEP_DONE
+# Marker queue_run.sh waits for. NO_DONE=1 skips it, for a sweep that another
+# sweep follows in the same job (else the VM is cleaned up before the second runs).
+[[ "${NO_DONE:-}" == "1" ]] || touch results/SWEEP_DONE
 
 # Power off when done. Results live on the boot disk and survive a stop.
 if [[ "${SHUTDOWN:-0}" == "1" ]]; then

@@ -35,6 +35,8 @@ REGIONS_RE="${REGIONS_RE:-^(us-|northamerica-|europe-)}"
 RES="${RES:-lru-hold}"            # reservation name
 PARALLEL="${PARALLEL:-8}"         # zones asked at once
 CLEANUP="${CLEANUP:-1}"           # 1 = delete VM + reservation once results are copied back
+RESERVE="${RESERVE:-1}"           # 0 = create the VM directly, no reservation: once the VM stops
+                                  #     nothing holds the GPU or bills for it, laptop awake or not
 JOB="${JOB:-LIMIT=5 DATA_FILE=data/planted_v1.jsonl KEEP_FIRST=4 POLICIES=lru RATIOS=5 ./deploy/run_sweep.sh}"
 TUNNEL="${TUNNEL:-1}"
 
@@ -58,7 +60,24 @@ echo "$(stamp) GPUs: $GPUS | VM cap ${VM_HOURS}h | reservation lives ${HOLD_HOUR
 
 # ---- 1. find or make a reservation
 ZONE="" GPU=""
-existing=$(gcloud compute reservations list --filter="name=$RES" --format="value(zone.basename())" 2>/dev/null | head -1)
+existing=""
+[[ "$RESERVE" == "1" ]] && existing=$(gcloud compute reservations list --filter="name=$RES" --format="value(zone.basename())" 2>/dev/null | head -1)
+# No reservation: a stopped run VM left from before is tried first, since
+# starting it keeps its disk and needs no new VM.
+if [[ "$RESERVE" != "1" ]]; then
+  for gpu in $GPUS; do
+    while read -r name zone; do
+      [[ -z "$name" ]] && continue
+      if gcloud compute instances start "$name" --zone="$zone" --project="$PROJECT" >/dev/null 2>&1; then
+        ZONE="$zone" GPU="$gpu"
+        echo "$(stamp) restarted the stopped VM $name in $zone"
+        break 2
+      fi
+      echo "$(stamp) $name in $zone could not start (no T4 free there now); searching instead"
+    done < <(gcloud compute instances list --filter="name~^lru-$gpu- AND status=TERMINATED" \
+               --format="value(name,zone.basename())" 2>/dev/null | tr -d '\r')   # gcloud on Windows ends lines with \r
+  done
+fi
 if [[ -n "$existing" ]]; then
   ZONE="$existing"
   acc=$(gcloud compute reservations describe "$RES" --zone="$ZONE" \
@@ -82,10 +101,16 @@ else
         batch=("${zarr[@]:i:PARALLEL}")
         tmp=$(mktemp -d)
         for z in "${batch[@]}"; do
-          ( gcloud beta compute reservations create "$RES" --zone="$z" --project="$PROJECT" \
-              --vm-count=1 --machine-type="$machine" --accelerator="count=1,type=$acc" \
-              --require-specific-reservation --delete-after-duration="${HOLD_HOURS}h" \
-              >"$tmp/$z.out" 2>&1; echo $? >"$tmp/$z.rc" ) &
+          if [[ "$RESERVE" == "1" ]]; then
+            ( gcloud beta compute reservations create "$RES" --zone="$z" --project="$PROJECT" \
+                --vm-count=1 --machine-type="$machine" --accelerator="count=1,type=$acc" \
+                --require-specific-reservation --delete-after-duration="${HOLD_HOURS}h" \
+                >"$tmp/$z.out" 2>&1; echo $? >"$tmp/$z.rc" ) &
+          else
+            ( PROJECT="$PROJECT" ZONE="$z" VM="lru-$gpu-$z" MACHINE="$machine" ACCEL="$acc" SPOT=0 \
+                MAX_HOURS="$VM_HOURS" RESERVATION="" ./deploy/gcp_create_vm.sh \
+                >"$tmp/$z.out" 2>&1; echo $? >"$tmp/$z.rc" ) &
+          fi
         done
         wait
         won=""
@@ -94,8 +119,12 @@ else
             if [[ -z "$won" ]]; then
               won="$z"
             else
-              echo; echo "$(stamp) extra reservation in $z, deleting it"
-              gcloud compute reservations delete "$RES" --zone="$z" --project="$PROJECT" --quiet >/dev/null 2>&1
+              echo; echo "$(stamp) extra win in $z, deleting it"
+              if [[ "$RESERVE" == "1" ]]; then
+                gcloud compute reservations delete "$RES" --zone="$z" --project="$PROJECT" --quiet >/dev/null 2>&1
+              else
+                gcloud compute instances delete "lru-$gpu-$z" --zone="$z" --project="$PROJECT" --quiet >/dev/null 2>&1
+              fi
             fi
           elif capacity_err "$(cat "$tmp/$z.out")"; then
             printf '.'
@@ -106,7 +135,11 @@ else
         rm -rf "$tmp"
         if [[ -n "$won" ]]; then
           ZONE="$won" GPU="$gpu"
-          echo; echo "$(stamp) RESERVED one $gpu in $won, held for ${HOLD_HOURS}h"
+          if [[ "$RESERVE" == "1" ]]; then
+            echo; echo "$(stamp) RESERVED one $gpu in $won, held for ${HOLD_HOURS}h"
+          else
+            echo; echo "$(stamp) CREATED VM lru-$gpu-$won (no reservation; it stops itself when done)"
+          fi
           break 2
         fi
       done
@@ -161,16 +194,22 @@ cleanup() {
     echo "$(stamp) results copied; deleting $VM and its disk, and reservation $RES"
     gcloud compute instances delete "$VM" "${g[@]}" --quiet >/dev/null 2>&1 \
       && echo "$(stamp) VM deleted" || echo "$(stamp) VM delete FAILED, delete it by hand: gcloud compute instances delete $VM --zone $ZONE"
-    gcloud compute reservations delete "$RES" "${g[@]}" --quiet >/dev/null 2>&1 \
-      && echo "$(stamp) reservation deleted, nothing left billing" \
-      || echo "$(stamp) reservation delete FAILED: gcloud compute reservations delete $RES --zone $ZONE --quiet"
+    if [[ "$RESERVE" == "1" ]]; then
+      gcloud compute reservations delete "$RES" "${g[@]}" --quiet >/dev/null 2>&1 \
+        && echo "$(stamp) reservation deleted, nothing left billing" \
+        || echo "$(stamp) reservation delete FAILED: gcloud compute reservations delete $RES --zone $ZONE --quiet"
+    fi
     return
   fi
   echo "$(stamp) stopping $VM"
   gcloud compute instances stop "$VM" "${g[@]}" --async >/dev/null 2>&1 || true
   echo
-  echo "Results were NOT copied back, so the VM (stopped, holding them) and the reservation are kept."
-  echo "The reservation $RES in $ZONE bills until it expires ($(date -d "+${HOLD_HOURS} hours" +%H:%M 2>/dev/null || echo "${HOLD_HOURS}h after it was made"))."
+  echo "Results were NOT copied back, so the VM (stopped, holding them) is kept."
+  if [[ "$RESERVE" == "1" ]]; then
+    echo "The reservation $RES in $ZONE bills until it expires ($(date -d "+${HOLD_HOURS} hours" +%H:%M 2>/dev/null || echo "${HOLD_HOURS}h after it was made"))."
+  else
+    echo "No reservation: a stopped VM only bills for its disk (cents a day)."
+  fi
   echo "Copy the results and release everything with:"
   echo "  CLEANUP=1 ./deploy/fetch_results.sh"
 }
@@ -193,6 +232,13 @@ if vm_ssh "ls ~/hpml/lru-kv/results/*.jsonl" >/dev/null 2>&1; then
     && gcloud compute scp "$VM":old_results.tgz "$backup/" "${ssh_flags[@]}" \
     && tar -xzf "$backup/old_results.tgz" -C "$backup" \
     || { echo "$(stamp) backup failed, stopping so nothing is lost"; exit 1; }
+  # A new job starts empty: old files with the same names would make it skip
+  # everything as "already done". RESUME=1 keeps them, to continue the same job.
+  if [[ "${RESUME:-}" != "1" ]]; then
+    vm_ssh "mkdir -p ~/old_results && mv ~/hpml/lru-kv/results ~/old_results/\$(date +%Y%m%d_%H%M%S) &&
+            { [ ! -d ~/results_keep ] || mv ~/results_keep ~/old_results/keep_\$(date +%Y%m%d_%H%M%S); }" \
+      && echo "$(stamp) old VM results moved aside (backed up above); RESUME=1 would have kept them"
+  fi
 fi
 
 # ---- 6. push code and set up
@@ -213,8 +259,16 @@ vm_ssh "cd ~/hpml/lru-kv && export PATH=\$HOME/.local/bin:\$PATH && mkdir -p res
 # Every check must get an explicit answer from the VM. A dropped SSH connection
 # (the IAP tunnel does this) means "unknown, ask again", never "the job died".
 echo "$(stamp) running. Progress every 60s:"
+misses=0
 while true; do
   sleep 60
+  # an expired gcloud login makes every check fail quietly: say so loudly
+  if ! gcloud auth print-access-token >/dev/null 2>&1; then
+    misses=$((misses+1))
+    echo "$(stamp) !!! gcloud LOGIN EXPIRED: the run continues on the VM, but nothing can be"
+    echo "$(stamp) !!! checked or copied. Run 'gcloud auth login' in another terminal (check $misses)"
+    continue
+  fi
   s=$(status)   # empty = the API call failed, which says nothing about the VM
   [[ -n "$s" && "$s" != "RUNNING" ]] && { echo "$(stamp) VM is $s (cap or auto-stop)"; break; }
   state=$(vm_ssh "cd ~/hpml/lru-kv/results;

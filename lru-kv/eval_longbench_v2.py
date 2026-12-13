@@ -17,6 +17,7 @@ import re
 import subprocess
 import time
 from pathlib import Path
+from typing import NamedTuple, Optional
 
 import torch
 
@@ -40,7 +41,32 @@ Choices:
 
 Format your response as follows: "The correct answer is (insert answer here)"."""
 
+# Same content with the question and choices BEFORE the document, so the model
+# reads the document knowing what to look for (the order teammates found best).
+TEMPLATE_QFIRST = """Please read the question below, then the text that follows, and answer the question.
+
+What is the correct answer to this question: {question}
+Choices:
+(A) {A}
+(B) {B}
+(C) {C}
+(D) {D}
+
+<text>
+{context}
+</text>
+
+Format your response as follows: "The correct answer is (insert answer here)"."""
+
 FORCED = "The correct answer is ("
+
+
+class Prepared(NamedTuple):
+    """One prompt, tokenized, with its cache budget."""
+    ids: torch.Tensor            # (1, n) prompt token ids
+    truncated: bool              # the document was cut to fit max_len
+    budget: Optional[int]        # KV budget for this prompt (None = full cache)
+    qlen: Optional[int]          # tokens after the document (question scoring), or None
 
 
 def git_sha() -> str:
@@ -61,11 +87,13 @@ def middle_truncate(tok, text: str, max_tokens: int):
     return kept, True
 
 
-def build_prompt(tok, row, max_len: int, closed_book: bool, force: bool = True):
+def build_prompt(tok, row, max_len: int, closed_book: bool, force: bool = True,
+                 question_first: bool = False):
     context = "" if closed_book else row["context"]
     budget = max_len - 400                      # leave room for question and choices
     context, truncated = middle_truncate(tok, context, budget)
-    body = TEMPLATE.format(context=context, question=row["question"],
+    template = TEMPLATE_QFIRST if question_first else TEMPLATE
+    body = template.format(context=context, question=row["question"],
                            A=row["choice_A"], B=row["choice_B"],
                            C=row["choice_C"], D=row["choice_D"])
     messages = [{"role": "user", "content": body}]
@@ -112,7 +140,7 @@ def choice_ids(tok):
 
 def load_rows(args):
     if args.data_file:
-        rows = [json.loads(l) for l in Path(args.data_file).read_text().splitlines() if l.strip()]
+        rows = [json.loads(l) for l in Path(args.data_file).read_text(encoding="utf-8").splitlines() if l.strip()]
     else:
         from datasets import load_dataset
         ds = load_dataset("THUDM/LongBench-v2", split="train",
@@ -132,7 +160,7 @@ def done_ids(path: Path):
     if not path.exists():
         return set()
     out = set()
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if line.strip():
             r = json.loads(line)
             if "_id" in r:
@@ -174,7 +202,24 @@ def main():
     p.add_argument("--repeat", type=int, default=1,
                    help="measure each prompt N times; energy and time become means with std")
     p.add_argument("--profile_n", type=int, default=1,
-                   help="profile the first N prompts in an extra untimed run (0 = off)")
+                   help="profile the first batch in an extra untimed run (0 = off)")
+    p.add_argument("--profile_sizes", action="store_true",
+                   help="planted facts: profile the first prompt of every haystack size")
+    p.add_argument("--question_first", action="store_true",
+                   help="put the question and choices before the document")
+    p.add_argument("--batch_size", type=int, default=1, help="most prompts decoded together")
+    p.add_argument("--batch_tokens", type=int, default=80000,
+                   help="most padded prompt tokens in one batch (limits memory on long haystacks)")
+    p.add_argument("--attn_fp32", action="store_true",
+                   help="attention matmuls in fp32 (the old path); default is the model dtype")
+    p.add_argument("--pool", type=int, default=0,
+                   help="span pooling: max-pool LRU scores over this many neighbouring tokens (odd; 0 = off)")
+    p.add_argument("--question_share", type=float, default=0.0,
+                   help="question-aware scoring: share of the budget kept for the tokens the "
+                        "question attends to most, at each prefill eviction (0 = off)")
+    p.add_argument("--evict_slack", type=int, default=0,
+                   help="batched eviction: let the cache grow this many tokens past the budget, "
+                        "then cut it back at once (0 = evict whenever over budget)")
     p.add_argument("--out", required=True)
     args = p.parse_args()
 
@@ -186,7 +231,8 @@ def main():
 
     # ---- model
     tok, model, lm, weights_mb = harness.load_model(
-        args.model, args.model_revision, args.dtype, args.score_chunk)
+        args.model, args.model_revision, args.dtype, args.score_chunk,
+        attn_fp32=args.attn_fp32)
     cids = choice_ids(tok) if args.mode == "choice" else None
     if args.no_force and args.mode == "choice":
         p.error("--no_force needs --mode generate")
@@ -208,76 +254,152 @@ def main():
         "task": "planted" if args.data_file and "planted" in args.data_file else
                 ("custom" if args.data_file else "longbench_v2"),
         "warmup": args.warmup, "repeat": args.repeat, "weights_mb": weights_mb,
+        "attn_precision": "fp32" if args.attn_fp32 else args.dtype,
+        "question_first": args.question_first, "evict_slack": args.evict_slack,
+        "pool": args.pool, "question_share": args.question_share,
+        "batch_size": args.batch_size, "batch_tokens": args.batch_tokens,
         "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
         "git_sha": git_sha(),
     }
     print(f"{len(rows) - len(skip)} questions to run: {run_info}")
 
     def prepare(row):
-        prompt, truncated = build_prompt(tok, row, args.max_len, args.closed_book, force)
+        prompt, truncated = build_prompt(tok, row, args.max_len, args.closed_book, force,
+                                         question_first=args.question_first)
         ids = tok(prompt, return_tensors="pt", add_special_tokens=False).input_ids
         n_prompt = ids.shape[1]
+        # question length: every token after the document (question, choices, answer prompt)
+        qlen = None
+        if args.question_share > 0 and not args.question_first and "</text>" in prompt:
+            tail = prompt[prompt.rfind("</text>") + len("</text>"):]
+            qlen = len(tok(tail, add_special_tokens=False).input_ids)
         if args.ratio:
             budget = max(1, math.ceil(n_prompt / args.ratio))
         elif args.budget != "none":
             budget = int(args.budget)
         else:
             budget = None
-        cfg = LRUConfig(budget=budget, keep_first=args.keep_first, policy=args.policy)
-        return ids, truncated, budget, cfg
+        return Prepared(ids, truncated, budget, qlen)
+
+    def cfg_for(budgets, qlens=None):
+        """One shared budget, or one per row when a ratio gives each prompt its own."""
+        if all(bud is None for bud in budgets):
+            bud = None
+        elif len(set(budgets)) == 1:
+            bud = budgets[0]
+        else:
+            bud = list(budgets)
+        ql = None
+        if qlens and all(q is not None for q in qlens):
+            ql = qlens[0] if len(set(qlens)) == 1 else list(qlens)
+        return LRUConfig(budget=bud, keep_first=args.keep_first, policy=args.policy,
+                         evict_slack=args.evict_slack, pool=args.pool,
+                         question_share=args.question_share if ql else 0.0, question_len=ql)
 
     gen_kwargs = dict(max_new_tokens=args.max_new_tokens, prefill_chunk=args.prefill_chunk,
                       stop_ids=stops, forced_prefix=None, choice_token_ids=cids)
     todo = [r for r in rows if r["_id"] not in skip]
+    prepared = {r["_id"]: prepare(r) for r in todo}
+    plen = lambda r: prepared[r["_id"]].ids.shape[1]
+
+    # Batches: prompts of similar length together (sorted by length), at most
+    # --batch_size rows and --batch_tokens padded tokens, so long haystacks get
+    # small batches and short ones big batches.
+    batches, cur = [], []
+    for r in sorted(todo, key=plen):
+        longest = max([plen(x) for x in cur] + [plen(r)])
+        if cur and (len(cur) >= args.batch_size or longest * (len(cur) + 1) > args.batch_tokens):
+            batches.append(cur)
+            cur = []
+        cur.append(r)
+    if cur:
+        batches.append(cur)
+    if args.batch_size > 1:
+        print(f"{len(batches)} batches, sizes {[len(b) for b in batches]}")
+
+    def batch_args(batch):
+        prep = [prepared[r["_id"]] for r in batch]
+        ids = [p.ids for p in prep]
+        cfg = cfg_for([p.budget for p in prep], [p.qlen for p in prep])
+        return (ids if len(ids) > 1 else ids[0]), cfg
+
     if todo:
-        ids0, _, _, cfg0 = prepare(todo[0])
+        ids0, cfg0 = batch_args(batches[0])
         harness.warmup(lm, ids0, cfg0, args.warmup, **gen_kwargs)
-        for k, row in enumerate(todo[:args.profile_n]):
-            ids_p, _, _, cfg_p = prepare(row)
-            stem = out.with_suffix("") if k == 0 else Path(f"{out.with_suffix('')}.p{k}")
-            harness.profile(lm, ids_p, cfg_p, stem, **gen_kwargs)
+        if args.profile_n and args.profile_sizes and todo[0].get("target_len") is not None:
+            # one prompt (or batch) per haystack size: attention's share grows with length
+            firsts = {}
+            for b in batches:
+                firsts.setdefault(b[0]["target_len"], b)
+            for L, b in sorted(firsts.items()):
+                ids_p, cfg_p = batch_args(b)
+                harness.profile(lm, ids_p, cfg_p, Path(f"{out.with_suffix('')}.{L // 1000}k"),
+                                **gen_kwargs)
+        elif args.profile_n:
+            harness.profile(lm, ids0, cfg0, out.with_suffix(""), **gen_kwargs)
 
     n_done = n_right = 0
-    with open(out, "a") as f:
-        for row in todo:
-            ids, truncated, budget, cfg = prepare(row)
-            n_prompt = ids.shape[1]
 
-            t0 = time.perf_counter()
-            try:
+    def run_batch(batch, f):
+        """Measure one batch; on out-of-memory, split it in half and try again."""
+        nonlocal n_done, n_right
+        ids, cfg = batch_args(batch)
+        t0 = time.perf_counter()
+        try:
+            if len(batch) == 1:
                 runs = harness.measure(lm, ids, cfg, meter, repeat=args.repeat, **gen_kwargs)
-            except torch.cuda.OutOfMemoryError as e:
-                torch.cuda.empty_cache()
-                f.write(json.dumps({"_id": row["_id"], "error": f"OOM: {e}"}) + "\n")
-                f.flush()
-                print(f"  {row['_id']}: OOM, skipped")
-                continue
-
-            text, logits = runs[0]["text"], runs[0]["logits"]
-            pred = parse_answer(text, force)
-            correct = int(pred == row["answer"].strip().upper())
+                fields = [harness.row_fields(runs)]
+                texts, logits = [runs[0]["text"]], [runs[0]["logits"]]
+            else:
+                runs = harness.measure_batch(lm, ids, cfg, meter, repeat=args.repeat, **gen_kwargs)
+                fields = [harness.batch_row_fields(runs, j) for j in range(len(batch))]
+                texts = runs[0]["texts"]
+                logits = runs[0]["logits"] or [None] * len(batch)
+        except torch.cuda.OutOfMemoryError as e:
+            torch.cuda.empty_cache()
+            if meter.enabled:                        # close any window the failed run opened
+                meter._open.clear()
+                meter.pop_samples()
+            if len(batch) > 1:
+                half = len(batch) // 2
+                print(f"  OOM at batch {len(batch)}, splitting into {half} + {len(batch) - half}")
+                run_batch(batch[:half], f)
+                run_batch(batch[half:], f)
+                return
+            r = batch[0]
+            f.write(json.dumps({"_id": r["_id"], "error": f"OOM: {e}"}) + "\n")
+            f.flush()
+            print(f"  {r['_id']}: OOM, skipped")
+            return
+        took = time.perf_counter() - t0
+        for j, r in enumerate(batch):
+            pred = parse_answer(texts[j], force)
+            correct = int(pred == r["answer"].strip().upper())
             n_done += 1
             n_right += correct
-            fields = harness.row_fields(runs)
-
+            truncated, budget = prepared[r["_id"]].truncated, prepared[r["_id"]].budget
             f.write(json.dumps({
-                "_id": row["_id"],
-                "domain": row.get("domain"), "difficulty": row.get("difficulty"),
-                "length": row.get("length"),
+                "_id": r["_id"],
+                "domain": r.get("domain"), "difficulty": r.get("difficulty"),
+                "length": r.get("length"),
                 # planted facts only: needle depth and haystack size
-                "depth": row.get("depth"), "target_len": row.get("target_len"),
-                "pred": pred, "gold": row["answer"], "correct": correct,
-                "choice_logits": logits,
-                "output": text if args.mode == "generate" else None,
+                "depth": r.get("depth"), "target_len": r.get("target_len"),
+                "pred": pred, "gold": r["answer"], "correct": correct,
+                "choice_logits": logits[j],
+                "output": texts[j] if args.mode == "generate" else None,
                 "truncated": truncated, "budget": budget,
-                **fields,
-                "total_s": time.perf_counter() - t0,
+                **fields[j],
+                "total_s": took / len(batch),
                 "run": run_info,
             }) + "\n")
-            f.flush()
-            e = fields["energy_total_j"] or 0
-            print(f"  {n_done}/{len(todo)} acc={n_right / n_done:.3f} "
-                  f"tok={n_prompt} B={budget} J={e:.0f}")
+        f.flush()
+        e = sum(fl["energy_total_j"] or 0 for fl in fields)
+        print(f"  {n_done}/{len(todo)} acc={n_right / n_done:.3f} batch={len(batch)} "
+              f"tok={plen(batch[-1])} J/row={e / len(batch):.0f} ({took:.0f} s)")
+
+    with open(out, "a") as f:
+        for batch in batches:
+            run_batch(batch, f)
 
     print(f"\ndone: {n_right}/{n_done} correct -> {out}")
 

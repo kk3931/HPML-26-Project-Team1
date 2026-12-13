@@ -45,15 +45,29 @@ def fmt(x, nd=1):
     return "-" if x is None else f"{x:.{nd}f}"
 
 
-def load_profile(path: Path):
-    p = Path(str(path.with_suffix("")) + ".profile.json")
-    if not p.exists():
-        return None
+def _read_profile(p: Path):
     try:
-        d = json.loads(p.read_text())
+        d = json.loads(p.read_text(encoding="utf-8"))
     except Exception:
         return None
     return None if "error" in d else d
+
+
+def load_profile(path: Path):
+    p = Path(str(path.with_suffix("")) + ".profile.json")
+    return _read_profile(p) if p.exists() else None
+
+
+def load_size_profiles(path: Path) -> dict:
+    """Per-haystack-size profiles (<stem>.4k.profile.json ...), keyed '4k', '8k', ..."""
+    out = {}
+    stem = path.with_suffix("").name
+    for p in path.parent.glob(f"{stem}.*k.profile.json"):
+        label = p.name[len(stem) + 1:].split(".")[0]
+        d = _read_profile(p)
+        if d:
+            out[label] = d
+    return dict(sorted(out.items(), key=lambda kv: int(kv[0][:-1])))
 
 
 def summarize(path: Path):
@@ -129,6 +143,7 @@ def summarize(path: Path):
         "avg_W": (total_j / secs) if (metered and secs) else None,
         "energy_cv": mean(cvs),
         "reps": rows[0].get("reps", 1),
+        "batch": run.get("batch_size", 1),
         "out_len": mean(new_tok) if gen else None,
         "out_p90": pct(new_tok, 0.9) if gen else None,
         "out_max": max(new_tok) if gen else None,
@@ -157,6 +172,7 @@ def summarize(path: Path):
         "decode_s": mean([r.get("decode_s") for r in rows]),
         "evict_s": mean([r.get("evict_s") for r in rows]),
         "profile": load_profile(path),
+        "size_profiles": load_size_profiles(path),
     }
 
 
@@ -194,6 +210,7 @@ def main():
         ("J/tok", 7, lambda s: fmt(s["J/tok"], 3)),
         ("avg W", 6, lambda s: fmt(s["avg_W"])),
         ("reps", 4, lambda s: str(s["reps"])),
+        ("bs", 3, lambda s: str(s["batch"])),
         ("E cv", 6, lambda s: fmt(None if s["energy_cv"] is None else 100 * s["energy_cv"]) + ("%" if s["energy_cv"] is not None else "")),
     ], out, "J/corr = total joules / number correct. prefJ/decJ split J/ans into prefill and\n"
             "decode. ±95% is the accuracy interval half-width. E cv is the run-to-run spread\n"
@@ -263,6 +280,28 @@ def main():
         ], prof, "busy = % of wall time the GPU ran kernels. Shares split decode GPU time across\n"
                  "parts of each layer: attention, LRU tracking, eviction, MLP, projections, cache append.\n"
                  "Full tables: <file>.profile.txt.")
+
+    sized = [s for s in out if s["size_profiles"]]
+    if sized:
+        def pshare(d, part):
+            r = d["regions"].get(f"prefill/{part}")
+            return "-" if not r or r.get("share") is None else f"{100 * r['share']:.0f}%"
+        head = (f"\n{'PROFILE BY HAYSTACK SIZE (prefill time shares, one untimed prompt each)'}\n"
+                f"{'setting':22s} {'size':>5s} {'busy':>5s} {'syncs':>6s} {'launch':>8s} "
+                f"{'attn':>5s} {'track':>5s} {'evict':>5s} {'mlp':>5s} {'qkv':>5s} {'prefill s':>9s}")
+        print(head)
+        print("-" * len(head.splitlines()[-1]))
+        for s in sized:
+            for label, d in s["size_profiles"].items():
+                busy = d.get("gpu_busy")
+                print(f"{s['setting'][:22]:22s} {label:>5s} "
+                      f"{fmt(None if busy is None else 100 * busy, 0):>5s} "
+                      f"{str(d.get('syncs')):>6s} {str(d.get('kernel_launches')):>8s} "
+                      f"{pshare(d, 'attention'):>5s} {pshare(d, 'lru_track'):>5s} "
+                      f"{pshare(d, 'evict'):>5s} {pshare(d, 'out_mlp'):>5s} {pshare(d, 'qkv'):>5s} "
+                      f"{fmt(d.get('prefill_s')):>9s}")
+        print("syncs and launch are totals for the whole prompt. Shares split prefill GPU time\n"
+              "across the parts of each layer. Full tables: <file>.<size>.profile.txt.")
 
 
 if __name__ == "__main__":

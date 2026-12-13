@@ -50,6 +50,19 @@ def test_matches_hf_without_eviction(kind):
     assert torch.allclose(want, got, atol=2e-3), (want - got).abs().max()
 
 
+def test_fp16_attention_close_to_fp32():
+    """Half-precision attention matmuls must give nearly the same logits as fp32."""
+    model = tiny_model().half()
+    ids = torch.randint(0, 128, (1, 40))
+    got = {}
+    for fp32 in (False, True):
+        lm = LRULM(model, FakeTok(), attn_fp32=fp32)
+        got[fp32] = lm._forward(ids, 0, lm.new_cache(LRUConfig(budget=None)))[0].float()
+    diff = (got[False] - got[True]).abs().max()
+    scale = got[True].abs().max()
+    assert diff <= 2e-2 * scale + 1e-3, (diff, scale)
+
+
 @pytest.mark.parametrize("chunk", [4, 7, 40])
 def test_chunked_prefill_matches_single_pass(chunk):
     """Splitting the prompt must not change the answer."""
@@ -78,6 +91,99 @@ def test_budget_is_respected():
         lm._forward(ids, s, cache)
     assert max(cache.kv_tokens()) <= 16
     assert cache.evicted() > 0
+
+
+def test_evict_slack_batches_evictions():
+    """With slack the cache grows past the budget, then is cut back to it in one go."""
+    model = tiny_model()
+    lm = LRULM(model, FakeTok())
+    calls = {}
+    sizes = {}
+    for slack in (0, 16):
+        cache = lm.new_cache(LRUConfig(budget=16, evict_slack=slack))
+        n = [0]
+        orig = cache._evict
+        cache._evict = lambda st, keep, cur, orig=orig: (n.__setitem__(0, n[0] + 1), orig(st, keep, cur))
+        ids = torch.randint(0, 128, (1, 8))
+        seen = []
+        for s in range(0, 96, 8):
+            lm._forward(ids, s, cache)
+            seen.append(max(cache.kv_tokens()))
+        calls[slack], sizes[slack] = n[0], seen
+        assert max(seen) <= 16 + slack
+        assert cache.evicted() > 0
+    assert max(sizes[0]) == 16
+    assert 16 in sizes[16] and max(sizes[16]) == 32      # grows to budget + slack, cut back to budget
+    assert calls[16] < calls[0] / 2
+
+
+def test_evict_slack_recent_matches_after_a_cut():
+    """Right after a cut, recent with slack keeps exactly what recent without slack keeps."""
+    model = tiny_model()
+    lm = LRULM(model, FakeTok())
+    ids = torch.randint(0, 128, (1, 8))
+    caches = {sl: lm.new_cache(LRUConfig(budget=16, policy="recent", evict_slack=sl)) for sl in (0, 16)}
+    for s in range(0, 40, 8):          # 40 tokens: slack cache goes 8,16,24,32, then 40 -> cut to 16
+        for c in caches.values():
+            lm._forward(ids, s, c)
+    assert caches[16].kv_tokens()[0] == 16
+    for i in range(len(caches[0].layers)):
+        assert torch.equal(caches[0].positions(i), caches[16].positions(i))
+
+
+def _filled_cache(n=10, budget=3, **kw):
+    """One layer, one KV head, slots at positions 0..n-1, all last used long ago."""
+    cache = LRUCache(1, 1, 1, 4, LRUConfig(budget=budget, **kw))
+    cache.append(0, torch.zeros(1, 1, n, 4), torch.zeros(1, 1, n, 4), torch.arange(n))
+    cache.layers[0].last_used = torch.zeros(1, 1, n)
+    return cache
+
+
+def test_span_pooling_keeps_the_neighbours_of_a_used_token():
+    for pool, want in ((0, {5, 8, 9}), (3, {4, 5, 6})):
+        cache = _filled_cache(pool=pool)
+        cache.layers[0].last_used[0, 0, 5] = 100.0       # one token used recently
+        cache.maybe_evict(0, current_pos=100)
+        assert set(cache.positions(0)[0, 0].tolist()) == want, pool
+
+
+def test_protect_keeps_what_the_question_attends_to():
+    cache = _filled_cache(n=10, budget=4, question_share=0.5)
+    mass = torch.zeros(1, 1, 10)
+    mass[0, 0, 2], mass[0, 0, 3] = 5.0, 4.0              # the question looks at slots 2 and 3
+    cache.protect(0, mass, torch.tensor([10]))
+    cache.maybe_evict(0, current_pos=10)
+    kept = set(cache.positions(0)[0, 0].tolist())
+    assert {2, 3} <= kept and len(kept) == 4             # the other two are the newest: 8, 9
+    assert kept == {2, 3, 8, 9}
+
+
+def test_question_scoring_runs_in_generate_and_respects_budget():
+    model = tiny_model()
+    lm = LRULM(model, FakeTok())
+    ids = torch.randint(0, 128, (1, 48))
+    base = lm.generate(ids, LRUConfig(budget=16), max_new_tokens=4, prefill_chunk=8)[1]
+    cfg = LRUConfig(budget=16, pool=3, question_share=0.5, question_len=6)
+    text, stats, _ = lm.generate(ids, cfg, max_new_tokens=4, prefill_chunk=8)
+    assert stats.new_tokens == 4 and stats.evicted > 0
+    assert stats.peak_kv_tokens <= 16 + 8
+    assert lm._qq is None                                 # prefill only
+    assert stats.evicted == base.evicted                  # same budget, same number dropped
+    # batched, one question length per row
+    cfg = LRUConfig(budget=[16, 12], question_share=0.5, question_len=[6, 4])
+    texts, all_stats, _ = lm.generate_batch([ids, ids[:, :40]], cfg, max_new_tokens=4, prefill_chunk=8)
+    assert all(s.new_tokens == 4 for s in all_stats)
+
+
+def test_question_queries_match_their_positions():
+    """The recorded question queries are the layer queries of those tokens at their prompt positions."""
+    model = tiny_model()
+    lm = LRULM(model, FakeTok())
+    ids = torch.randint(0, 128, (1, 20))
+    lm._record_question([ids.view(-1)], [20], LRUConfig(budget=8, question_share=0.5, question_len=5))
+    assert len(lm._qq) == lm.num_layers
+    assert lm._qq[0].shape[2] == 5
+    assert lm._qq_pos[0].tolist() == [15, 16, 17, 18, 19]
 
 
 def test_no_eviction_under_budget():
@@ -148,6 +254,12 @@ def test_bad_config_is_rejected():
         LRUConfig(policy="nonsense")
     with pytest.raises(ValueError):
         LRUConfig(budget=4, keep_first=8)
+    with pytest.raises(ValueError):
+        LRUConfig(budget=16, evict_slack=-1)
+    with pytest.raises(ValueError):
+        LRUConfig(budget=16, pool=4)
+    with pytest.raises(ValueError):
+        LRUConfig(budget=16, question_share=1.5)
 
 
 # ---------------------------------------------------------------- generation

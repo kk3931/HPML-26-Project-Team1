@@ -10,6 +10,9 @@ if [ -d ~/hpml/lru-kv/results ]; then
 fi
 rm -rf ~/hpml
 tar -xzf ~/hpml.tgz -C ~
+# A script saved with Windows line endings fails here ("bash\r: No such file"),
+# so strip them from every shell script that came over.
+find ~/hpml -name '*.sh' -exec sed -i 's/\r$//' {} +
 cd ~/hpml/lru-kv
 if [ -d ~/results_keep ]; then
   mv ~/results_keep results

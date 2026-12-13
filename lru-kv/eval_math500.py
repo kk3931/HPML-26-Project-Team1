@@ -77,6 +77,11 @@ def main():
                    help="decode steps traced in the profiled run (more = more memory)")
     p.add_argument("--profile_skip_full", type=int, default=256,
                    help="full cache: decode steps before the traced window")
+    p.add_argument("--attn_fp32", action="store_true",
+                   help="attention matmuls in fp32 (the old path); default is the model dtype")
+    p.add_argument("--evict_slack", type=int, default=0,
+                   help="batched eviction: let the cache grow this many tokens past the budget, "
+                        "then cut it back at once (0 = evict whenever over budget)")
     p.add_argument("--out", required=True)
     args = p.parse_args()
 
@@ -87,10 +92,12 @@ def main():
         print(f"resuming, {len(skip)} problems already done")
 
     tok, model, lm, weights_mb = harness.load_model(
-        args.model, args.model_revision, args.dtype, args.score_chunk)
+        args.model, args.model_revision, args.dtype, args.score_chunk,
+        attn_fp32=args.attn_fp32)
     stops = stop_token_ids(tok)
     budget = None if args.budget == "none" else int(args.budget)
-    cfg = LRUConfig(budget=budget, keep_first=args.keep_first, policy=args.policy)
+    cfg = LRUConfig(budget=budget, keep_first=args.keep_first, policy=args.policy,
+                    evict_slack=args.evict_slack)
 
     meter = EnergyMeter(enabled=not args.no_energy, idle_seconds=args.energy_idle_s)
     if meter.enabled:
@@ -104,6 +111,8 @@ def main():
         "mode": "generate", "max_new_tokens": args.max_new_tokens, "forced": False,
         "closed_book": False, "per_level": args.per_level,
         "warmup": args.warmup, "repeat": args.repeat, "weights_mb": weights_mb,
+        "attn_precision": "fp32" if args.attn_fp32 else args.dtype,
+        "evict_slack": args.evict_slack,
         "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
         "git_sha": git_sha(),
     }

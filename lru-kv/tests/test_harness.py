@@ -42,6 +42,27 @@ def test_grade_exact_path():
     assert g["correct"] == 0 and g["pred"] == ""
 
 
+def test_question_first_puts_question_before_document():
+    from eval_longbench_v2 import build_prompt
+
+    class Tok:
+        def __call__(self, text, add_special_tokens=False):
+            return type("E", (), {"input_ids": text.split()})()
+
+        def decode(self, ids):
+            return " ".join(ids)
+
+        def apply_chat_template(self, messages, tokenize=False, add_generation_prompt=True):
+            return messages[0]["content"]
+
+    row = {"context": "HAYSTACK " * 5, "question": "What is the code?",
+           "choice_A": "1", "choice_B": "2", "choice_C": "3", "choice_D": "4"}
+    first, _ = build_prompt(Tok(), row, 32000, False, force=False, question_first=True)
+    last, _ = build_prompt(Tok(), row, 32000, False, force=False, question_first=False)
+    assert first.index("What is the code?") < first.index("HAYSTACK")
+    assert last.index("What is the code?") > last.index("HAYSTACK")
+
+
 # ---------------------------------------------------------------- profiling
 
 def test_region_is_noop_when_off():

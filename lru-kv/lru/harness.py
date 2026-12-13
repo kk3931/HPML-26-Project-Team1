@@ -24,7 +24,8 @@ _MEAN_FIELDS = ("energy_prefill_j", "energy_decode_j", "energy_total_j",
                 "energy_dynamic_j", "prefill_s", "decode_s")
 
 
-def load_model(name: str, revision: Optional[str], dtype: str, score_chunk: int):
+def load_model(name: str, revision: Optional[str], dtype: str, score_chunk: int,
+               attn_fp32: bool = False):
     """Tokenizer, HF model, LRULM wrapper and the GPU memory the weights take (MB)."""
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -37,7 +38,7 @@ def load_model(name: str, revision: Optional[str], dtype: str, score_chunk: int)
     ).eval()
     weights_mb = (torch.cuda.memory_allocated() / 2 ** 20
                   if torch.cuda.is_available() else None)
-    return tok, model, LRULM(model, tok, score_chunk=score_chunk), weights_mb
+    return tok, model, LRULM(model, tok, score_chunk=score_chunk, attn_fp32=attn_fp32), weights_mb
 
 
 def warmup(lm, ids, cfg, n: int, **gen_kwargs):
@@ -49,7 +50,10 @@ def warmup(lm, ids, cfg, n: int, **gen_kwargs):
         kw["max_new_tokens"] = min(16, kw["max_new_tokens"])
     t0 = time.perf_counter()
     for _ in range(n):
-        lm.generate(ids, cfg, **kw)
+        if isinstance(ids, (list, tuple)):
+            lm.generate_batch(list(ids), cfg, **kw)
+        else:
+            lm.generate(ids, cfg, **kw)
     print(f"warm-up: {n} run(s), {time.perf_counter() - t0:.1f} s")
 
 
@@ -64,6 +68,57 @@ def measure(lm, ids, cfg, meter, repeat: int = 1, **gen_kwargs):
         runs.append({"text": text, "stats": stats, "logits": logits,
                      "wall_s": wall, "samples": samples})
     return runs
+
+
+_SHARE_FIELDS = ("energy_prefill_j", "energy_decode_j", "energy_total_j",
+                 "energy_dynamic_j", "prefill_s", "decode_s")
+
+
+def measure_batch(lm, ids_list, cfg, meter, repeat: int = 1, **gen_kwargs):
+    """Run several prompts as one batch, `repeat` times. Returns per-run dicts."""
+    runs = []
+    for _ in range(max(1, repeat)):
+        t0 = time.perf_counter()
+        texts, stats, logits = lm.generate_batch(ids_list, cfg, meter=meter, **gen_kwargs)
+        wall = time.perf_counter() - t0
+        samples = meter.pop_samples() if (meter is not None and meter.enabled) else {}
+        runs.append({"texts": texts, "stats": stats, "logits": logits,
+                     "wall_s": wall, "samples": samples})
+    return runs
+
+
+def batch_row_fields(runs, row: int) -> dict:
+    """Row fields for one prompt of a batch.
+
+    The GPU works on every row at once, so a row is charged an equal share of
+    the batch's time and energy (batch value / batch size): summed over rows,
+    totals and J/correct come out right. The batch's own values are kept as
+    batch_* fields.
+    """
+    import dataclasses
+    b = runs[0]["stats"][row].batch_size
+    per_row = []
+    for r in runs:
+        st = r["stats"][row]
+        share = {f: (getattr(st, f) / b if getattr(st, f) is not None else None)
+                 for f in _SHARE_FIELDS}
+        per_row.append({"text": r["texts"][row], "logits": (r["logits"][row] if r["logits"] else None),
+                        "stats": dataclasses.replace(st, **share),
+                        "wall_s": r["wall_s"] / b, "samples": r["samples"]})
+    row_ = row_fields(per_row)
+    first = runs[0]
+    st0 = first["stats"][row]
+    total_new = sum(s.new_tokens for s in first["stats"])
+    row_.update({
+        "batch_size": b,
+        "batch_prefill_s": st0.prefill_s, "batch_decode_s": st0.decode_s,
+        "batch_energy_j": st0.energy_total_j, "batch_wall_s": first["wall_s"],
+        "batch_new_tokens": total_new,
+        # throughput of the whole batch; a single row's tok/s means little here
+        "decode_tok_s": (total_new / st0.decode_s) if st0.decode_s else None,
+        "energy_per_token_j": None,
+    })
+    return row_
 
 
 def _mean_std(values):
@@ -190,7 +245,12 @@ def profile(lm, ids, cfg, path_stem: Path, decode_skip: Optional[int] = None,
                 times.append(time.perf_counter())
                 prof.step()
             t0 = time.perf_counter()
-            text, stats, _ = lm.generate(ids, cfg, on_step=on_step if windowed else None, **kw)
+            hook = on_step if windowed else None
+            if isinstance(ids, (list, tuple)):          # a batch: profile it as one
+                _, all_stats, _ = lm.generate_batch(list(ids), cfg, on_step=hook, **kw)
+                stats = max(all_stats, key=lambda s: s.new_tokens)
+            else:
+                _, stats, _ = lm.generate(ids, cfg, on_step=hook, **kw)
             if on_gpu:
                 torch.cuda.synchronize()
             wall = time.perf_counter() - t0
@@ -246,6 +306,7 @@ def profile(lm, ids, cfg, path_stem: Path, decode_skip: Optional[int] = None,
             ms_tok = (stats.decode_s * 1000 / stats.new_tokens) if stats.new_tokens else None
         summary = {
             "prompt_tokens": stats.prompt_tokens, "new_tokens": stats.new_tokens,
+            "batch_size": stats.batch_size,
             "budget": cfg.budget, "policy": cfg.policy,
             "window": ({"decode_skip": decode_skip, "active_steps": active_steps,
                         "cache_tokens_at_window": stats.prompt_tokens + decode_skip + 2}
