@@ -7,6 +7,62 @@ as used at step *t* when its attention weight that step is at least `1/t_keys`,
 an even share over the keys the query could see. It is the naive recency policy
 that Scissorhands, H2O and VASE are measured against.
 
+## Best version: quick start
+
+LRU plus **span pooling** and **question-aware scoring** (both adapted from
+SnapKV, Li et al. 2024). On the 120-prompt needle test (Qwen2.5-3B, fp16, T4),
+LRU with a 20x smaller cache got 119/120 right, matching the full cache, at
+815 J per correct answer vs 2592 J for the full cache. Results:
+`results_vm/needle_t4_pool7-q0.5/`.
+
+- **Span pooling** (`--pool 7`): a token counts as recently used if any of its 3
+  neighbours on each side was, so the tokens of one fact are kept or dropped together.
+- **Question-aware scoring** (`--question_share 0.5`): the question (the prompt's
+  tail after `</text>`) runs first in a short pass; at every prefill eviction,
+  half the budget is kept for the tokens the question attends to most.
+
+**1. Get the code and check it**
+
+```bash
+git fetch origin && git checkout vtk2106
+uv sync
+uv run pytest lru-kv/tests -q        # 43 passed; CPU only, no downloads
+```
+
+**2. Run it on a GPU** (Linux, NVIDIA, must report power draw for Zeus; a T4 to
+match our numbers)
+
+```bash
+cd lru-kv
+LIMIT=10 DATA_FILE=data/planted_v1.jsonl KEEP_FIRST=4 POLICIES="lru" RATIOS="20" \
+  POOL=7 QSHARE=0.5 ./deploy/run_sweep.sh                  # smoke run, 10 prompts
+DATA_FILE=data/planted_v1.jsonl KEEP_FIRST=4 POLICIES="lru recent" RATIOS="2 5 20" \
+  POOL=7 QSHARE=0.5 ./deploy/run_sweep.sh                  # full needle sweep
+```
+
+The sweep runs the full cache first as the reference. Or one setting directly:
+
+```bash
+uv run python eval_longbench_v2.py --data_file data/planted_v1.jsonl --mode generate \
+  --policy lru --ratio 20 --keep_first 4 --pool 7 --question_share 0.5 \
+  --out results/lru_r20_best.jsonl
+```
+
+Results go to `results/*_pool7_q0.5.jsonl`; `uv run python summarize.py <file>`
+prints accuracy and J per correct answer.
+
+**3. Good to know**
+
+- The question must come **after** the document: question scoring turns itself
+  off with `QFIRST=1` / `--question_first`.
+- Works on needle and LongBench v2 prompts (they have a `<text>` document). On
+  MATH-500 only pooling applies.
+- Use fp16 on a T4 (the default); it has no bfloat16.
+- Time on a T4: about 45 min for one setting at 1/20, about 7.5 h for the full
+  7-setting needle sweep.
+- On GCP, `deploy/` creates the VM, sets it up and runs the sweep; see
+  "Run on the T4" below.
+
 ## What is implemented
 
 | piece | where |
