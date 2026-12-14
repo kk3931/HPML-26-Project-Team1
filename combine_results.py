@@ -7,6 +7,7 @@ Reads what orchestrate.py's jobs write:
     scissorhands/{model}/{task}/{method}_b{budget}.jsonl            one row per question
     vase/{task}/{model}/max_tokens_{N}/n_{Q}/{impl}/{method}/{task}_bs{bs}_{config}/metrics.json (+ config.json)
     h2o/{model}/{task}/{method}_b{budget}.jsonl                     one record per question, then a summary
+    lru/{model}/{task}/{method}_b{budget}.jsonl                     one row per question (like scissorhands)
 
 One row per (harness, model, task, method, budget). The harnesses keep their own protocols, so compare
 methods within a harness first; the `protocol` column says how they differ. Energy is GPU energy from
@@ -48,6 +49,10 @@ from plot import RESIDUAL, kv_stats  # noqa: E402  (VaSE's cache arithmetic)
 # CUDA events around the keep decision, score accumulation and compaction. Its kept positions stay
 # inside Tangram, so needle_seen_end and kept_by_position are blank (and it doesn't run planted). Its
 # errors count failed questions plus those excluded because the prompt and answer room didn't fit.
+# lru-kv (harness lru) writes one row per question like scissorhands-kv (ROW_KEYS maps its field names):
+# energy, idle power per job, peak KV per head and kept_by_position are measured; evicted % divides its
+# evicted count (summed over layers and KV heads) by the model's layers x KV heads; needle_seen_end and
+# graph_captures are blank.
 # Decode path (decode, graph_captures): whether a config's decode steps were replayed from CUDA graphs.
 #   scissorhands  cudagraph when run with --cuda_graph (recorded in its rows' run settings), with the mean
 #                 graphs captured per answer (1, plus one per 512 tokens a full cache grows); else eager;
@@ -113,7 +118,7 @@ COLUMNS = ["model", "task", "harness", "method", "budget", "decode", "graph_capt
 #   same_questions_as_baseline  False if either side lacks questions the other answered (errors, limits),
 #                               so the plain accuracy and energy columns cover different questions
 # truncated_pct: answers cut off at the generation limit (no final answer; eviction can make a model ramble).
-BASELINE = {"scissorhands": "full", "vase": "dense", "h2o": "dense"}
+BASELINE = {"scissorhands": "full", "vase": "dense", "h2o": "dense", "lru": "full"}
 PROTOCOL = {
     "scissorhands": "1 greedy answer per question; scissorhands-kv attention loop; grader scissorhands/grading.py"
                     "; long-document tasks: the last 'The correct answer is (X)' of a free-text answer "
@@ -124,10 +129,24 @@ PROTOCOL = {
     "h2o": "1 greedy answer per question; vLLM (Tangram) with FlashAttention, batch 1; H2O heavy hitters "
            "scored over all prefill queries, re-evicting every 32 decode steps; grader baselines/h2o/evaluation/"
            "adapters.py; prompts never truncated (too long: excluded)",
+    "lru": "1 greedy answer per question; lru-kv attention loop (LRU: evict the token whose last above-average "
+           "attention is oldest; 4 sink tokens kept); lru_pq adds span pooling and, on long documents, "
+           "question-aware scoring; grader lru/math_grade.py (Math-Verify when installed); long-document "
+           "tasks: the last 'The correct answer is (X)' of a free-text answer",
 }
 TASK_FROM_VASE = {"math": "math500"}
-METHOD_ORDER = ["full", "scissorhands", "random", "recent", "dense", "range_sink_sample_attn",
+METHOD_ORDER = ["full", "scissorhands", "random", "recent", "lru", "lru_pq", "dense", "range_sink_sample_attn",
                 "cur_resample_gauss", "cur_fixed_gauss", "attn_rkv", "attn", "h2o"]
+
+# Where scissorhands-kv and lru-kv rows keep the same quantity (both write one row per question).
+# kv_evicted: how the row tells what eviction removed: tokens kept per head at the end (scissorhands-kv),
+# or tokens evicted summed over every layer and KV head (lru-kv; divided by layers x KV heads here).
+ROW_KEYS = {
+    "scissorhands": {"correct": "judge", "peak": "peak_kv_tokens_per_head", "evict_s": "compress_s",
+                     "hit_cap": "hit_max_tokens", "kv_evicted": "final_kv_tokens_per_head"},
+    "lru": {"correct": "correct", "peak": "peak_kv_tokens", "evict_s": "evict_s",
+            "hit_cap": "hit_cap", "kv_evicted": "evicted"},
+}
 
 
 def mean(xs):
@@ -202,10 +221,11 @@ def scissorhands_decode(rs):
     return "cudagraph" if any(run.get("cuda_graph") for run in runs) else "eager"
 
 
-def scissorhands_files(root, gpus):
-    """[(path, model, task, method, budget, usable rows, error rows, GPU)] of the results files with rows."""
+def scissorhands_files(root, gpus, harness="scissorhands"):
+    """[(path, model, task, method, budget, usable rows, error rows, GPU)] of the results files with rows
+    (scissorhands-kv's, or lru-kv's, which have the same layout)."""
     files = []
-    for path in sorted(glob.glob(os.path.join(root, "scissorhands", "*", "*", "*_b*.jsonl"))):
+    for path in sorted(glob.glob(os.path.join(root, harness, "*", "*", "*_b*.jsonl"))):
         model = os.path.basename(os.path.dirname(os.path.dirname(path)))
         task = os.path.basename(os.path.dirname(path))
         method, budget = re.fullmatch(r"(.+)_b([^_]+)\.jsonl", os.path.basename(path)).groups()
@@ -226,9 +246,30 @@ def scissorhands_files(root, gpus):
     return files
 
 
-def scissorhands_rows(root, gpus):
+def evicted_pct(model, rs, k):
+    """Share of the tokens written to the cache that eviction removed, over a config's answers."""
+    seen = sum((r.get("prompt_tokens") or 0) + (r.get("new_tokens") or 0) for r in rs)
+    if not seen:
+        return None
+    if k["kv_evicted"] == "evicted":          # lru-kv: summed over layers and KV heads
+        shape = kv_shape(model)
+        if shape is None:
+            return None
+        per_head = sum(r.get("evicted") or 0 for r in rs) / (shape[0] * shape[1])
+        return 100 * per_head / seen
+    kept = sum(r.get("final_kv_tokens_per_head") or 0 for r in rs)
+    return 100 * (seen - kept) / seen if kept else None
+
+
+def lru_rows(root, gpus):
+    """lru-kv's configs: the same columns, from its rows (ROW_KEYS)."""
+    return scissorhands_rows(root, gpus, harness="lru")
+
+
+def scissorhands_rows(root, gpus, harness="scissorhands"):
+    k = ROW_KEYS[harness]
     rows, idle = [], load_idle(root)
-    files = scissorhands_files(root, gpus)
+    files = scissorhands_files(root, gpus, harness)
     # (model, task)s with a config that has no sweep reading: there every config uses its job's own
     no_sweep = {(model, task) for _, model, task, _, _, _, _, gpu in files
                 if gpu is None or idle.get(str(gpu)) is None}
@@ -239,17 +280,16 @@ def scissorhands_rows(root, gpus):
         total_j = total_or_none(rs, "energy_total_j")
         dyn_j = sum(qdyn.values()) if None not in qdyn.values() else None
         decode = scissorhands_decode(rs)
-        n_correct = sum(bool(r.get("judge")) for r in rs)
+        n_correct = sum(bool(r.get(k["correct"])) for r in rs)
         new_tokens = sum(r.get("new_tokens") or 0 for r in rs)
         seen = sum((r.get("prompt_tokens") or 0) + (r.get("new_tokens") or 0) for r in rs)
-        peak = sum(r.get("peak_kv_tokens_per_head") or 0 for r in rs)
-        kept = sum(r.get("final_kv_tokens_per_head") or 0 for r in rs)
+        peak = sum(r.get(k["peak"]) or 0 for r in rs)
         rows.append({
-            "model": model, "task": task, "harness": "scissorhands", "method": method, "budget": budget,
+            "model": model, "task": task, "harness": harness, "method": method, "budget": budget,
             "decode": decode,
             "graph_captures": mean([r.get("graph_captures") for r in rs]) if decode == "cudagraph" else None,
             "n_questions": len(rs), "answers_per_question": 1, "accuracy": n_correct / len(rs),
-            "accuracy_se": std_error([float(bool(r.get("judge"))) for r in rs]),
+            "accuracy_se": std_error([float(bool(r.get(k["correct"]))) for r in rs]),
             **energy_columns(total_j, dyn_j, len(rs), n_correct),
             "idle_w": idle_w, "idle_w_job": idle_job,
             **phase_columns(len(rs), total_or_none(rs, "energy_prefill_j"), total_or_none(rs, "energy_decode_j"),
@@ -258,16 +298,15 @@ def scissorhands_rows(root, gpus):
             "prefill_s_per_answer": ratio(total_or_none(rs, "prefill_s"), len(rs)),
             "decode_s_per_answer": ratio(total_or_none(rs, "decode_s"), len(rs)),
             "avg_generated_tokens": new_tokens / len(rs),
-            **kv_columns(seen / len(rs), peak / len(rs) if peak else None,
-                         100 * (seen - kept) / seen if seen and kept else None),
-            "eviction_s_per_answer": mean([r.get("compress_s") for r in rs]),
+            **kv_columns(seen / len(rs), peak / len(rs) if peak else None, evicted_pct(model, rs, k)),
+            "eviction_s_per_answer": mean([r.get(k["evict_s"]) for r in rs]),
             "needle_seen_end": mean([r.get("needle_seen_end") for r in rs]),
             "kept_by_position": mean_kept([r.get("kept_by_position") for r in rs]),
             "peak_gpu_mb": max((r["peak_gpu_mb"] for r in rs if r.get("peak_gpu_mb") is not None), default=None),
-            "truncated_pct": 100 * mean([float(r["hit_max_tokens"]) if r.get("hit_max_tokens") is not None
-                                         else None for r in rs]) if any(r.get("hit_max_tokens") is not None
+            "truncated_pct": 100 * mean([float(r[k["hit_cap"]]) if r.get(k["hit_cap"]) is not None
+                                         else None for r in rs]) if any(r.get(k["hit_cap"]) is not None
                                                                         for r in rs) else None,
-            "_scores": {r["_id"]: float(bool(r.get("judge"))) for r in rs},
+            "_scores": {r["_id"]: float(bool(r.get(k["correct"]))) for r in rs},
             "_dyn": qdyn,
             "errors": errors, "gpu_index": gpu,
             "source": os.path.relpath(path, root),
@@ -380,9 +419,8 @@ KV_SHAPE = {"Qwen3-0.6B": (28, 8, 128), "Qwen3-1.7B": (28, 8, 128), "Qwen3-4B": 
 KV_DTYPE_BYTES = 2  # bfloat16, the sweep's dtype
 
 
-def kv_bytes_per_token_per_head(model):
-    """K and V of one token in every layer and KV head, per head of the peak count (bytes); None if the
-    model's shape is unknown."""
+def kv_shape(model):
+    """(layers, KV heads, head dim) of the model, or None if unknown."""
     shape = KV_SHAPE.get(model)
     if shape is None:
         try:
@@ -392,6 +430,15 @@ def kv_bytes_per_token_per_head(model):
                      getattr(c, "head_dim", None) or c.hidden_size // c.num_attention_heads)
         except Exception:
             return None
+    return shape
+
+
+def kv_bytes_per_token_per_head(model):
+    """K and V of one token in every layer and KV head, per head of the peak count (bytes); None if the
+    model's shape is unknown."""
+    shape = kv_shape(model)
+    if shape is None:
+        return None
     layers, kv_heads, head_dim = shape
     return 2 * layers * kv_heads * head_dim * KV_DTYPE_BYTES
 
@@ -602,7 +649,7 @@ def write_md(rows, path):
     lines = ["# Combined sweep results", "",
              "Accuracy, GPU energy and KV compression per (model, task); compare methods within a harness first "
              f"(protocols: scissorhands: {PROTOCOL['scissorhands']}. vase: {PROTOCOL['vase']}. "
-             f"h2o: {PROTOCOL['h2o']}).", "",
+             f"h2o: {PROTOCOL['h2o']}. lru: {PROTOCOL['lru']}).", "",
              "dyn = dynamic energy, total minus idle power x time. tokens seen = prompt + generated tokens; peak "
              "= the most KV tokens a head held; evicted % = share of the tokens written to the cache that "
              "eviction removed. scissorhands-kv and H2O measure peak; for VaSE peak and evicted % are "
@@ -684,7 +731,8 @@ def write_md(rows, path):
 def combine(root):
     root = os.path.abspath(root)
     gpus = gpu_by_output(root)
-    rows = sorted(scissorhands_rows(root, gpus) + vase_rows(root) + h2o_rows(root, gpus), key=sort_key)
+    rows = sorted(scissorhands_rows(root, gpus) + vase_rows(root) + h2o_rows(root, gpus) + lru_rows(root, gpus),
+                  key=sort_key)
     add_kv_mb(rows)
     add_baseline_columns(rows, gpu_energy_factors(root))
     with open(os.path.join(root, "combined.csv"), "w", encoding="utf-8", newline="") as f:

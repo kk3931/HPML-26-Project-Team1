@@ -28,12 +28,13 @@ GPU, and the longest jobs start first. The sweep is defined in `sweeps/full.toml
 - **scissorhands-kv methods:** full cache, and the scissorhands, random and recent policies.
 - **VaSE methods:** dense, and VASE-ATTNV, VASE-DKV, CurDKV, R-KV and SnapKV, each also run at a no-eviction control budget.
 - **H2O methods** (`baselines/h2o`, from the `djd2196` branch): dense, and H2O heavy-hitter eviction. H2O runs every task, from the same question files as the other two harnesses.
+- **LRU methods** (`lru-kv`, from the `vtk2106` branch): full cache, `lru` (evict the token whose last above-average attention is oldest), and `lru_pq` (LRU with span pooling, plus question-aware scoring on long documents); `recent` is also available. Settings are in the configs' `[lru]` section. LRU runs math500, longbench_v2 and planted only (it has no runner for the other tasks), from the same question files, with one greedy answer per question like scissorhands-kv. Its rows go to `lru/{model}/{task}/{method}_b{budget}.jsonl` and into the combined table as harness `lru`, against its own `full`. It has no needle-at-end or graph-count measurement, so those columns are blank.
 
-That is 1,056 jobs, 120 of them H2O. The `--dry_run` estimate is about 8,700 GPU-hours, roughly 52 days on 7 GPUs.
+That is 1,137 jobs, 120 of them H2O and 81 LRU. The `--dry_run` estimate is about 5,800 GPU-hours, roughly 34 days on 7 GPUs.
 
 **The sweep we run is `sweeps/qwen3_0.6b.toml`.** It uses one model, Qwen3-0.6B, and four tasks that
-don't overlap: `planted`, `math500`, `gpqa` and `aime26`. It keeps every method and budget. That is 176
-jobs (20 of them H2O), about 430 GPU-hours, roughly 2.6 days on 7 GPUs. The config file says why the other four tasks
+don't overlap: `planted`, `math500`, `gpqa` and `aime26`. It keeps every method and budget. That is 194
+jobs (20 of them H2O, 18 LRU), about 260 GPU-hours by `--dry_run`'s estimate, roughly 1.5 days on 7 GPUs. The config file says why the other four tasks
 were left out.
 
 Run these from the repo root on the GPU machine, inside tmux:

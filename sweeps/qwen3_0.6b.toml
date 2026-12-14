@@ -16,7 +16,7 @@ n_examples = 0                 # 0 = all questions
 idle_seconds = 10      # Zeus idle-power reading per GPU before the first job (every harness's dynamic energy); 0 = skip
 work_iters = 10000     # then a fixed reference workload per GPU (~10 s on an A100), to correct comparisons across GPUs; 0 = skip
 
-harnesses = ["scissorhands", "vase", "h2o"]
+harnesses = ["scissorhands", "vase", "h2o", "lru"]
 models = ["Qwen/Qwen3-0.6B"]
 tasks = ["planted", "math500", "gpqa", "aime26"]
 budgets = [512, 1024, 2048, 4096]
@@ -46,3 +46,14 @@ long_doc_max_tokens = 40960
 methods = ["dense", "h2o"]      # dense = the no-eviction reference; h2o at each budget
 observation_window = 0          # 0 = score heavy hitters over every prefill query
 prompt_reserve = 4096           # reasoning tasks: --max-model-len = max_new_tokens + this
+
+[lru]
+# lru-kv: LRU eviction (Veronica). Runs math500, longbench_v2 and planted (no runner for the other tasks),
+# from the same question files as the other harnesses.
+methods = ["full", "lru", "lru_pq"]   # full = the full-cache reference; lru_pq = LRU + span pooling (+ question scoring on long documents); "recent" also available
+keep_first = 4                  # attention-sink tokens never evicted
+pool = 7                        # lru_pq: span pooling window (odd)
+question_share = 0.5            # lru_pq, long documents: share of the budget kept for what the question attends to
+long_doc_mode = "generate"      # free text, like scissorhands-kv's generate mode; "choice" reads the A-D logits
+force_answer = false            # true: start the answer with "The correct answer is (" (lru-kv's own runs)
+cuda_graph = true               # decode replayed from a CUDA graph, like the other harnesses

@@ -157,9 +157,11 @@ def test_task_tables_agree_with_vase():
 def test_trimmed_config():
     cfg = O.load_config(os.path.join(ROOT, "sweeps", "qwen3_0.6b.toml"))
     jobs = O.build_jobs(cfg)
-    # per task: scissorhands 13, vase 26, H2O 5 (dense + 4 budgets)
-    assert {j.model for j in jobs} == {"Qwen/Qwen3-0.6B"} and len(jobs) == 4 * (13 + 26 + 5)
+    # per task: scissorhands 13, vase 26, H2O 5 (dense + 4 budgets); LRU 9 (full + 2 methods x 4 budgets)
+    # on the two tasks it has a runner for
+    assert {j.model for j in jobs} == {"Qwen/Qwen3-0.6B"} and len(jobs) == 4 * (13 + 26 + 5) + 2 * 9
     assert {j.task for j in jobs if j.harness == "h2o"} == {"planted", "math500", "gpqa", "aime26"}
+    assert {j.task for j in jobs if j.harness == "lru"} == {"planted", "math500"}
     assert {j.task for j in jobs} == {"planted", "math500", "gpqa", "aime26"}
 
 
@@ -246,7 +248,8 @@ def test_longest_jobs_first():
     jobs = O.build_jobs(cfg)
     assert [j.est_hours for j in jobs] == sorted((j.est_hours for j in jobs), reverse=True)
     assert jobs[0].model == "Qwen/Qwen3-14B"
-    assert len(jobs) == 3 * 8 * (13 + 26 + 5)
+    # + LRU: full + 2 methods x 4 budgets on the 3 tasks it has a runner for
+    assert len(jobs) == 3 * 8 * (13 + 26 + 5) + 3 * 3 * 9
 
 
 # ------------------------------------------------------------------ done checks
@@ -739,3 +742,97 @@ def test_energy_saved_is_corrected_when_the_baseline_ran_on_another_gpu(tmp_path
     assert h["dyn_energy_saved_pct"] == pytest.approx(100 * (1 - (300 / (4 / 3)) / (500 / (2 / 3))))
     md = (root / "combined.md").read_text(encoding="utf-8")
     assert "70 ±" in md and "†" in md
+
+
+# ------------------------------------------------------------------ LRU (lru-kv)
+LRU_SECTION = """
+[lru]
+methods = ["full", "lru", "lru_pq", "recent"]
+keep_first = 4
+pool = 7
+question_share = 0.5
+long_doc_mode = "generate"
+cuda_graph = true
+"""
+
+
+def lru_cfg(tmp_path, tasks='["math500", "planted", "gpqa"]'):
+    p = tmp_path / "lru.toml"
+    p.write_text(SMALL.format(root=(tmp_path / "res").as_posix())
+                 .replace('harnesses = ["scissorhands", "vase"]', 'harnesses = ["scissorhands", "vase", "lru"]')
+                 .replace('tasks = ["math500", "planted"]', f"tasks = {tasks}") + LRU_SECTION)
+    return str(p)
+
+
+def test_lru_commands(tmp_path):
+    jobs = {j.id: j for j in O.build_jobs(O.load_config(lru_cfg(tmp_path))) if j.harness == "lru"}
+    # full + 3 methods x 1 budget, on math500 and planted; no LRU runner for gpqa
+    assert len(jobs) == 2 * 4 and not any(j.task == "gpqa" for j in jobs.values())
+    full = jobs["lru__Qwen3-0.6B__math500__full__full"]
+    assert full.cmd[1] == "eval_math500.py" and full.cwd == O.LRU_DIR and full.baseline
+    assert flag(full.cmd, "--data_file") == O.task_file("math500")       # the shared questions
+    assert flag(full.cmd, "--budget") == "none" and flag(full.cmd, "--policy") == "lru"
+    assert flag(full.cmd, "--max_new_tokens") == "8192" and flag(full.cmd, "--dtype") == "bfloat16"
+    assert "--cuda_graph" in full.cmd and flag(full.cmd, "--profile_n") == "0"
+    pq = jobs["lru__Qwen3-0.6B__math500__lru_pq__512"]
+    assert flag(pq.cmd, "--pool") == "7" and "--question_share" not in pq.cmd   # no document to question
+    assert flag(jobs["lru__Qwen3-0.6B__math500__recent__512"].cmd, "--policy") == "recent"
+    ppq = jobs["lru__Qwen3-0.6B__planted__lru_pq__512"]
+    assert ppq.cmd[1] == "eval_longbench_v2.py" and flag(ppq.cmd, "--question_share") == "0.5"
+    assert flag(ppq.cmd, "--data_file").endswith(os.path.join("data", "planted_qwen3.jsonl"))
+    assert flag(ppq.cmd, "--mode") == "generate" and "--no_force" in ppq.cmd
+    assert flag(ppq.cmd, "--max_new_tokens") == str(40960 - 32000)
+    assert ppq.out.endswith(os.path.join("lru", "Qwen3-0.6B", "planted", "lru_pq_b512.jsonl"))
+    assert ppq.settings == {"cuda_graph": True}
+
+
+def test_lru_needs_its_section_and_known_methods(tmp_path):
+    p = lru_cfg(tmp_path)
+    text = open(p).read()
+    open(p, "w").write(text.replace("[lru]", "[lru_off]"))
+    with pytest.raises(SystemExit, match=r"\[lru\] section"):
+        O.load_config(p)
+    open(p, "w").write(text.replace('"lru_pq", "recent"', '"lru_pq", "h2o"'))
+    with pytest.raises(SystemExit, match="unknown methods"):
+        O.load_config(p)
+
+
+def test_lru_done_follows_cuda_graph(tmp_path):
+    job = [j for j in O.build_jobs(O.load_config(lru_cfg(tmp_path, '["planted"]')))
+           if j.harness == "lru"][0]
+    os.makedirs(os.path.dirname(job.out), exist_ok=True)
+    with open(job.out, "w", encoding="utf-8") as f:
+        for i in range(120):
+            f.write(json.dumps({"_id": f"q{i}", "correct": 1, "run": {"cuda_graph": False}}) + "\n")
+    assert not job.done() and "120 rows decoded without CUDA graphs" in job.stale()
+    with open(job.out, "w", encoding="utf-8") as f:
+        for i in range(120):
+            f.write(json.dumps({"_id": f"q{i}", "correct": 1, "run": {"cuda_graph": True}}) + "\n")
+    assert job.done() and job.stale() is None
+
+
+def test_combine_lru_rows(tmp_path):
+    root = tmp_path / "res"
+    d = root / "lru" / "Qwen3-0.6B" / "planted"
+    d.mkdir(parents=True)
+
+    def row(i, correct, joules, evicted):
+        return {"_id": f"q{i}", "correct": correct, "energy_total_j": joules, "energy_dynamic_j": joules / 2,
+                "gpu_idle_w": 50.0, "prefill_s": 0.5 * joules / 100, "decode_s": 0.5 * joules / 100,
+                "energy_prefill_j": joules / 2, "energy_decode_j": joules / 2, "prompt_tokens": 900,
+                "new_tokens": 100, "peak_kv_tokens": 600 if evicted else 1000, "evicted": evicted,
+                "hit_cap": False, "kept_by_position": [1.0] * 10, "peak_gpu_mb": 2000.0,
+                "run": {"mode": "generate", "cuda_graph": True}}
+    # Qwen3-0.6B: 28 layers x 8 KV heads = 224 heads; 224 x 500 evicted = 500 per head of 1000 seen
+    (d / "full_bfull.jsonl").write_text("".join(json.dumps(row(i, 1, 100.0, 0)) + "\n" for i in range(2)))
+    (d / "lru_pq_b512.jsonl").write_text("".join(json.dumps(row(i, i, 50.0, 224 * 500)) + "\n"
+                                                 for i in range(2)))
+    got = {r["method"]: r for r in C.combine(str(root)) if r["harness"] == "lru"}
+    pq = got["lru_pq"]
+    assert pq["accuracy"] == 0.5 and got["full"]["accuracy"] == 1.0
+    assert pq["decode"] == "cudagraph" and pq["peak_kv_tokens_per_head"] == 600
+    assert pq["evicted_pct"] == pytest.approx(50) and got["full"]["evicted_pct"] == pytest.approx(0)
+    assert pq["acc_delta"] == pytest.approx(-0.5) and pq["dyn_energy_saved_pct"] == pytest.approx(50)
+    assert pq["truncated_pct"] == 0 and pq["kept_by_position"] == [1.0] * 10
+    md = (root / "combined.md").read_text(encoding="utf-8")
+    assert "| lru | lru_pq | 512 | cudagraph |" in md and "lru: 1 greedy answer per question" in md

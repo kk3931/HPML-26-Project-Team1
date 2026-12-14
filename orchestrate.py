@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run every scissorhands-kv, VaSE and H2O job of a sweep, as one run, on a pool of GPUs.
+"""Run every scissorhands-kv, VaSE, H2O and LRU job of a sweep, as one run, on a pool of GPUs.
 
 The sweep is the product of a config's models x tasks x (each harness's methods x budgets), plus each
 harness's no-eviction reference. Every job is one process on one GPU (CUDA_VISIBLE_DEVICES), running
@@ -11,6 +11,9 @@ the harness's own entry point:
                   job, in its own env (baselines/h2o/.venv, made by setup.sh; --prepare runs it). It
                   reads VaSE's task files (data/{task}/test.jsonl, which scissorhands-kv also reads), so
                   all three harnesses answer the same questions on every task
+    lru           lru-kv/eval_math500.py or eval_longbench_v2.py, one results .jsonl per job (math500,
+                  longbench_v2 and planted only: LRU has no runner for the other tasks). Reads the same
+                  question files: VaSE's data/math/test.jsonl, scissorhands-kv's planted file
 
 The longest jobs start first. A job that fails is retried (scissorhands and VaSE resume where they
 stopped; H2O writes its file at the end, so it starts over) up to `retries` times, then left failed;
@@ -44,6 +47,7 @@ from typing import Optional
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SH_DIR = os.path.join(ROOT, "scissorhands-kv")
+LRU_DIR = os.path.join(ROOT, "lru-kv")
 VASE_DIR = os.path.join(ROOT, "src", "hpml_26_project_team1", "eval", "reasoning_tasks")
 DEFAULT_CONFIG = os.path.join(ROOT, "sweeps", "full.toml")
 
@@ -60,6 +64,10 @@ VASE_EVICTION = ("range_sink_sample_attn", "cur_resample_gauss", "cur_fixed_gaus
 SH_POLICIES = ("scissorhands", "random", "recent")
 H2O_DIR = os.path.join(ROOT, "baselines", "h2o")
 H2O_METHODS = ("dense", "h2o")
+# LRU (lru-kv): full = the full-cache reference; lru = plain LRU; lru_pq = LRU with span pooling and, on
+# long documents, question-aware scoring ([lru] pool and question_share); recent = keep the newest tokens.
+LRU_METHODS = ("full", "lru", "lru_pq", "recent")
+LRU_TASKS = ("math500", "longbench_v2", "planted")
 # Long documents: tokens kept free for the chat template around VaSE's truncated (<= long_doc_prompt_tokens)
 # prompts, since H2O excludes, rather than cuts, a prompt whose answer room doesn't fit the context.
 H2O_TEMPLATE_ROOM = 256
@@ -94,14 +102,14 @@ def model_factor(model):
 @dataclasses.dataclass
 class Job:
     id: str
-    harness: str              # scissorhands | vase | h2o
+    harness: str              # scissorhands | vase | h2o | lru
     model: str
     task: str                 # canonical name (TASK_SIZE)
     method: str
     budget: str               # a number, or full (scissorhands) / dense (vase, h2o) / control (vase)
     cmd: list
     cwd: str
-    out: str                  # scissorhands, h2o: results .jsonl; vase: the method's output dir
+    out: str                  # scissorhands, h2o, lru: results .jsonl; vase: the method's output dir
     n_questions: int
     est_hours: float
     baseline: bool = False
@@ -116,7 +124,7 @@ class Job:
         return self.harness, self.model, self.task
 
     def done(self) -> bool:
-        if self.harness == "scissorhands":
+        if self.harness in ("scissorhands", "lru"):   # the same results rows and run settings
             return sh_done(self.out, self.n_questions, self.settings.get("cuda_graph", False))
         if self.harness == "h2o":
             return h2o_done(self.out)
@@ -127,7 +135,7 @@ class Job:
         """What is wrong with this job's outputs on disk, if they were made with other settings than the
         job's (None if there are none, or they match). The job can't resume them, and they mustn't be
         combined with the sweep's other results."""
-        if self.harness == "scissorhands":
+        if self.harness in ("scissorhands", "lru"):
             return sh_stale(self.out, self.settings.get("cuda_graph", False))
         if self.harness == "vase":
             return vase_stale(self.out, VASE_TASK.get(self.task, self.task), self.budget,
@@ -151,6 +159,10 @@ def load_config(path, overrides=None):
         if "h2o" not in cfg:
             raise SystemExit("harness h2o needs an [h2o] section in the config")
         bad |= set(cfg["h2o"]["methods"]) - set(H2O_METHODS)
+    if "lru" in cfg["harnesses"]:
+        if "lru" not in cfg:
+            raise SystemExit("harness lru needs an [lru] section in the config")
+        bad |= set(cfg["lru"]["methods"]) - set(LRU_METHODS)
     if bad:
         raise SystemExit(f"unknown methods in config: {sorted(bad)}")
     return cfg
@@ -197,6 +209,53 @@ def sh_jobs(cfg, model, task):
             jobs.append(Job(f"scissorhands__{model_name(model)}__{task}__{method}__{b}", "scissorhands", model,
                             task, method, b, cmd, SH_DIR, out, nq, hours, baseline=method == "full",
                             settings={"cuda_graph": bool(sc.get("cuda_graph"))}))
+    return jobs
+
+
+def lru_jobs(cfg, model, task):
+    """LRU (lru-kv) jobs: one greedy answer per question, like scissorhands-kv, from the same question
+    files. No jobs for tasks LRU has no runner for (LRU_TASKS)."""
+    if task not in LRU_TASKS:
+        return []
+    lc, root = cfg["lru"], os.path.abspath(cfg["results_root"])
+    nq = n_questions(cfg, task)
+    common = ["--model", model, "--dtype", cfg["dtype"], "--keep_first", str(lc.get("keep_first", 4)),
+              "--warmup", "1", "--profile_n", "0"]   # no extra profiled run inside the sweep
+    if task in LONG_DOC:
+        mode = lc.get("long_doc_mode", "generate")
+        base = [sys.executable, "eval_longbench_v2.py", *common,
+                "--max_len", str(cfg["long_doc_prompt_tokens"]), "--mode", mode]
+        if mode == "generate":
+            # VaSE's room for thinking and the answer, like scissorhands-kv; free text unless forced
+            base += ["--max_new_tokens", str(cfg["vase"]["long_doc_max_tokens"] - cfg["long_doc_prompt_tokens"])]
+            if not lc.get("force_answer", False):
+                base.append("--no_force")
+        if task == "planted":
+            base += ["--data_file", os.path.normpath(os.path.join(SH_DIR, cfg["scissorhands"]["planted_file"]))]
+        hours = HOURS_PER_QUESTION * nq * (0.1 if mode == "choice" else LENGTH_FACTOR[task])
+    else:
+        base = [sys.executable, "eval_math500.py", *common, "--data_file", task_file(task),
+                "--max_new_tokens", str(cfg["max_new_tokens"])]
+        hours = HOURS_PER_QUESTION * nq * LENGTH_FACTOR[task]
+    if cfg.get("n_examples"):
+        base += ["--limit", str(nq)]
+    if lc.get("cuda_graph"):
+        base.append("--cuda_graph")
+    hours *= model_factor(model)
+    jobs = []
+    for method in lc["methods"]:
+        budgets = ["full"] if method == "full" else [str(b) for b in cfg["budgets"]]
+        for b in budgets:
+            out = os.path.join(root, "lru", model_name(model), task, f"{method}_b{b}.jsonl")
+            cmd = base + ["--budget", "none" if b == "full" else b,
+                          "--policy", "recent" if method == "recent" else "lru", "--out", out]
+            if method == "lru_pq":
+                cmd += ["--pool", str(lc.get("pool", 7))]
+                if task in LONG_DOC:   # the question follows the document: score by what it attends to
+                    cmd += ["--question_share", str(lc.get("question_share", 0.5))]
+            jobs.append(Job(f"lru__{model_name(model)}__{task}__{method}__{b}", "lru", model, task, method, b,
+                            cmd, LRU_DIR, out, nq, hours, baseline=method == "full",
+                            settings={"cuda_graph": bool(lc.get("cuda_graph"))}))
     return jobs
 
 
@@ -283,6 +342,8 @@ def build_jobs(cfg):
                 jobs += vase_jobs(cfg, model, task)
             if "h2o" in cfg["harnesses"]:
                 jobs += h2o_jobs(cfg, model, task)
+            if "lru" in cfg["harnesses"]:
+                jobs += lru_jobs(cfg, model, task)
     ids = [j.id for j in jobs]
     assert len(ids) == len(set(ids)), "duplicate job ids"
     # Longest first, so the sweep doesn't end on one long job; the references first among equals.

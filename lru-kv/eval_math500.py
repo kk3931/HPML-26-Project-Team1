@@ -32,6 +32,10 @@ INSTRUCTION = "Please reason step by step, and put your final answer within \\bo
 
 def load_problems(path: str, per_level: int | None, levels, limit: int | None):
     rows = [json.loads(l) for l in Path(path).read_text(encoding="utf-8").splitlines() if l.strip()]
+    for i, r in enumerate(rows):       # VaSE's task file (the sweep's shared questions) has unique_id
+        r.setdefault("_id", r.get("unique_id") or f"math500-{i}")
+        r["level"] = int(r["level"]) if str(r.get("level", "")).isdigit() else r.get("level")
+        r.setdefault("subject", None)
     if levels:
         rows = [r for r in rows if r["level"] in levels]
     if per_level:
