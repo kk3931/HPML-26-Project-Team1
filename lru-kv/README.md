@@ -58,6 +58,9 @@ prints accuracy and J per correct answer.
 - Works on needle and LongBench v2 prompts (they have a `<text>` document). On
   MATH-500 only pooling applies.
 - Use fp16 on a T4 (the default); it has no bfloat16.
+- `CUDA_GRAPH=1` / `--cuda_graph` decodes from a captured CUDA graph on a
+  fixed-size cache (single prompts; lru, recent or full cache). Same tokens as
+  without it; it mainly speeds up long generations like MATH-500.
 - Time on a T4: about 45 min for one setting at 1/20, about 7.5 h for the full
   7-setting needle sweep.
 - On GCP, `deploy/` creates the VM, sets it up and runs the sweep; see

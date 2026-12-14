@@ -25,7 +25,7 @@ _MEAN_FIELDS = ("energy_prefill_j", "energy_decode_j", "energy_total_j",
 
 
 def load_model(name: str, revision: Optional[str], dtype: str, score_chunk: int,
-               attn_fp32: bool = False):
+               attn_fp32: bool = False, cuda_graph: bool = False):
     """Tokenizer, HF model, LRULM wrapper and the GPU memory the weights take (MB)."""
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -38,7 +38,8 @@ def load_model(name: str, revision: Optional[str], dtype: str, score_chunk: int,
     ).eval()
     weights_mb = (torch.cuda.memory_allocated() / 2 ** 20
                   if torch.cuda.is_available() else None)
-    return tok, model, LRULM(model, tok, score_chunk=score_chunk, attn_fp32=attn_fp32), weights_mb
+    return tok, model, LRULM(model, tok, score_chunk=score_chunk, attn_fp32=attn_fp32,
+                                   cuda_graph=cuda_graph), weights_mb
 
 
 def warmup(lm, ids, cfg, n: int, **gen_kwargs):

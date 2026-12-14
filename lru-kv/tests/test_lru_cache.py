@@ -292,3 +292,76 @@ def test_energy_meter_is_a_noop_without_gpu():
     if not torch.cuda.is_available():
         assert not m.enabled
         assert m.stop("prefill") is None
+
+
+# ------------------------------------------------------------- graphed decode
+# Off the GPU, cuda_graph=True runs the fixed-size decode path without capturing
+# a graph: the same kernels a graph would replay, so this checks the layout.
+
+@pytest.mark.parametrize("cfg", [
+    LRUConfig(budget=16, keep_first=2),
+    LRUConfig(budget=16, keep_first=2, pool=3),
+    LRUConfig(budget=12, policy="recent"),
+    LRUConfig(budget=64),                       # prompt shorter than the budget: pads fill in
+    LRUConfig(budget=None),                     # full cache
+])
+def test_static_decode_matches_eager(cfg):
+    model = tiny_model()
+    ids = torch.randint(0, 128, (1, 40))
+    want = LRULM(model, FakeTok()).generate(ids, cfg, max_new_tokens=30, prefill_chunk=8)
+    got = LRULM(model, FakeTok(), cuda_graph=True).generate(ids, cfg, max_new_tokens=30,
+                                                            prefill_chunk=8)
+    assert got[0] == want[0]                    # same tokens
+    assert got[1].new_tokens == want[1].new_tokens == 30
+    assert got[1].evicted == want[1].evicted
+    if want[1].evicted:
+        assert got[1].mean_staleness == pytest.approx(want[1].mean_staleness)
+        assert got[1].never_used_share == pytest.approx(want[1].never_used_share)
+        assert got[1].kept_by_position == want[1].kept_by_position
+
+
+def test_static_decode_keeps_the_same_tokens_as_eager():
+    """After every step the fixed-size cache holds exactly the eager cache's tokens."""
+    model = tiny_model()
+    ids = torch.randint(0, 128, (1, 40))
+    cfg = LRUConfig(budget=16, keep_first=2, pool=3)
+    eager, static = LRULM(model, FakeTok()), LRULM(model, FakeTok())
+    ce, cs = eager.new_cache(cfg), static.new_cache(cfg)
+    le = eager._forward(ids, 0, ce)
+    static._forward(ids, 0, cs)
+    cs.make_static(extra=20)
+    nxt = le.argmax(-1)
+    for p in range(40, 60):
+        pos = torch.tensor([[p]])
+        le = eager._forward(nxt.view(1, 1), 0, ce, positions=pos)
+        ls = static._forward(nxt.view(1, 1), 0, cs, positions=pos)
+        assert torch.allclose(le, ls, atol=1e-5)
+        for a, b in zip(ce.layers, cs.layers):
+            real = b.pos[..., :-1] >= 0          # last slot is the free one
+            assert torch.equal(b.pos[..., :-1][real].view(a.pos.shape), a.pos)
+        nxt = le.argmax(-1)
+
+
+def test_static_decode_falls_back_when_unsupported():
+    model = tiny_model()
+    lm = LRULM(model, FakeTok(), cuda_graph=True)
+    assert not lm._static_decode_ok(2, LRUConfig(budget=16))               # batch of 2
+    assert not lm._static_decode_ok(1, LRUConfig(budget=16, policy="random"))
+    assert not lm._static_decode_ok(1, LRUConfig(budget=16, evict_slack=8))
+    assert lm._static_decode_ok(1, LRUConfig(budget=16))
+    ids = torch.randint(0, 128, (1, 40))
+    texts, stats, _ = lm.generate_batch([ids, ids[:, :30]], LRUConfig(budget=16), max_new_tokens=5)
+    assert [s.new_tokens for s in stats] == [5, 5]
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+def test_cuda_graph_matches_eager_on_gpu():
+    model = tiny_model().cuda()
+    ids = torch.randint(0, 128, (1, 40))
+    for cfg in (LRUConfig(budget=16, keep_first=2, pool=3), LRUConfig(budget=None)):
+        want = LRULM(model, FakeTok()).generate(ids, cfg, max_new_tokens=30, prefill_chunk=8)
+        lm = LRULM(model, FakeTok(), cuda_graph=True)
+        got = lm.generate(ids, cfg, max_new_tokens=30, prefill_chunk=8)
+        again = lm.generate(ids, cfg, max_new_tokens=30, prefill_chunk=8)   # reuses the graph
+        assert got[0] == want[0] == again[0]
+        assert got[1].evicted == want[1].evicted == again[1].evicted
