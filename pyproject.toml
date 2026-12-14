@@ -73,6 +73,7 @@ requires-dist = ["torch", "einops"]
 # the folders (pytest's default import mode imports them by basename).
 testpaths = [
     "scissorhands-kv/tests",
+    "lru-kv/tests",
     "src/hpml_26_project_team1/eval/reasoning_tasks/tests",
     "tests",
 ]

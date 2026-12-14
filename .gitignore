@@ -21,3 +21,8 @@ src/hpml_26_project_team1/eval/reasoning_tasks/data/planted/
 
 # orchestrator sweep outputs
 sweep_results/
+
+# lru-kv local outputs
+lru-kv/results/
+lru-kv/results_vm/*/*.tgz
+wandb/
