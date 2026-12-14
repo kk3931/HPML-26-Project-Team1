@@ -10,6 +10,7 @@
 #   TASK=math PER_LEVEL=20 POLICIES="lru recent" BUDGETS="256 512" \
 #     ./deploy/run_sweep.sh                                MATH-500, 100 problems
 #   POOL=7 QSHARE=0.5 ... ./deploy/run_sweep.sh           span pooling + question-aware scoring
+#   CUDA_GRAPH=1 ... ./deploy/run_sweep.sh                 decode replayed from a CUDA graph
 #   EVICT_SLACK=1024 ... ./deploy/run_sweep.sh             batched eviction (cache grows 1024 past budget)
 #   LIMIT=10 ./deploy/run_sweep.sh                         smoke run, separate files
 #   MODE=choice ./deploy/run_sweep.sh                      old behaviour: no decode, faster
@@ -98,6 +99,11 @@ fi
 if [[ -n "${QSHARE:-}" && "${QSHARE}" != "0" ]]; then
   common+=(--question_share "$QSHARE")
   tag="${tag}_q${QSHARE}"
+fi
+# CUDA_GRAPH=1: decode from a captured CUDA graph (single prompts, lru/recent/full)
+if [[ "${CUDA_GRAPH:-}" == "1" ]]; then
+  common+=(--cuda_graph)
+  tag="${tag}_graph"
 fi
 # EVICT_SLACK=N: batched eviction, the cache grows N tokens past the budget before a cut
 if [[ -n "${EVICT_SLACK:-}" && "${EVICT_SLACK}" != "0" ]]; then

@@ -96,6 +96,9 @@ class LRUCache:
         self._evicted = None     # (b,) evicted real tokens
         self._stale = None       # (b,) summed steps since last use at eviction
         self._never = None       # (b,) evicted tokens never used after arrival
+        # fixed-size layout for graphed decode (see make_static)
+        self.static = False
+        self._write: Optional[torch.Tensor] = None   # (1,) slot the next token goes to
 
     # ---------------------------------------------------------------- write
     def append(self, i: int, k: torch.Tensor, v: torch.Tensor, positions: torch.Tensor):
@@ -130,7 +133,7 @@ class LRUCache:
     def touch(self, i: int, used_at: torch.Tensor):
         """Record newest query position that used each token. used_at: (b, Hkv, n), -1 = unused."""
         st = self.layers[i]
-        st.last_used = torch.maximum(st.last_used, used_at)
+        torch.maximum(st.last_used, used_at, out=st.last_used)   # in place: graph-safe
 
     # ---------------------------------------------------------------- evict
     def maybe_evict(self, i: int, current_pos: Union[int, torch.Tensor]):
@@ -300,6 +303,121 @@ class LRUCache:
             self._row_budget = [self._row_budget[r] for r in keep]
             self._bmin, self._bmax = min(self._row_budget), max(self._row_budget)
             self._row_budget_t = None
+
+    # ---------------------------------------------------------- static decode
+    # CUDA graphs replay a fixed sequence of kernels on fixed tensors, so for
+    # graphed decode the cache switches to buffers that never change size:
+    #
+    #   with a budget: budget + 1 slots. Kept tokens sit in temporal order at the
+    #     right, empty slots (position -1) at the left, and the last slot takes
+    #     the incoming token. After attention, each head drops its lowest-scoring
+    #     slot and shifts the rest left: the same token the eager path evicts.
+    #   full cache: room for every token; new tokens go to a moving cursor.
+    #
+    # Every update is in place, so a captured graph sees the new values.
+
+    def make_static(self, extra: int, round_to: int = 256):
+        """Switch to the fixed-size layout. extra: tokens decode may add (full cache)."""
+        if self.cfg.evict_slack or self._row_budget is not None or self.cfg.policy == "random":
+            raise ValueError("static decode needs one shared budget, no evict_slack, "
+                             "and policy lru or recent")
+        st0 = self.layers[0]
+        b, hkv, n, d = st0.k.shape
+        dev = st0.k.device
+        if self._bmax is not None:
+            if n > self._bmax:
+                raise ValueError(f"cache holds {n} slots, more than the budget {self._bmax}")
+            S, start = self._bmax + 1, self._bmax - n     # tokens end just before the last slot
+            write = S - 1
+        else:
+            S = -(-(n + extra) // round_to) * round_to
+            start, write = 0, n
+        for st in self.layers:
+            k = st.k.new_zeros(b, hkv, S, d)
+            v = st.v.new_zeros(b, hkv, S, d)
+            pos = torch.full((b, hkv, S), -1, dtype=st.pos.dtype, device=dev)
+            lu = torch.full((b, hkv, S), -1.0, device=dev)
+            k[:, :, start:start + n] = st.k
+            v[:, :, start:start + n] = st.v
+            pos[:, :, start:start + n] = st.pos
+            lu[:, :, start:start + n] = st.last_used
+            st.k, st.v, st.pos, st.last_used = k, v, pos, lu
+        self._ensure_stats(b, dev)
+        self._write = torch.tensor([write], device=dev)
+        self.peak_tokens = max(self.peak_tokens, S)
+        self.static = True
+
+    def static_key(self) -> tuple:
+        """What a graph captured for this cache depends on."""
+        st = self.layers[0]
+        return (tuple(st.k.shape), self._bmax, self.cfg.policy, self.cfg.pool,
+                self.cfg.keep_first)
+
+    @torch.no_grad()
+    def copy_from(self, src: "LRUCache"):
+        """Load another static cache with the same layout into this one, in place."""
+        for st, s in zip(self.layers, src.layers):
+            st.k.copy_(s.k)
+            st.v.copy_(s.v)
+            st.pos.copy_(s.pos)
+            st.last_used.copy_(s.last_used)
+        self._evicted.copy_(src._evicted)
+        self._stale.copy_(src._stale)
+        self._never.copy_(src._never)
+        self._write.copy_(src._write)
+        self.peak_tokens = src.peak_tokens
+        self.peak_bytes = src.peak_bytes
+        self.evict_s = src.evict_s
+
+    def static_append(self, i: int, k: torch.Tensor, v: torch.Tensor, positions: torch.Tensor):
+        """Write one new token per row, (b, Hkv, 1, d) at positions (b, 1), into the write slot."""
+        st = self.layers[i]
+        b, hkv, _, d = k.shape
+        slot = self._write.view(1, 1, 1).expand(b, hkv, 1)
+        st.k.scatter_(2, slot.unsqueeze(-1).expand(b, hkv, 1, d), k)
+        st.v.scatter_(2, slot.unsqueeze(-1).expand(b, hkv, 1, d), v)
+        p = positions.view(b, 1, 1).expand(b, hkv, 1)
+        st.pos.scatter_(2, slot, p)
+        st.last_used.scatter_(2, slot, p.float())
+        return st.k, st.v
+
+    @torch.no_grad()
+    def static_evict(self, i: int, current_pos: torch.Tensor):
+        """Drop each head's lowest-scoring slot and shift the rest left (budget only)."""
+        if self._bmax is None:
+            return
+        st = self.layers[i]
+        b, hkv, S, d = st.k.shape
+        scores = self._scores(st)
+        if self.cfg.keep_first:
+            sink = (st.pos >= 0) & (st.pos < self.cfg.keep_first)
+            scores = scores.masked_fill(sink, self._HIGH)
+        drop = scores.argmin(dim=-1, keepdim=True)                # (b, hkv, 1); pads first
+
+        # statistics for the dropped slot, if it held a real token
+        pos_d = st.pos.gather(-1, drop)
+        lu_d = st.last_used.gather(-1, drop)
+        real = (pos_d >= 0).float()
+        cur = current_pos.to(st.k.device).float().view(b, 1, 1)
+        self._evicted += real.sum(dim=(1, 2))
+        self._stale += ((cur - lu_d) * real).sum(dim=(1, 2))
+        self._never += ((lu_d == pos_d.float()).float() * real).sum(dim=(1, 2))
+
+        # slot j takes slot j (left of the dropped one) or j + 1 (right of it)
+        j = torch.arange(S - 1, device=st.k.device).view(1, 1, S - 1)
+        src = j + (j >= drop).long()
+        gk = src.unsqueeze(-1).expand(b, hkv, S - 1, d)
+        st.k[:, :, :S - 1] = st.k.gather(2, gk)
+        st.v[:, :, :S - 1] = st.v.gather(2, gk)
+        st.pos[:, :, :S - 1] = st.pos.gather(2, src)
+        st.last_used[:, :, :S - 1] = st.last_used.gather(2, src)
+        st.pos[:, :, S - 1] = -1                 # the last slot is free again
+        st.last_used[:, :, S - 1] = -1.0
+
+    def static_advance(self):
+        """After a decode step: the full cache moves its write cursor on."""
+        if self._bmax is None:
+            self._write.add_(1)
 
     # ---------------------------------------------------------------- stats
     def kv_tokens(self) -> List[int]:

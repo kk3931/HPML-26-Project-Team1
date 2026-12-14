@@ -8,11 +8,13 @@ between releases. Works with Llama 2/3, Qwen2/2.5, Qwen3 and Mistral.
 from __future__ import annotations
 
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import List, Optional
 
 import torch
 
+from . import profiling
 from .cache import LRUCache, LRUConfig
 from .profiling import region
 
@@ -53,7 +55,8 @@ class GenStats:
 
 
 class LRULM:
-    def __init__(self, model, tokenizer, score_chunk: int = 128, attn_fp32: bool = False):
+    def __init__(self, model, tokenizer, score_chunk: int = 128, attn_fp32: bool = False,
+                 cuda_graph: bool = False):
         self.model = model
         self.tok = tokenizer
         self.base = model.model
@@ -62,6 +65,12 @@ class LRULM:
         # cores, no fp32 copy of the cache per layer); softmax and the LRU "used"
         # test stay fp32. attn_fp32=True restores the all-fp32 path to compare.
         self.attn_fp32 = attn_fp32
+        # Decode on a fixed-size cache, one step captured as a CUDA graph and
+        # replayed (one launch per token instead of hundreds). Single-row runs
+        # with policy lru or recent and no evict_slack; others decode as before.
+        # Off the GPU the fixed-size path runs without a graph (for tests).
+        self.cuda_graph = cuda_graph
+        self._graphs: "OrderedDict[tuple, _DecodeStep]" = OrderedDict()
         cfg = model.config
         self.num_layers = cfg.num_hidden_layers
         self.H = cfg.num_attention_heads
@@ -156,7 +165,10 @@ class LRULM:
                     capture.append(q)
 
             with region(f"{ph}/kv_append"):
-                k_all, v_all = cache.append(i, k, v, positions)
+                if cache.static:
+                    k_all, v_all = cache.static_append(i, k, v, positions)
+                else:
+                    k_all, v_all = cache.append(i, k, v, positions)
             out, used_at = self._attend(q, k_all, v_all, cache.positions(i), positions)
             with region(f"{ph}/lru_track"):
                 cache.touch(i, used_at)
@@ -164,12 +176,17 @@ class LRULM:
                 with region(f"{ph}/q_score"):
                     cache.protect(i, self._question_mass(i, cache), current)
             with region(f"{ph}/evict"):
-                cache.maybe_evict(i, current_pos=current)
+                if cache.static:
+                    cache.static_evict(i, current)
+                else:
+                    cache.maybe_evict(i, current_pos=current)
 
             with region(f"{ph}/out_mlp"):
                 x = x + attn.o_proj(out.transpose(1, 2).reshape(b, L, self.H * self.d))
                 x = x + layer.mlp(layer.post_attention_layernorm(x))
 
+        if cache.static:
+            cache.static_advance()
         if take is None:
             x = x[:, -1:]
         else:
@@ -212,6 +229,54 @@ class LRULM:
         self._forward(ids, 0, self.new_cache(LRUConfig(budget=None)), positions=pos, capture=cap)
         self._phase = phase
         self._qq, self._qq_pos = cap, pos
+
+    # ---------------------------------------------------------- graphed decode
+    def _static_decode_ok(self, B: int, cfg: LRUConfig) -> bool:
+        return (self.cuda_graph and B == 1 and cfg.policy in ("lru", "recent")
+                and not cfg.evict_slack and not isinstance(cfg.budget, (list, tuple))
+                and not profiling.ENABLED)       # profiled runs stay eager, region by region
+
+    @torch.no_grad()
+    def _decode_static(self, cache: LRUCache, logits, n: int, max_new: int, stop_set, on_step):
+        """Greedy decode of one row on the fixed-size cache.
+
+        Picks the same tokens as the eager loop. On the GPU each step is a CUDA
+        graph replay; graphs are kept per cache layout and reused across prompts.
+        Returns (token ids, stopped, row stats, the cache the decode ended in).
+        """
+        cache.make_static(extra=max_new + 1)
+        on_gpu = self.device.type == "cuda"
+        key = cache.static_key()
+        step = self._graphs.get(key) if on_gpu else None
+        if step is None:
+            step = _DecodeStep(self, cache, graph=on_gpu)
+            if on_gpu:
+                self._graphs[key] = step
+                while len(self._graphs) > 4:              # bound the graphs' memory
+                    self._graphs.popitem(last=False)
+        else:
+            step.cache.copy_from(cache)                  # this prompt into the graph's buffers
+            self._graphs.move_to_end(key)
+        step.pos.fill_(n)
+
+        out: List[int] = []
+        stopped = False
+        nxt = logits.argmax(-1)
+        while True:
+            t = int(nxt.item())                          # the one sync per step
+            if t in stop_set:
+                stopped = True
+                break
+            if len(out) >= max_new:
+                break
+            out.append(t)
+            step.ids.copy_(nxt.view(1, 1))
+            logits = step.run()
+            step.pos.add_(1)
+            nxt = logits.argmax(-1)
+            if on_step:
+                on_step()
+        return out, stopped, step.cache.row_stats(0, n + len(out)), step.cache
 
     def _pad_id(self) -> int:
         pad = getattr(self.tok, "pad_token_id", None)
@@ -341,32 +406,38 @@ class LRULM:
         self._phase = "decode"
         if on_step:                                    # profiler hook: prefill done
             on_step()
-        with region("decode"):
-            for step in range(max_new_tokens + 1):
-                nxt = logits.argmax(-1)
-                nxt_list = nxt.tolist()                # the one sync per step
-                keep = []
-                for j, r in enumerate(active):
-                    t = nxt_list[j]
-                    stopped[r] = t in stop_set
-                    if stopped[r] or len(out_ids[r]) >= max_new_tokens:
-                        # row finished: read its stats before it leaves the batch
-                        row_info[r] = cache.row_stats(j, lens[r] + len(out_ids[r]))
-                    else:
-                        out_ids[r].append(t)
-                        keep.append(j)
-                if not keep:
-                    break
-                if len(keep) < len(active):
-                    sel = torch.tensor(keep, device=self.device)
-                    cache.select_rows(sel)
-                    nxt, next_pos = nxt[sel], next_pos[sel]
-                    active = [active[j] for j in keep]
-                logits = self._forward(nxt.view(-1, 1), 0, cache,
-                                       positions=next_pos.view(-1, 1))
-                next_pos = next_pos + 1
-                if on_step:                            # profiler hook: one decode step done
-                    on_step()
+        if self._static_decode_ok(B, cfg):
+            # one row on a fixed-size cache, replayed from a CUDA graph
+            with region("decode"):
+                out_ids[0], stopped[0], row_info[0], cache = self._decode_static(
+                    cache, logits, lens[0], max_new_tokens, stop_set, on_step)
+        else:
+            with region("decode"):
+                for step in range(max_new_tokens + 1):
+                    nxt = logits.argmax(-1)
+                    nxt_list = nxt.tolist()                # the one sync per step
+                    keep = []
+                    for j, r in enumerate(active):
+                        t = nxt_list[j]
+                        stopped[r] = t in stop_set
+                        if stopped[r] or len(out_ids[r]) >= max_new_tokens:
+                            # row finished: read its stats before it leaves the batch
+                            row_info[r] = cache.row_stats(j, lens[r] + len(out_ids[r]))
+                        else:
+                            out_ids[r].append(t)
+                            keep.append(j)
+                    if not keep:
+                        break
+                    if len(keep) < len(active):
+                        sel = torch.tensor(keep, device=self.device)
+                        cache.select_rows(sel)
+                        nxt, next_pos = nxt[sel], next_pos[sel]
+                        active = [active[j] for j in keep]
+                    logits = self._forward(nxt.view(-1, 1), 0, cache,
+                                           positions=next_pos.view(-1, 1))
+                    next_pos = next_pos + 1
+                    if on_step:                            # profiler hook: one decode step done
+                        on_step()
         self._phase = "prefill"
         if self.device.type == "cuda":
             torch.cuda.synchronize()
@@ -412,3 +483,50 @@ class LRULM:
                 tokens = st.prompt_tokens + st.new_tokens
                 if tokens and st.batch_size == 1:
                     st.energy_per_token_j = st.energy_total_j / tokens
+
+
+class _DecodeStep:
+    """One decode step on a static cache, fed through fixed input tensors.
+
+    With graph=True the step is captured once as a CUDA graph and replayed;
+    otherwise it simply runs (CPU tests).
+    """
+
+    def __init__(self, lm: LRULM, cache: LRUCache, graph: bool):
+        self.lm, self.cache = lm, cache
+        self.ids = torch.zeros((1, 1), dtype=torch.long, device=lm.device)
+        self.pos = torch.zeros((1, 1), dtype=torch.long, device=lm.device)
+        self.graph = None
+        self.logits = None
+        if graph:
+            self._capture()
+
+    def _state(self) -> List[torch.Tensor]:
+        c = self.cache
+        out = [c._evicted, c._stale, c._never, c._write]
+        for st in c.layers:
+            out += [st.k, st.v, st.pos, st.last_used]
+        return out
+
+    @torch.no_grad()
+    def _capture(self):
+        # warm-up runs on a side stream (CUDA graph rule) change the cache, so
+        # save its state first and put it back before capturing
+        saved = [t.clone() for t in self._state()]
+        side = torch.cuda.Stream()
+        side.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(side):
+            for _ in range(2):
+                self.lm._forward(self.ids, 0, self.cache, positions=self.pos)
+        torch.cuda.current_stream().wait_stream(side)
+        for t, v in zip(self._state(), saved):
+            t.copy_(v)
+        self.graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(self.graph):
+            self.logits = self.lm._forward(self.ids, 0, self.cache, positions=self.pos)
+
+    def run(self) -> torch.Tensor:
+        if self.graph is None:
+            return self.lm._forward(self.ids, 0, self.cache, positions=self.pos)
+        self.graph.replay()
+        return self.logits

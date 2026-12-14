@@ -77,6 +77,11 @@ def main():
                    help="decode steps traced in the profiled run (more = more memory)")
     p.add_argument("--profile_skip_full", type=int, default=256,
                    help="full cache: decode steps before the traced window")
+    p.add_argument("--cuda_graph", action="store_true",
+                   help="decode from a captured CUDA graph on a fixed-size cache "
+                        "(single prompts, policy lru or recent)")
+    p.add_argument("--pool", type=int, default=0,
+                   help="span pooling: max-pool LRU scores over this many neighbouring tokens (odd; 0 = off)")
     p.add_argument("--attn_fp32", action="store_true",
                    help="attention matmuls in fp32 (the old path); default is the model dtype")
     p.add_argument("--evict_slack", type=int, default=0,
@@ -93,11 +98,11 @@ def main():
 
     tok, model, lm, weights_mb = harness.load_model(
         args.model, args.model_revision, args.dtype, args.score_chunk,
-        attn_fp32=args.attn_fp32)
+        attn_fp32=args.attn_fp32, cuda_graph=args.cuda_graph)
     stops = stop_token_ids(tok)
     budget = None if args.budget == "none" else int(args.budget)
     cfg = LRUConfig(budget=budget, keep_first=args.keep_first, policy=args.policy,
-                    evict_slack=args.evict_slack)
+                    evict_slack=args.evict_slack, pool=args.pool)
 
     meter = EnergyMeter(enabled=not args.no_energy, idle_seconds=args.energy_idle_s)
     if meter.enabled:
@@ -112,7 +117,7 @@ def main():
         "closed_book": False, "per_level": args.per_level,
         "warmup": args.warmup, "repeat": args.repeat, "weights_mb": weights_mb,
         "attn_precision": "fp32" if args.attn_fp32 else args.dtype,
-        "evict_slack": args.evict_slack,
+        "evict_slack": args.evict_slack, "pool": args.pool, "cuda_graph": args.cuda_graph,
         "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
         "git_sha": git_sha(),
     }
