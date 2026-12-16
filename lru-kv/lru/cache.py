@@ -80,6 +80,9 @@ class LRUCache:
         self.num_kv_heads = num_kv_heads
         self.groups = num_heads // num_kv_heads
         self.head_dim = head_dim
+        # only LRU with a budget reads last_used; the full cache and the reference
+        # policies must not pay (time, energy) for tracking it
+        self.tracks_use = cfg.policy == "lru" and cfg.budget is not None
         self.layers = [_Layer() for _ in range(num_layers)]
         self.peak_tokens = 0     # most slots any head held at once
         self.peak_bytes = 0
@@ -444,8 +447,9 @@ class LRUCache:
             never = float(self._never[row])
         out = {
             "evicted": int(round(ev)),
-            "mean_staleness": (stale / ev) if ev else None,
-            "never_used_share": (never / ev) if ev else None,
+            # without tracking, last_used is just the arrival step: not a statistic
+            "mean_staleness": (stale / ev) if ev and self.tracks_use else None,
+            "never_used_share": (never / ev) if ev and self.tracks_use else None,
             "kept_by_position": None,
         }
         if ev and total > 0:
@@ -466,11 +470,11 @@ class LRUCache:
 
     def mean_staleness(self) -> Optional[float]:
         n = self.evicted()
-        return float(self._stale.sum()) / n if n else None
+        return float(self._stale.sum()) / n if n and self.tracks_use else None
 
     def never_used_share(self) -> Optional[float]:
         n = self.evicted()
-        return float(self._never.sum()) / n if n else None
+        return float(self._never.sum()) / n if n and self.tracks_use else None
 
     def kept_by_position(self, total: int, bins: int = 10) -> Optional[List[float]]:
         """Share of tokens still cached in each tenth of the sequence (row 0)."""

@@ -609,6 +609,70 @@
    "j_per_correct_vs_full": 0.8411
   },
   {
+   "run": "needle_fixed",
+   "run_label": "Needle, fixed baseline, pooling + question scoring",
+   "task": "needle",
+   "setting": "full",
+   "setting_label": "Full cache",
+   "policy": "full",
+   "order": 0,
+   "accuracy": 1.0,
+   "accuracy_ci95": 0.0,
+   "j_per_correct": 1781.3,
+   "j_per_answer": 1781.3,
+   "prompts": 120,
+   "decode_tok_s": 13.14,
+   "j_per_correct_vs_full": 1.0
+  },
+  {
+   "run": "needle_fixed",
+   "run_label": "Needle, fixed baseline, pooling + question scoring",
+   "task": "needle",
+   "setting": "lru_r20",
+   "setting_label": "LRU 1/20",
+   "policy": "lru",
+   "order": 4,
+   "accuracy": 0.9917,
+   "accuracy_ci95": 0.0163,
+   "j_per_correct": 791.0,
+   "j_per_answer": 784.4,
+   "prompts": 120,
+   "decode_tok_s": 7.3,
+   "j_per_correct_vs_full": 0.4441
+  },
+  {
+   "run": "needle_fixed_pool",
+   "run_label": "Needle, pooling only",
+   "task": "needle",
+   "setting": "lru_r20",
+   "setting_label": "LRU 1/20",
+   "policy": "lru",
+   "order": 4,
+   "accuracy": 0.4083,
+   "accuracy_ci95": 0.0879,
+   "j_per_correct": 1752.1,
+   "j_per_answer": 715.5,
+   "prompts": 120,
+   "decode_tok_s": 7.32,
+   "j_per_correct_vs_full": 0.9836
+  },
+  {
+   "run": "needle_fixed_question",
+   "run_label": "Needle, question scoring only",
+   "task": "needle",
+   "setting": "lru_r20",
+   "setting_label": "LRU 1/20",
+   "policy": "lru",
+   "order": 4,
+   "accuracy": 1.0,
+   "accuracy_ci95": 0.0,
+   "j_per_correct": 784.8,
+   "j_per_answer": 784.8,
+   "prompts": 120,
+   "decode_tok_s": 7.62,
+   "j_per_correct_vs_full": 0.4406
+  },
+  {
    "run": "math500",
    "run_label": "MATH-500, Dec 5 (before sync fix)",
    "task": "math",
@@ -767,18 +831,66 @@
    "prompts": 100,
    "decode_tok_s": 9.33,
    "j_per_correct_vs_full": 1.52
+  },
+  {
+   "run": "math500_graph",
+   "run_label": "MATH-500, CUDA graph + pooling, fixed baseline",
+   "task": "math",
+   "setting": "full",
+   "setting_label": "Full cache",
+   "policy": "full",
+   "order": 0,
+   "accuracy": 0.79,
+   "accuracy_ci95": 0.0798,
+   "j_per_correct": 1573.4,
+   "j_per_answer": 1243.0,
+   "prompts": 100,
+   "decode_tok_s": 28.62,
+   "j_per_correct_vs_full": 1.0
+  },
+  {
+   "run": "math500_graph",
+   "run_label": "MATH-500, CUDA graph + pooling, fixed baseline",
+   "task": "math",
+   "setting": "lru_b512",
+   "setting_label": "LRU 512",
+   "policy": "lru",
+   "order": 8,
+   "accuracy": 0.74,
+   "accuracy_ci95": 0.086,
+   "j_per_correct": 1931.2,
+   "j_per_answer": 1429.1,
+   "prompts": 100,
+   "decode_tok_s": 25.65,
+   "j_per_correct_vs_full": 1.2274
+  },
+  {
+   "run": "math500_graph",
+   "run_label": "MATH-500, CUDA graph + pooling, fixed baseline",
+   "task": "math",
+   "setting": "lru_b256",
+   "setting_label": "LRU 256",
+   "policy": "lru",
+   "order": 9,
+   "accuracy": 0.63,
+   "accuracy_ci95": 0.0946,
+   "j_per_correct": 2245.3,
+   "j_per_answer": 1414.5,
+   "prompts": 100,
+   "decode_tok_s": 25.27,
+   "j_per_correct_vs_full": 1.427
   }
  ],
  "meta": [
   {
    "label": "make_runs_summary.py",
-   "value": "\"\"\"Collect accuracy and energy per correct answer from every finished run into\none JSON file, results_vm/runs_summary.json, for the comparison dashboard.\n\n    uv run python lru-kv/make_runs_summary.py\n\"\"\"\n\nfrom __future__ import annotations\n\nimport json\nfrom pathlib import Path\n\nfrom summarize import summarize\n\nHERE = Path(__file__).parent\nRUNS = [\n    (\"needle_nov\", \"Needle, Nov (question last)\", \"needle\",\n     \"results_vm/needle_t4_full-sweep/results\", \"_gen128_planted_v1_sink4.jsonl\"),\n    (\"needle_syncfix\", \"Needle, sync fix (question last)\", \"needle\",\n     \"results_vm/needle_t4_baseline-syncfix/results\", \"_gen128_planted_v1_sink4.jsonl\"),\n    (\"needle_qfirst\", \"Needle, question first (batched)\", \"needle\",\n     \"results_vm/needle_t4_qfirst-batched/results\", \"_gen128_planted_v1_sink4_qfirst_bs32.jsonl\"),\n    (\"needle_fp16attn\", \"Needle, fp16 attention (question last)\", \"needle\",\n     \"results_vm/needle_t4_fp16attn/results\", \"_gen128_planted_v1_sink4.jsonl\"),\n    (\"needle_poolq\", \"Needle, span pooling + question scoring\", \"needle\",\n     \"results_vm/needle_t4_pool7-q0.5/results\", \"_gen128_planted_v1_sink4_pool7_q0.5.jsonl\"),\n    (\"math500\", \"MATH-500, Dec 5 (before sync fix)\", \"math\",\n     \"results_vm/math500_t4_lru-vs-recent/results\", \"_math500_pl20_gen2048_sink4.jsonl\"),\n    (\"math500_syncfix\", \"MATH-500, sync fix\", \"math\",\n     \"results_vm/math500_t4_syncfix/results\", \"_math500_pl20_gen2048_sink4.jsonl\"),\n]\nORDER = [\"full\", \"closedbook\", \"lru_r2\", \"lru_r5\", \"lru_r20\", \"recent_r2\", \"recent_r5\",\n         \"recent_r20\", \"lru_b512\", \"lru_b256\", \"recent_b512\", \"recent_b256\"]\nLABEL = {\"full\": \"Full cache\", \"closedbook\": \"Closed book\",\n         \"lru_r2\": \"LRU 1/2\", \"lru_r5\": \"LRU 1/5\", \"lru_r20\": \"LRU 1/20\",\n         \"recent_r2\": \"Recent 1/2\", \"recent_r5\": \"Recent 1/5\", \"recent_r20\": \"Recent 1/20\",\n         \"lru_b512\": \"LRU 512\", \"lru_b256\": \"LRU 256\",\n         \"recent_b512\": \"Recent 512\", \"recent_b256\": \"Recent 256\"}\n\nrows = []\nfor run, run_label, task, folder, suffix in RUNS:\n    for f in (HERE / folder).glob(\"*\" + suffix):\n        s = summarize(f)\n        setting = s[\"setting\"]\n        policy = setting.split(\"_\")[0]\n        rows.append({\n            \"run\": run, \"run_label\": run_label, \"task\": task,\n            \"setting\": setting, \"setting_label\": LABEL.get(setting, setting),\n            \"policy\": {\"full\": \"full\", \"closedbook\": \"closed book\"}.get(policy, policy),\n            \"order\": ORDER.index(setting) if setting in ORDER else 99,\n            \"accuracy\": round(s[\"acc\"], 4),\n            \"accuracy_ci95\": round(s[\"acc_ci95\"], 4),\n            \"j_per_correct\": round(s[\"J/correct\"], 1) if s[\"J/correct\"] else None,\n            \"j_per_answer\": round(s[\"J/ans\"], 1),\n            \"prompts\": s[\"n\"],\n            \"decode_tok_s\": round(s[\"tok/s\"], 2) if s[\"tok/s\"] else None,\n        })\nrows.sort(key=lambda r: ([x[0] for x in RUNS].index(r[\"run\"]), r[\"order\"]))\n\n# energy per correct answer relative to the same run's full cache: cancels the\n# few-percent power differences between the T4 machines different runs got\nfull = {r[\"run\"]: r[\"j_per_correct\"] for r in rows if r[\"setting\"] == \"full\"}\nfor r in rows:\n    base = full.get(r[\"run\"])\n    r[\"j_per_correct_vs_full\"] = (round(r[\"j_per_correct\"] / base, 4)\n                                  if base and r[\"j_per_correct\"] else None)\n\ncode = Path(__file__).read_text(encoding=\"utf-8\")\nout = {\"rows\": rows, \"meta\": [\n    {\"label\": \"make_runs_summary.py\", \"value\": code, \"type\": \"code\", \"lang\": \"python\"},\n    {\"label\": \"Input\", \"value\": \", \".join(r[3] for r in RUNS)},\n]}\npath = HERE / \"results_vm\" / \"runs_summary.json\"\npath.write_text(json.dumps(out, indent=1), encoding=\"utf-8\")\nprint(f\"{len(rows)} rows -> {path}\")\n",
+   "value": "\"\"\"Collect accuracy and energy per correct answer from every finished run into\none JSON file, results_vm/runs_summary.json, for the comparison dashboard.\n\n    uv run python lru-kv/make_runs_summary.py\n\"\"\"\n\nfrom __future__ import annotations\n\nimport json\nfrom pathlib import Path\n\nfrom summarize import summarize\n\nHERE = Path(__file__).parent\nRUNS = [\n    (\"needle_nov\", \"Needle, Nov (question last)\", \"needle\",\n     \"results_vm/needle_t4_full-sweep/results\", \"_gen128_planted_v1_sink4.jsonl\"),\n    (\"needle_syncfix\", \"Needle, sync fix (question last)\", \"needle\",\n     \"results_vm/needle_t4_baseline-syncfix/results\", \"_gen128_planted_v1_sink4.jsonl\"),\n    (\"needle_qfirst\", \"Needle, question first (batched)\", \"needle\",\n     \"results_vm/needle_t4_qfirst-batched/results\", \"_gen128_planted_v1_sink4_qfirst_bs32.jsonl\"),\n    (\"needle_fp16attn\", \"Needle, fp16 attention (question last)\", \"needle\",\n     \"results_vm/needle_t4_fp16attn/results\", \"_gen128_planted_v1_sink4.jsonl\"),\n    (\"needle_poolq\", \"Needle, span pooling + question scoring\", \"needle\",\n     \"results_vm/needle_t4_pool7-q0.5/results\", \"_gen128_planted_v1_sink4_pool7_q0.5.jsonl\"),\n    (\"needle_fixed\", \"Needle, fixed baseline, pooling + question scoring\", \"needle\",\n     \"results_vm/needle_t4_fixed-baseline/results\", \"_gen128_planted_v1_sink4_pool7_q0.5.jsonl\"),\n    (\"needle_fixed_pool\", \"Needle, pooling only\", \"needle\",\n     \"results_vm/needle_t4_fixed-baseline/results\", \"_gen128_planted_v1_sink4_pool7.jsonl\"),\n    (\"needle_fixed_question\", \"Needle, question scoring only\", \"needle\",\n     \"results_vm/needle_t4_fixed-baseline/results\", \"_gen128_planted_v1_sink4_q0.5.jsonl\"),\n    (\"math500\", \"MATH-500, Dec 5 (before sync fix)\", \"math\",\n     \"results_vm/math500_t4_lru-vs-recent/results\", \"_math500_pl20_gen2048_sink4.jsonl\"),\n    (\"math500_syncfix\", \"MATH-500, sync fix\", \"math\",\n     \"results_vm/math500_t4_syncfix/results\", \"_math500_pl20_gen2048_sink4.jsonl\"),\n    (\"math500_graph\", \"MATH-500, CUDA graph + pooling, fixed baseline\", \"math\",\n     \"results_vm/math500_t4_pool7-cudagraph/results\",\n     \"_math500_pl20_gen2048_sink4_pool7_graph.jsonl\"),\n]\nORDER = [\"full\", \"closedbook\", \"lru_r2\", \"lru_r5\", \"lru_r20\", \"recent_r2\", \"recent_r5\",\n         \"recent_r20\", \"lru_b512\", \"lru_b256\", \"recent_b512\", \"recent_b256\"]\nLABEL = {\"full\": \"Full cache\", \"closedbook\": \"Closed book\",\n         \"lru_r2\": \"LRU 1/2\", \"lru_r5\": \"LRU 1/5\", \"lru_r20\": \"LRU 1/20\",\n         \"recent_r2\": \"Recent 1/2\", \"recent_r5\": \"Recent 1/5\", \"recent_r20\": \"Recent 1/20\",\n         \"lru_b512\": \"LRU 512\", \"lru_b256\": \"LRU 256\",\n         \"recent_b512\": \"Recent 512\", \"recent_b256\": \"Recent 256\"}\n\nrows = []\nfor run, run_label, task, folder, suffix in RUNS:\n    for f in (HERE / folder).glob(\"*\" + suffix):\n        s = summarize(f)\n        setting = s[\"setting\"]\n        policy = setting.split(\"_\")[0]\n        rows.append({\n            \"run\": run, \"run_label\": run_label, \"task\": task,\n            \"setting\": setting, \"setting_label\": LABEL.get(setting, setting),\n            \"policy\": {\"full\": \"full\", \"closedbook\": \"closed book\"}.get(policy, policy),\n            \"order\": ORDER.index(setting) if setting in ORDER else 99,\n            \"accuracy\": round(s[\"acc\"], 4),\n            \"accuracy_ci95\": round(s[\"acc_ci95\"], 4),\n            \"j_per_correct\": round(s[\"J/correct\"], 1) if s[\"J/correct\"] else None,\n            \"j_per_answer\": round(s[\"J/ans\"], 1),\n            \"prompts\": s[\"n\"],\n            \"decode_tok_s\": round(s[\"tok/s\"], 2) if s[\"tok/s\"] else None,\n        })\nrows.sort(key=lambda r: ([x[0] for x in RUNS].index(r[\"run\"]), r[\"order\"]))\n\n# energy per correct answer relative to the same run's full cache: cancels the\n# few-percent power differences between the T4 machines different runs got\nfull = {r[\"run\"]: r[\"j_per_correct\"] for r in rows if r[\"setting\"] == \"full\"}\n# the one-option runs share the full-cache run of the same sweep\nfor run in (\"needle_fixed_pool\", \"needle_fixed_question\"):\n    full[run] = full[\"needle_fixed\"]\nfor r in rows:\n    base = full.get(r[\"run\"])\n    r[\"j_per_correct_vs_full\"] = (round(r[\"j_per_correct\"] / base, 4)\n                                  if base and r[\"j_per_correct\"] else None)\n\ncode = Path(__file__).read_text(encoding=\"utf-8\")\nout = {\"rows\": rows, \"meta\": [\n    {\"label\": \"make_runs_summary.py\", \"value\": code, \"type\": \"code\", \"lang\": \"python\"},\n    {\"label\": \"Input\", \"value\": \", \".join(r[3] for r in RUNS)},\n]}\npath = HERE / \"results_vm\" / \"runs_summary.json\"\npath.write_text(json.dumps(out, indent=1), encoding=\"utf-8\")\nprint(f\"{len(rows)} rows -> {path}\")\n",
    "type": "code",
    "lang": "python"
   },
   {
    "label": "Input",
-   "value": "results_vm/needle_t4_full-sweep/results, results_vm/needle_t4_baseline-syncfix/results, results_vm/needle_t4_qfirst-batched/results, results_vm/needle_t4_fp16attn/results, results_vm/needle_t4_pool7-q0.5/results, results_vm/math500_t4_lru-vs-recent/results, results_vm/math500_t4_syncfix/results"
+   "value": "results_vm/needle_t4_full-sweep/results, results_vm/needle_t4_baseline-syncfix/results, results_vm/needle_t4_qfirst-batched/results, results_vm/needle_t4_fp16attn/results, results_vm/needle_t4_pool7-q0.5/results, results_vm/needle_t4_fixed-baseline/results, results_vm/needle_t4_fixed-baseline/results, results_vm/needle_t4_fixed-baseline/results, results_vm/math500_t4_lru-vs-recent/results, results_vm/math500_t4_syncfix/results, results_vm/math500_t4_pool7-cudagraph/results"
   }
  ]
 }

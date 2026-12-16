@@ -31,6 +31,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("results_dir")
     p.add_argument("--group", default=None, help="W&B group, default: the sweep folder name")
+    p.add_argument("--tags", nargs="*", default=[], help="extra W&B tags for every run")
     args = p.parse_args()
 
     rdir = Path(args.results_dir)
@@ -38,6 +39,7 @@ def main():
     if not files:
         raise SystemExit(f"no .jsonl files in {rdir}")
     group = args.group or rdir.parent.name
+    settings = [s["setting"] for s in map(summarize, files) if s]
 
     for f in files:
         s = summarize(f)
@@ -46,8 +48,21 @@ def main():
         rows, _ = load(f)
         setting = s["setting"]                     # full, lru_r2, lru_b256, ...
         run_info = rows[0]["run"]
+        name = setting
+        if settings.count(setting) > 1:            # same setting run with different options
+            opts = [o for o, on in (("pool", run_info.get("pool")),
+                                    ("question", run_info.get("question_share"))) if on]
+            name += "_" + ("+".join(opts) or "plain")
+        policy = setting.split("_")[0]
+        tags = {"full": ["baseline"], "lru": ["lru"]}.get(policy, ["reference", policy])
+        if run_info.get("pool") or run_info.get("question_share"):
+            tags += ["optimized"] if policy == "lru" else []
+        if policy != "lru" and "tracks_use" not in run_info:
+            # older code ran LRU bookkeeping here too, so these energy numbers are too high
+            tags.append("baseline-with-lru-tracking")
         with wandb.init(entity=ENTITY, project=PROJECT, group=group,
-                        name=setting, job_type="eval", config=run_info,
+                        name=name, job_type="eval", config=run_info,
+                        tags=[*tags, *args.tags],
                         reinit="finish_previous") as run:
             # summary metrics: these are what the dashboard compares across runs
             run.summary.update({k: v for k, v in s.items()
@@ -60,13 +75,13 @@ def main():
                       "kernel_launches"):
                 if prof.get(k) is not None:
                     run.summary[f"profile_{k}"] = prof[k]
-            for name, r in (prof.get("regions") or {}).items():
+            for region, r in (prof.get("regions") or {}).items():
                 if r.get("share") is not None:
-                    run.summary[f"profile_share_{name}"] = r["share"]
+                    run.summary[f"profile_share_{region}"] = r["share"]
             table = wandb.Table(columns=COLUMNS,
                                 data=[[r.get(c) for c in COLUMNS] for r in rows])
             run.log({"prompts": table})
-        print(f"uploaded {setting}: acc={s['acc']:.3f} J/correct={s['J/correct']}")
+        print(f"uploaded {name}: acc={s['acc']:.3f} J/correct={s['J/correct']}")
 
     # raw files and the dataset, versioned as one artifact
     with wandb.init(entity=ENTITY, project=PROJECT, group=group,

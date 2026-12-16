@@ -117,6 +117,7 @@ def main():
         "closed_book": False, "per_level": args.per_level,
         "warmup": args.warmup, "repeat": args.repeat, "weights_mb": weights_mb,
         "attn_precision": "fp32" if args.attn_fp32 else args.dtype,
+        "tracks_use": args.policy == "lru" and budget is not None,  # LRU bookkeeping on?
         "evict_slack": args.evict_slack, "pool": args.pool, "cuda_graph": args.cuda_graph,
         "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
         "git_sha": git_sha(),

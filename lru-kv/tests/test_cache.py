@@ -294,6 +294,37 @@ def test_energy_meter_is_a_noop_without_gpu():
         assert m.stop("prefill") is None
 
 
+# ------------------------------------------------------------ fair baselines
+# The full cache and the reference policies never read last_used, so they must
+# not spend time or energy on it: it would flatter LRU in every comparison.
+
+@pytest.mark.parametrize("cfg,tracks", [
+    (LRUConfig(budget=None), False),
+    (LRUConfig(budget=16, policy="recent"), False),
+    (LRUConfig(budget=16, policy="random"), False),
+    (LRUConfig(budget=16), True),
+])
+def test_only_budgeted_lru_tracks_use(monkeypatch, cfg, tracks):
+    lm = LRULM(tiny_model(), FakeTok())
+    calls = []
+    touch = LRUCache.touch
+    monkeypatch.setattr(LRUCache, "touch",
+                        lambda self, i, u: (calls.append(i), touch(self, i, u)) and None)
+    ids = torch.randint(0, 128, (1, 40))
+    got = lm.generate(ids, cfg, max_new_tokens=10, prefill_chunk=8)
+    assert bool(calls) == tracks
+
+    # forcing the old always-on tracking picks the same tokens
+    new_cache = lm.new_cache
+
+    def tracked(c):
+        cache = new_cache(c)
+        cache.tracks_use = True
+        return cache
+    monkeypatch.setattr(lm, "new_cache", tracked)
+    assert lm.generate(ids, cfg, max_new_tokens=10, prefill_chunk=8)[0] == got[0]
+
+
 # ------------------------------------------------------------- graphed decode
 # Off the GPU, cuda_graph=True runs the fixed-size decode path without capturing
 # a graph: the same kernels a graph would replay, so this checks the layout.
@@ -315,8 +346,9 @@ def test_static_decode_matches_eager(cfg):
     assert got[1].new_tokens == want[1].new_tokens == 30
     assert got[1].evicted == want[1].evicted
     if want[1].evicted:
-        assert got[1].mean_staleness == pytest.approx(want[1].mean_staleness)
-        assert got[1].never_used_share == pytest.approx(want[1].never_used_share)
+        if cfg.policy == "lru":                # reference policies keep no use statistics
+            assert got[1].mean_staleness == pytest.approx(want[1].mean_staleness)
+            assert got[1].never_used_share == pytest.approx(want[1].never_used_share)
         assert got[1].kept_by_position == want[1].kept_by_position
 
 
