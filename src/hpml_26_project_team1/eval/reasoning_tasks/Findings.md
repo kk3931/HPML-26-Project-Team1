@@ -18,8 +18,8 @@ at the end of this file and in `Early-Exit-KV-Eviction.md` (workspace root).
    cut off at the token cap, not worse answers.
 4. **Sweet spot.** For VASE-DKV on math, J/correct is U-shaped in the budget: the minimum is at 1024-2048
    (-25% to -30% on 0.6B and 4B, -8% on 8B) and the saving is gone at 512. Accuracy alone does not show it.
-5. **Batch size.** Going from batch 8 to 16 (4B, 8B) or 32 (0.6B) cuts control energy per token by 34-49%, deepens
-   eviction's saving, and makes the aggressive budgets cheaper; accuracy and cut-off shares do not change
+5. **Batch size.** Going from batch 8 to 16 (4B, 8B) or 32 (0.6B) cuts control energy per token by 31-49% (19% for 4B VASE-ATTNV on
+   AIME), deepens eviction's saving, and makes the aggressive budgets cheaper; accuracy and cut-off shares do not change
    (section "Batch size").
 6. **Cut-off rollouts.** Eviction raises the share of rollouts that hit the cap and they cluster by question. On 0.6B
    they are repetition loops; on 4B and 8B verbatim loops are rare and the tails are only slightly more repetitive
@@ -223,13 +223,15 @@ First 50 questions of each task; 0.6B is the first 50 questions of the full swee
 
 ## Batch size (all models, methods and tasks)
 
-*Artifacts:* `results/bs32_n50/`, `results/qwen3-4b_bs16_n50/`, `results/qwen3-8b_bs16_n50/`; figures
+*Artifacts:* `results/bs32_n50/`, `results/qwen3-4b_bs16_n50/`, `results/qwen3-8b_bs16_n50/`, and for AIME 2026
+`results/qwen3-4b_aime26_n30/`, `results/qwen3-8b_aime26_n30/` (batch 8 and 16 in one root, `bs8` and `bs16` in the
+config names; `run_<k>/` files stay on the GPU machine); figures
 `results/n50_comparison/qwen3-0.6b_batch8_vs_batch32.png` and `results/n50_comparison/models_batch8_vs_batch16.png`;
 the larger batches are run with `vase.py --rollouts N` (`profiling/run_impl.sh` takes `ROLLOUTS`); memory tests
 (batch 64 on 0.6B, batch 16 on 8B) are on the GPU machine under `/efs/kushlku/HPML/archive/`.
 
 Same 50 questions at a small and a large batch: 0.6B at 8 vs 32 rollouts (`results/bs32_n50`), 4B and 8B at 8 vs 16
-(`results/qwen3-4b_bs16_n50`, `results/qwen3-8b_bs16_n50`). Batch 64 does not fit a 40 GB card for 0.6B (an
+(`results/qwen3-4b_bs16_n50`, `results/qwen3-8b_bs16_n50`). AIME 2026 rows use all 30 questions (4B and 8B, 8 vs 16 rollouts, `max_tokens` 8192). Batch 64 does not fit a 40 GB card for 0.6B (an
 8192-token control needs ~0.9 GB of KV cache per rollout; batch 32 peaks at 33-34 GB); 8B at batch 16 peaks at
 36.8 GB and only fits prompts up to ~530 tokens (the full GPQA set has prompts up to 2,758 tokens). Each cell is
 batch 8 -> larger batch.
@@ -244,14 +246,19 @@ batch 8 -> larger batch.
 | | | ATTNV | 0.530 -> 0.351 (-34%) | 2,657 -> 1,758 (-34%) | -9% -> -17% | +2% -> -7% | +38% -> +29% |
 | | GPQA | DKV | 0.568 -> 0.373 (-34%) | 9,204 -> 6,166 (-33%) | -24% -> -15% | -15% -> -1% | +52% -> +10% |
 | | | ATTNV | 0.536 -> 0.365 (-32%) | 8,175 -> 5,471 (-33%) | -15% -> -24% | +29% -> +5% | +208% -> +164% |
+| | AIME | DKV | 0.592 -> 0.359 (-39%) | 18,369 -> 10,459 (-43%) | -29% -> -32% | -32% -> -35% | +58% -> +70% |
+| | | ATTNV | 0.502 -> 0.408 (-19%) | 15,394 -> 13,291 (-14%) | -18% -> -27% | +4% -> +14% | +2723% -> +1234% |
 | 8B (16) | math | DKV | 0.759 -> 0.465 (-39%) | 3,947 -> 2,391 (-39%) | -7% -> -12% | -9% -> -12% | +11% -> +10% |
 | | | ATTNV | 0.746 -> 0.472 (-37%) | 3,691 -> 2,417 (-35%) | -4% -> -9% | +7% -> -2% | +52% -> +42% |
 | | GPQA | DKV | 0.785 -> 0.481 (-39%) | 11,530 -> 7,602 (-34%) | -16% -> -21% | +15% -> +5% | +119% -> +82% |
 | | | ATTNV | 0.752 -> 0.472 (-37%) | 12,038 -> 7,111 (-41%) | -14% -> -18% | +9% -> +17% | +204% -> +164% |
+| | AIME | DKV | 0.819 -> 0.519 (-37%) | 25,855 -> 16,541 (-36%) | -25% -> -33% | -6% -> -31% | +167% -> +159% |
+| | | ATTNV | 0.736 -> 0.450 (-39%) | 23,713 -> 14,139 (-40%) | -4% -> -18% | +181% -> +79% | n/a -> +2461% |
 
-- **Control energy.** J/token and J/correct fall 31-49% in every model, task and method, because a step is mostly
+- **Control energy.** J/token and J/correct fall 31-49% in every model, task and method (except 4B VASE-ATTNV on AIME:
+  -19% and -14%), because a step is mostly
   fixed cost (launches, weight reads, idle power) shared by more rows; GPU power rises (0.6B: ~150 to ~210 W).
-- **Eviction's saving.** The J/token saving at 1024 is larger at the bigger batch in 11 of 12 cells (the exception
+- **Eviction's saving.** On math and GPQA the J/token saving at 1024 is larger at the bigger batch in 11 of 12 cells (the exception
   is 4B GPQA VASE-DKV), because the cache is a larger share of a bigger step. J/correct at 512 improves in all 12
   cells and at 1024 in 10 of 12; the sweet spot deepens or moves toward smaller budgets (0.6B math VASE-DKV: -29%
   to -40% at 1024, -3% to -25% at 512).
@@ -259,6 +266,14 @@ batch 8 -> larger batch.
   81.9%; 8B math VASE-DKV 80.8% -> 80.8%) and cut-off shares are unchanged (4B math 14.8% -> 15.0%). With 50
   questions the accuracy interval is about +-10 points.
 - **Fixed share.** On 0.6B the fixed per-step cost falls from 61% (math control, batch 8) to 40% (batch 32).
+- **AIME 2026 (4B and 8B, all 30 questions).** Control accuracy is 24-26% in every cell at both batch sizes, and
+  80-84% of control rollouts reach the cap, so almost every question's batch runs all 8,192 steps. Control J/token falls
+  37-39% for VASE-DKV and for 8B VASE-ATTNV, and 19% for 4B VASE-ATTNV (each config ran on whichever of GPUs 1-3 was free, and
+  GPUs differ by about 6%; one trial). The J/token saving at 1024 is larger at batch 16 in all four cells. VASE-DKV at 2048 has
+  the lowest J/correct on both models and batch sizes (-49% -> -38% on 4B, -35% -> -40% on 8B against the control), at +11 / +6
+  (4B) and +4 / +5 (8B) accuracy points, within the noise of 30 questions. VASE-ATTNV is mixed: at 2048 J/correct is +32% -> -15%
+  (4B) and +3% -> +6% (8B). At 512 accuracy collapses (VASE-DKV 6-11%, VASE-ATTNV 1% or less), so J/correct is +58% to +2,723% above
+  the control, and 8B VASE-ATTNV at batch 8 had no correct rollout.
 - VASE-ATTNV still costs more energy per token than its control at 2048-4096 at batch 16 (+17% on 8B GPQA at
   4096, +13% on 4B GPQA at 4096); its J/correct rarely beats the control.
 
