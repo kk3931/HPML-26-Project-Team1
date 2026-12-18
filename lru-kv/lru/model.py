@@ -29,6 +29,20 @@ def _apply_rope(q, k, cos, sin):
     return q * cos + _rotate_half(q) * sin, k * cos + _rotate_half(k) * sin
 
 
+def _newest_use(probs, valid, q_pos):
+    """Newest query position that gave each cached token an even share or more.
+
+    probs: (b,Hkv,g,L,n)  valid: (b,Hkv,1,L,n)  q_pos: (b,1,1,L,1). Returns (b,Hkv,n),
+    -1 = not used. Query heads sharing a KV head see the same keys, so they share one
+    threshold: some head is over it exactly when their maximum is. Taking that maximum
+    first leaves 1/g of the data for every later step.
+    """
+    valid, q_pos = valid[:, :, 0], q_pos[:, :, 0].float()
+    share = 1.0 / valid.sum(-1, keepdim=True).clamp(min=1)
+    used = (probs.amax(dim=2) >= share) & valid
+    return torch.where(used, q_pos, -1.0).amax(dim=2)
+
+
 @dataclass
 class GenStats:
     prompt_tokens: int = 0
@@ -127,10 +141,7 @@ class LRULM:
                 continue
             # "used" = more attention than an even share over the keys it could see
             with region(f"{ph}/lru_track"):
-                t = valid.sum(-1, keepdim=True).clamp(min=1)
-                used = (probs >= (1.0 / t)) & valid
-                when = torch.where(used, qp.float(), torch.full_like(probs, -1.0))
-                used_at = torch.maximum(used_at, when.amax(dim=(2, 3)))
+                used_at = torch.maximum(used_at, _newest_use(probs, valid, qp))
 
         return out.reshape(b, H, L, d).to(q.dtype), used_at
 

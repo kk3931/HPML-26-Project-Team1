@@ -397,3 +397,22 @@ def test_cuda_graph_matches_eager_on_gpu():
         again = lm.generate(ids, cfg, max_new_tokens=30, prefill_chunk=8)   # reuses the graph
         assert got[0] == want[0] == again[0]
         assert got[1].evicted == want[1].evicted == again[1].evicted
+
+
+def test_newest_use_matches_the_per_head_rule():
+    """The cheaper tracking marks exactly the tokens the per-head definition marks."""
+    from lru.model import _newest_use
+    torch.manual_seed(0)
+    b, hkv, g, L, n = 2, 2, 8, 16, 64
+    key_pos = torch.arange(n).view(1, 1, 1, 1, n).expand(b, hkv, 1, 1, n).clone()
+    key_pos[1, :, :, :, :5] = -1                              # pads in one row
+    q_pos = torch.arange(n - L, n).view(1, 1, 1, L, 1).expand(b, 1, 1, L, 1).clone()
+    q_pos[1, :, :, -2:] = -1                                  # pad queries too
+    valid = (key_pos <= q_pos) & (key_pos >= 0)
+    for scale in (0.0, 1.0, 4.0):                             # 0 = exact ties with the threshold
+        logits = scale * torch.randn(b, hkv, g, L, n)
+        logits = logits.masked_fill(~valid & valid.any(-1, keepdim=True), float("-inf"))
+        probs = torch.softmax(logits, dim=-1)
+        used = (probs >= 1.0 / valid.sum(-1, keepdim=True).clamp(min=1)) & valid
+        want = torch.where(used, q_pos.float(), torch.full_like(probs, -1.0)).amax(dim=(2, 3))
+        assert torch.equal(_newest_use(probs, valid, q_pos), want)
