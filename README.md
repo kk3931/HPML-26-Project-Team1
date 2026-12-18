@@ -65,7 +65,7 @@ We optimize **LLM inference**, specifically long autoregressive decoding (long r
 | 33 syncs/step stall the GPU | `nosync`: remove per-step `.item()` / host reads | Step time ↓, GPU busy ↑ | Syncs 33 → 3; steps only **1.03–1.08× faster**, no measurable energy change (finding 9) — launches, not syncs, dominate |
 | ~1,700 Python kernel launches per step keep the GPU idle | `cudagraph`: record one decode step as a CUDA graph and replay it | Step time ↓ ~3×, energy/token ↓ ~half | Steps **3.4–3.7× faster**, GPU busy 36% → 93–98%, **J/token −43% to −62%** (finding 10) |
 | Once overhead is gone, less attention work should show up as energy | Eviction (VASE-DKV / VASE-ATTNV) at budget 512–4096 on the `cudagraph` path | J/token falls with eviction ratio | **J/token −15% to −45%** at 67–92% of KV evicted; J per correct answer −20% only for VASE-DKV on math at budgets 1024–2048 (finding 11) |
-| Recency is a strong, cheap eviction baseline if facts are kept together | LRU + span pooling + question-aware scoring | Match full cache at high compression | **119/120 needles at 20× compression** (full cache 120/120), 815 vs 2,592 J per correct answer ([`lru-kv/README.md`](lru-kv/README.md)) |
+| Recency is a strong, cheap eviction baseline if facts are kept together | LRU + span pooling + question-aware scoring | Match full cache at high compression | **119/120 needles at 20× compression** (full cache 120/120), 759 vs 1,792 J per correct answer ([`lru-kv/README.md`](lru-kv/README.md)) |
 
 ---
 

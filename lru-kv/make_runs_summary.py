@@ -23,10 +23,19 @@ RUNS = [
      "results_vm/needle_t4_fp16attn/results", "_gen128_planted_v1_sink4.jsonl"),
     ("needle_poolq", "Needle, span pooling + question scoring", "needle",
      "results_vm/needle_t4_pool7-q0.5/results", "_gen128_planted_v1_sink4_pool7_q0.5.jsonl"),
+    ("needle_fixed", "Needle, fixed baseline, pooling + question scoring", "needle",
+     "results_vm/needle_t4_fixed-baseline/results", "_gen128_planted_v1_sink4_pool7_q0.5.jsonl"),
+    ("needle_fixed_pool", "Needle, pooling only", "needle",
+     "results_vm/needle_t4_fixed-baseline/results", "_gen128_planted_v1_sink4_pool7.jsonl"),
+    ("needle_fixed_question", "Needle, question scoring only", "needle",
+     "results_vm/needle_t4_fixed-baseline/results", "_gen128_planted_v1_sink4_q0.5.jsonl"),
     ("math500", "MATH-500, Dec 5 (before sync fix)", "math",
      "results_vm/math500_t4_lru-vs-recent/results", "_math500_pl20_gen2048_sink4.jsonl"),
     ("math500_syncfix", "MATH-500, sync fix", "math",
      "results_vm/math500_t4_syncfix/results", "_math500_pl20_gen2048_sink4.jsonl"),
+    ("math500_graph", "MATH-500, CUDA graph + pooling, fixed baseline", "math",
+     "results_vm/math500_t4_pool7-cudagraph/results",
+     "_math500_pl20_gen2048_sink4_pool7_graph.jsonl"),
 ]
 ORDER = ["full", "closedbook", "lru_r2", "lru_r5", "lru_r20", "recent_r2", "recent_r5",
          "recent_r20", "lru_b512", "lru_b256", "recent_b512", "recent_b256"]
@@ -59,6 +68,9 @@ rows.sort(key=lambda r: ([x[0] for x in RUNS].index(r["run"]), r["order"]))
 # energy per correct answer relative to the same run's full cache: cancels the
 # few-percent power differences between the T4 machines different runs got
 full = {r["run"]: r["j_per_correct"] for r in rows if r["setting"] == "full"}
+# the one-option runs share the full-cache run of the same sweep
+for run in ("needle_fixed_pool", "needle_fixed_question"):
+    full[run] = full["needle_fixed"]
 for r in rows:
     base = full.get(r["run"])
     r["j_per_correct_vs_full"] = (round(r["j_per_correct"] / base, 4)

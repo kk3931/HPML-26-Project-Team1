@@ -258,6 +258,7 @@ def main():
                 ("custom" if args.data_file else "longbench_v2"),
         "warmup": args.warmup, "repeat": args.repeat, "weights_mb": weights_mb,
         "attn_precision": "fp32" if args.attn_fp32 else args.dtype,
+        "tracks_use": args.policy == "lru" and bool(args.ratio or args.budget != "none"),
         "question_first": args.question_first, "evict_slack": args.evict_slack,
         "cuda_graph": args.cuda_graph,
         "pool": args.pool, "question_share": args.question_share,

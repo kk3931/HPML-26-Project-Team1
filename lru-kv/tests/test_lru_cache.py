@@ -294,6 +294,37 @@ def test_energy_meter_is_a_noop_without_gpu():
         assert m.stop("prefill") is None
 
 
+# ------------------------------------------------------------ fair baselines
+# The full cache and the reference policies never read last_used, so they must
+# not spend time or energy on it: it would flatter LRU in every comparison.
+
+@pytest.mark.parametrize("cfg,tracks", [
+    (LRUConfig(budget=None), False),
+    (LRUConfig(budget=16, policy="recent"), False),
+    (LRUConfig(budget=16, policy="random"), False),
+    (LRUConfig(budget=16), True),
+])
+def test_only_budgeted_lru_tracks_use(monkeypatch, cfg, tracks):
+    lm = LRULM(tiny_model(), FakeTok())
+    calls = []
+    touch = LRUCache.touch
+    monkeypatch.setattr(LRUCache, "touch",
+                        lambda self, i, u: (calls.append(i), touch(self, i, u)) and None)
+    ids = torch.randint(0, 128, (1, 40))
+    got = lm.generate(ids, cfg, max_new_tokens=10, prefill_chunk=8)
+    assert bool(calls) == tracks
+
+    # forcing the old always-on tracking picks the same tokens
+    new_cache = lm.new_cache
+
+    def tracked(c):
+        cache = new_cache(c)
+        cache.tracks_use = True
+        return cache
+    monkeypatch.setattr(lm, "new_cache", tracked)
+    assert lm.generate(ids, cfg, max_new_tokens=10, prefill_chunk=8)[0] == got[0]
+
+
 # ------------------------------------------------------------- graphed decode
 # Off the GPU, cuda_graph=True runs the fixed-size decode path without capturing
 # a graph: the same kernels a graph would replay, so this checks the layout.
@@ -315,8 +346,9 @@ def test_static_decode_matches_eager(cfg):
     assert got[1].new_tokens == want[1].new_tokens == 30
     assert got[1].evicted == want[1].evicted
     if want[1].evicted:
-        assert got[1].mean_staleness == pytest.approx(want[1].mean_staleness)
-        assert got[1].never_used_share == pytest.approx(want[1].never_used_share)
+        if cfg.policy == "lru":                # reference policies keep no use statistics
+            assert got[1].mean_staleness == pytest.approx(want[1].mean_staleness)
+            assert got[1].never_used_share == pytest.approx(want[1].never_used_share)
         assert got[1].kept_by_position == want[1].kept_by_position
 
 
@@ -365,3 +397,22 @@ def test_cuda_graph_matches_eager_on_gpu():
         again = lm.generate(ids, cfg, max_new_tokens=30, prefill_chunk=8)   # reuses the graph
         assert got[0] == want[0] == again[0]
         assert got[1].evicted == want[1].evicted == again[1].evicted
+
+
+def test_newest_use_matches_the_per_head_rule():
+    """The cheaper tracking marks exactly the tokens the per-head definition marks."""
+    from lru.model import _newest_use
+    torch.manual_seed(0)
+    b, hkv, g, L, n = 2, 2, 8, 16, 64
+    key_pos = torch.arange(n).view(1, 1, 1, 1, n).expand(b, hkv, 1, 1, n).clone()
+    key_pos[1, :, :, :, :5] = -1                              # pads in one row
+    q_pos = torch.arange(n - L, n).view(1, 1, 1, L, 1).expand(b, 1, 1, L, 1).clone()
+    q_pos[1, :, :, -2:] = -1                                  # pad queries too
+    valid = (key_pos <= q_pos) & (key_pos >= 0)
+    for scale in (0.0, 1.0, 4.0):                             # 0 = exact ties with the threshold
+        logits = scale * torch.randn(b, hkv, g, L, n)
+        logits = logits.masked_fill(~valid & valid.any(-1, keepdim=True), float("-inf"))
+        probs = torch.softmax(logits, dim=-1)
+        used = (probs >= 1.0 / valid.sum(-1, keepdim=True).clamp(min=1)) & valid
+        want = torch.where(used, q_pos.float(), torch.full_like(probs, -1.0)).amax(dim=(2, 3))
+        assert torch.equal(_newest_use(probs, valid, q_pos), want)

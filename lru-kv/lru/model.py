@@ -29,6 +29,20 @@ def _apply_rope(q, k, cos, sin):
     return q * cos + _rotate_half(q) * sin, k * cos + _rotate_half(k) * sin
 
 
+def _newest_use(probs, valid, q_pos):
+    """Newest query position that gave each cached token an even share or more.
+
+    probs: (b,Hkv,g,L,n)  valid: (b,Hkv,1,L,n)  q_pos: (b,1,1,L,1). Returns (b,Hkv,n),
+    -1 = not used. Query heads sharing a KV head see the same keys, so they share one
+    threshold: some head is over it exactly when their maximum is. Taking that maximum
+    first leaves 1/g of the data for every later step.
+    """
+    valid, q_pos = valid[:, :, 0], q_pos[:, :, 0].float()
+    share = 1.0 / valid.sum(-1, keepdim=True).clamp(min=1)
+    used = (probs.amax(dim=2) >= share) & valid
+    return torch.where(used, q_pos, -1.0).amax(dim=2)
+
+
 @dataclass
 class GenStats:
     prompt_tokens: int = 0
@@ -86,7 +100,7 @@ class LRULM:
 
     # ------------------------------------------------------------- attention
     @torch.no_grad()
-    def _attend(self, q, k_all, v_all, kv_pos, q_pos):
+    def _attend(self, q, k_all, v_all, kv_pos, q_pos, track=True):
         """Attention plus LRU bookkeeping.
 
         q: (b,H,L,d)  k_all/v_all: (b,Hkv,n,d)  kv_pos: (b,Hkv,n)  q_pos: (b,L)
@@ -94,7 +108,8 @@ class LRULM:
         attended to, and pad queries attend uniformly so their (unused) outputs
         stay finite. Returns output (b,H,L,d) and used_at (b,Hkv,n): newest query
         position that gave each cached token more than an even share of
-        attention, else -1.
+        attention, else -1. used_at is None with track=False (full cache and
+        reference policies, which never read it).
 
         Done in query blocks so the (b,Hkv,g,block,n) score tensor stays small.
         """
@@ -105,7 +120,7 @@ class LRULM:
         mm = torch.float32 if self.attn_fp32 else k_all.dtype
         km, vm = k_all.to(mm), v_all.to(mm)          # no copy when already that dtype
         out = torch.empty(b, self.Hkv, g, L, d, device=q.device, dtype=mm)
-        used_at = torch.full((b, self.Hkv, n), -1.0, device=q.device)
+        used_at = torch.full((b, self.Hkv, n), -1.0, device=q.device) if track else None
         key_ok = (kv_pos >= 0)[:, :, None, None, :]
 
         ph = self._phase
@@ -122,12 +137,11 @@ class LRULM:
                 probs = torch.softmax(logits, dim=-1)          # fp32: LRU reads these
                 out[:, :, :, s:e] = torch.einsum("bhgqn,bhnd->bhgqd", probs.to(mm), vm)
 
+            if not track:
+                continue
             # "used" = more attention than an even share over the keys it could see
             with region(f"{ph}/lru_track"):
-                t = valid.sum(-1, keepdim=True).clamp(min=1)
-                used = (probs >= (1.0 / t)) & valid
-                when = torch.where(used, qp.float(), torch.full_like(probs, -1.0))
-                used_at = torch.maximum(used_at, when.amax(dim=(2, 3)))
+                used_at = torch.maximum(used_at, _newest_use(probs, valid, qp))
 
         return out.reshape(b, H, L, d).to(q.dtype), used_at
 
@@ -169,9 +183,11 @@ class LRULM:
                     k_all, v_all = cache.static_append(i, k, v, positions)
                 else:
                     k_all, v_all = cache.append(i, k, v, positions)
-            out, used_at = self._attend(q, k_all, v_all, cache.positions(i), positions)
-            with region(f"{ph}/lru_track"):
-                cache.touch(i, used_at)
+            out, used_at = self._attend(q, k_all, v_all, cache.positions(i), positions,
+                                        track=cache.tracks_use)
+            if used_at is not None:
+                with region(f"{ph}/lru_track"):
+                    cache.touch(i, used_at)
             if self._qq is not None and cache.will_evict(i):
                 with region(f"{ph}/q_score"):
                     cache.protect(i, self._question_mass(i, cache), current)
@@ -368,7 +384,7 @@ class LRULM:
         self._phase = "prefill"
         self._qq = None
         with region("prefill"):
-            if cfg.question_share > 0 and cfg.question_len and cfg.budget is not None:
+            if cfg.question_share > 0 and cfg.question_len and cache.tracks_use:
                 self._record_question(rows, lens, cfg)
             for s in range(0, P, prefill_chunk):
                 e = min(s + prefill_chunk, P)

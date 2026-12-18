@@ -9,11 +9,47 @@ that Scissorhands, H2O and VASE are measured against.
 
 ## Best version: quick start
 
-LRU plus **span pooling** and **question-aware scoring** (both adapted from
-SnapKV, Li et al. 2024). On the 120-prompt needle test (Qwen2.5-3B, fp16, T4),
-LRU with a 20x smaller cache got 119/120 right, matching the full cache, at
-815 J per correct answer vs 2592 J for the full cache. Results:
-`results_vm/needle_t4_pool7-q0.5/`.
+LRU plus **question-aware scoring**, with optional **span pooling** (both adapted
+from SnapKV, Li et al. 2024). 120-prompt needle test, Qwen2.5-3B, fp16, T4, one
+sweep (`results_vm/needle_t4_fixed-baseline/`), before cheaper tracking:
+
+| setting | correct | J per correct answer |
+|---|---|---|
+| full cache | 120/120 | 1,781 |
+| LRU 1/20, question scoring | 120/120 | 785 |
+| LRU 1/20, question scoring + pooling | 119/120 | 791 |
+| LRU 1/20, pooling only | 49/120 | 1,752 |
+
+With cheaper tracking (`_newest_use` in `lru/model.py`: same evictions, about 3x less
+tracking time at 1/2), question scoring + pooling (`results_vm/needle_t4_cheaper-tracking/`):
+
+| setting | correct | J per correct answer |
+|---|---|---|
+| full cache | 120/120 | 1,792 |
+| LRU 1/2 | 120/120 | 1,992 |
+| LRU 1/5 | 119/120 | 1,271 |
+| LRU 1/20 | 119/120 | 759 |
+
+MATH-500, 100 problems, CUDA graphs, no pooling (`results_vm/math500_t4_cudagraph/`):
+
+| setting | accuracy | J per correct answer | tokens/s |
+|---|---|---|---|
+| full cache | 79% | 1,608 | 27.3 |
+| LRU 512 | 81% | 1,890 | 24.6 |
+| LRU 256 | 70% | 2,340 | 25.1 |
+
+Same with pooling (`results_vm/math500_t4_pool7-cudagraph/`). Accuracy is lower for LRU, so
+leave `POOL` off for MATH-500:
+
+| setting | accuracy | J per correct answer | tokens/s |
+|---|---|---|---|
+| full cache | 79% | 1,573 | 28.6 |
+| LRU 512 | 74% | 1,931 | 25.7 |
+| LRU 256 | 63% | 2,245 | 25.3 |
+
+**Older result folders:** runs before Dec 16 did LRU tracking for every policy, so
+their full-cache and `recent` energy is too high (needle full cache: 2,592 J, now
+1,781 J). Accuracy is not affected. Do not compare that energy with the tables above.
 
 - **Span pooling** (`--pool 7`): a token counts as recently used if any of its 3
   neighbours on each side was, so the tokens of one fact are kept or dropped together.
@@ -26,7 +62,7 @@ LRU with a 20x smaller cache got 119/120 right, matching the full cache, at
 ```bash
 git fetch origin && git checkout vtk2106
 uv sync
-uv run pytest lru-kv/tests -q        # 43 passed; CPU only, no downloads
+uv run pytest lru-kv/tests -q        # 55 passed, 1 skipped; CPU only, no downloads
 ```
 
 **2. Run it on a GPU** (Linux, NVIDIA, must report power draw for Zeus; a T4 to
@@ -48,7 +84,8 @@ uv run python eval_longbench_v2.py --data_file data/planted_v1.jsonl --mode gene
   --out results/lru_r20_best.jsonl
 ```
 
-Results go to `results/*_pool7_q0.5.jsonl`; `uv run python summarize.py <file>`
+Results go to `results/*_pool7_q0.5.jsonl` (leave out `POOL=7` for question scoring
+alone); `./deploy/final_runs.sh` repeats both tables above (about 7 h). `uv run python summarize.py <file>`
 prints accuracy and J per correct answer.
 
 **3. Good to know**
