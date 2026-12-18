@@ -11,7 +11,7 @@ that Scissorhands, H2O and VASE are measured against.
 
 LRU plus **question-aware scoring**, with optional **span pooling** (both adapted
 from SnapKV, Li et al. 2024). 120-prompt needle test, Qwen2.5-3B, fp16, T4, one
-sweep (`results_vm/needle_t4_fixed-baseline/`):
+sweep (`results_vm/needle_t4_fixed-baseline/`), before cheaper tracking:
 
 | setting | correct | J per correct answer |
 |---|---|---|
@@ -20,7 +20,26 @@ sweep (`results_vm/needle_t4_fixed-baseline/`):
 | LRU 1/20, question scoring + pooling | 119/120 | 791 |
 | LRU 1/20, pooling only | 49/120 | 1,752 |
 
-MATH-500, 100 problems, pooling + CUDA graphs (`results_vm/math500_t4_pool7-cudagraph/`):
+With cheaper tracking (`_newest_use` in `lru/model.py`: same evictions, about 3x less
+tracking time at 1/2), question scoring + pooling (`results_vm/needle_t4_cheaper-tracking/`):
+
+| setting | correct | J per correct answer |
+|---|---|---|
+| full cache | 120/120 | 1,792 |
+| LRU 1/2 | 120/120 | 1,992 |
+| LRU 1/5 | 119/120 | 1,271 |
+| LRU 1/20 | 119/120 | 759 |
+
+MATH-500, 100 problems, CUDA graphs, no pooling (`results_vm/math500_t4_cudagraph/`):
+
+| setting | accuracy | J per correct answer | tokens/s |
+|---|---|---|---|
+| full cache | 79% | 1,608 | 27.3 |
+| LRU 512 | 81% | 1,890 | 24.6 |
+| LRU 256 | 70% | 2,340 | 25.1 |
+
+Same with pooling (`results_vm/math500_t4_pool7-cudagraph/`). Accuracy is lower for LRU, so
+leave `POOL` off for MATH-500:
 
 | setting | accuracy | J per correct answer | tokens/s |
 |---|---|---|---|
@@ -43,7 +62,7 @@ their full-cache and `recent` energy is too high (needle full cache: 2,592 J, no
 ```bash
 git fetch origin && git checkout vtk2106
 uv sync
-uv run pytest lru-kv/tests -q        # 54 passed, 1 skipped; CPU only, no downloads
+uv run pytest lru-kv/tests -q        # 55 passed, 1 skipped; CPU only, no downloads
 ```
 
 **2. Run it on a GPU** (Linux, NVIDIA, must report power draw for Zeus; a T4 to
