@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lru.cache import LRUConfig                      # noqa: E402
 from lru.model import LRULM                          # noqa: E402
-from test_cache import FakeTok, tiny_model           # noqa: E402
+from test_lru_cache import FakeTok, tiny_model           # noqa: E402
 
 
 class PadTok(FakeTok):

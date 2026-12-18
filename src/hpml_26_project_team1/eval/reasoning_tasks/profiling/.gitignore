@@ -1,0 +1,2 @@
+# Perfetto traces (~150 MB per impl) stay on the GPU host; summaries and sync sources are tracked
+*.json.gz

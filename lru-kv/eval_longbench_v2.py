@@ -163,7 +163,7 @@ def done_ids(path: Path):
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.strip():
             r = json.loads(line)
-            if "_id" in r:
+            if "_id" in r and not r.get("error"):     # error rows (OOM) are tried again
                 out.add(r["_id"])
     return out
 

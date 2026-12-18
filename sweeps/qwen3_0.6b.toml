@@ -1,0 +1,59 @@
+# The trimmed sweep: one model (Qwen3-0.6B) and four tasks that don't overlap, every method and budget.
+#     uv run python orchestrate.py --config sweeps/qwen3_0.6b.toml --dry_run
+# 176 jobs (20 of them H2O), roughly 432 GPU-hours (~2.6 days on 7 GPUs; an estimate from one calibration run).
+#
+# Left out of sweeps/full.toml's tasks, as overlapping ones kept here:
+#   gsm8k         easier math word problems than math500, short answers that often fit the larger budgets
+#   aime25        same competition and format as aime26 (aime26 is newer, so less likely in training data)
+#   hmmt          another hard competition-math set, like aime26
+#   longbench_v2  long-document recall like planted, but the full cache barely beats guessing on it
+# Caveat: a 0.6B model may score near zero on gpqa and aime26, where eviction then has little to lose.
+
+results_root = "sweep_results/qwen3_0.6b"
+gpus = [1, 2, 3, 4, 5, 6, 7]   # the lab box: GPU 0 reads ~20% high on energy (reasoning_tasks/Findings.md, finding 8). On a cloud VM, deploy/vm_run_sweep.sh uses all its GPUs instead
+retries = 1
+n_examples = 0                 # 0 = all questions
+idle_seconds = 10      # Zeus idle-power reading per GPU before the first job (every harness's dynamic energy); 0 = skip
+work_iters = 10000     # then a fixed reference workload per GPU (~10 s on an A100), to correct comparisons across GPUs; 0 = skip
+
+harnesses = ["scissorhands", "vase", "h2o", "lru"]
+models = ["Qwen/Qwen3-0.6B"]
+tasks = ["planted", "math500", "gpqa", "aime26"]
+budgets = [512, 1024, 2048, 4096]
+dtype = "bfloat16"
+
+max_new_tokens = 8192
+long_doc_prompt_tokens = 32000
+
+[scissorhands]
+methods = ["full", "scissorhands", "random", "recent"]
+long_doc_mode = "generate"      # free text, thinking included, like VaSE (up to long_doc_max_tokens - long_doc_prompt_tokens new tokens); "choice" reads the A-D logits in one step
+planted_file = "data/planted_qwen3.jsonl"
+cuda_graph = true              # decode replayed from a CUDA graph, like VaSE (impl cudagraph) and H2O (vLLM)
+
+[vase]
+methods = ["dense", "range_sink_sample_attn", "cur_resample_gauss", "cur_fixed_gauss", "attn_rkv", "attn"]
+rollouts = 1                    # one answer per question, like scissorhands-kv and H2O (default: 8-16 per task)
+greedy = true                   # greedy decoding, like the other two harnesses, so energy compares like for like
+control = true
+impl = "cudagraph"
+zeus = true
+long_doc_max_tokens = 40960
+
+[h2o]
+# baselines/h2o (vLLM/Tangram), in its own env (baselines/h2o/.venv; --prepare runs its setup.sh).
+# Reads the same task files as VaSE and scissorhands-kv (VaSE's data/{task}/test.jsonl), on every task.
+methods = ["dense", "h2o"]      # dense = the no-eviction reference; h2o at each budget
+observation_window = 0          # 0 = score heavy hitters over every prefill query
+prompt_reserve = 4096           # reasoning tasks: --max-model-len = max_new_tokens + this
+
+[lru]
+# lru-kv: LRU eviction (Veronica). Runs math500, longbench_v2 and planted (no runner for the other tasks),
+# from the same question files as the other harnesses.
+methods = ["full", "lru", "lru_pq"]   # full = the full-cache reference; lru_pq = LRU + span pooling (+ question scoring on long documents); "recent" also available
+keep_first = 4                  # attention-sink tokens never evicted
+pool = 7                        # lru_pq: span pooling window (odd)
+question_share = 0.5            # lru_pq, long documents: share of the budget kept for what the question attends to
+long_doc_mode = "generate"      # free text, like scissorhands-kv's generate mode; "choice" reads the A-D logits
+force_answer = false            # true: start the answer with "The correct answer is (" (lru-kv's own runs)
+cuda_graph = true               # decode replayed from a CUDA graph, like the other harnesses

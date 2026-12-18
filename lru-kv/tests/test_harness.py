@@ -12,7 +12,18 @@ from lru import harness, profiling                    # noqa: E402
 from lru.cache import LRUConfig                       # noqa: E402
 from lru.math_grade import grade, last_boxed, normalize  # noqa: E402
 from lru.model import LRULM                           # noqa: E402
-from test_cache import FakeTok, tiny_model            # noqa: E402
+from test_lru_cache import FakeTok, tiny_model            # noqa: E402
+
+
+def _load(name):
+    """Import lru-kv/<name>.py by path: scissorhands-kv has files with the same
+    names, and a bare import would pick whichever folder pytest loaded first."""
+    import importlib.util
+    path = Path(__file__).resolve().parents[1] / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"lru_kv_{name}", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 # ---------------------------------------------------------------- math grading
@@ -43,7 +54,7 @@ def test_grade_exact_path():
 
 
 def test_question_first_puts_question_before_document():
-    from eval_longbench_v2 import build_prompt
+    build_prompt = _load("eval_longbench_v2").build_prompt
 
     class Tok:
         def __call__(self, text, add_special_tokens=False):
@@ -118,7 +129,7 @@ def test_measure_repeat_gives_means_and_identical_outputs():
 # ---------------------------------------------------------------- summary
 
 def test_summarize_math_rows(tmp_path):
-    import summarize
+    summarize = _load("summarize")
     run = {"task": "math500", "policy": "lru", "budget": "256", "ratio": None,
            "mode": "generate", "weights_mb": 6000.0}
     rows = []

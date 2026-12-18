@@ -1,1 +1,2 @@
+# Shell scripts run on the Linux VM: keep LF endings even on a Windows checkout
 *.sh text eol=lf

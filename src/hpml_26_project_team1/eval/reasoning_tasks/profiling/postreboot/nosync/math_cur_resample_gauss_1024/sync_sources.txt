@@ -1,0 +1,12 @@
+Synchronizing ops per decode step (8 traced steps, 3.8 cudaStreamSynchronize-type calls per step). Python frames innermost first.
+
+  2.50  aten::_local_scalar_dense  [.item() / int() / bool() on a GPU tensor]
+        (no frame from harness / transformers)
+  1.12  aten::is_nonzero  [truth value of a GPU tensor (if t: ...)]
+        transformers/masking_utils.py(531): flash_attention_mask <- transformers/masking_utils.py(766): create_causal_mask <- transformers/models/qwen3/modeling_qwen3.py(381): forward
+  1.12  aten::_local_scalar_dense  [.item() / int() / bool() on a GPU tensor]
+        transformers/masking_utils.py(531): flash_attention_mask <- transformers/masking_utils.py(766): create_causal_mask <- transformers/models/qwen3/modeling_qwen3.py(381): forward
+  1.12  aten::_local_scalar_dense  [.item() / int() / bool() on a GPU tensor]
+        transformers/generation/logits_process.py(514): __call__
+  0.12  aten::is_nonzero  [truth value of a GPU tensor (if t: ...)]
+        (no frame from harness / transformers)
