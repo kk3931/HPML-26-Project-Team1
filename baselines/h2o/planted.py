@@ -45,8 +45,15 @@ def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=("dense", "h2o"), required=True)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--h2o-budget-tokens", type=int, default=2048)
+    parser.add_argument("--trial-id", default="0")
     parser.add_argument("--smoke-only", action="store_true")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.h2o_budget_tokens < 1:
+        parser.error("--h2o-budget-tokens must be positive")
+    if not args.trial_id.strip():
+        parser.error("--trial-id must be non-empty")
+    return args
 
 
 def sentence_end_near(text: str, position: int, window: int = 400) -> int:
@@ -250,9 +257,10 @@ def main():
         "truncation": False,
         "warmup_runs": 1,
         "seed": SEED,
+        "trial_id": args.trial_id,
         "compression": None if args.mode == "dense" else {
             "scorer": "h2o",
-            "budget_tokens": 2048,
+            "budget_tokens": args.h2o_budget_tokens,
             "observation_window": 32,
             "query_batch_size": 128,
             "batch_decode_queries": True,
@@ -273,7 +281,9 @@ def main():
         return
 
     llm = build_llm(
-        h2o_budget_tokens=2048 if args.mode == "h2o" else None,
+        h2o_budget_tokens=(
+            args.h2o_budget_tokens if args.mode == "h2o" else None
+        ),
         max_model_len=MAX_MODEL_LEN,
         model_revision=MODEL_REVISION,
         enable_prefix_caching=False,
