@@ -30,10 +30,12 @@ from lru.math_grade import grade
 INSTRUCTION = "Please reason step by step, and put your final answer within \\boxed{}."
 
 
-def load_problems(path: str, per_level: int | None, levels, limit: int | None):
-    rows = [json.loads(l) for l in Path(path).read_text(encoding="utf-8").splitlines() if l.strip()]
-    for i, r in enumerate(rows):       # VaSE's task file (the sweep's shared questions) has unique_id
-        r.setdefault("_id", r.get("unique_id") or f"math500-{i}")
+def load_problems(path: str, per_level: int | None, levels, limit: int | None, task: str = "math500"):
+    # split on "\n" only: str.splitlines() also breaks at U+2028, \x85 and the like, which gpqa's text contains
+    rows = [json.loads(l) for l in Path(path).read_text(encoding="utf-8").split("\n") if l.strip()]
+    for i, r in enumerate(rows):       # VaSE's task files (the sweep's shared questions): unique_id (math), id (aime26, gpqa)
+        r.setdefault("_id", r.get("unique_id") or f"{task}-{r['id'] if r.get('id') is not None else i}")
+        r.setdefault("problem", r.get("question"))      # gpqa's file calls the problem "question"
         r["level"] = int(r["level"]) if str(r.get("level", "")).isdigit() else r.get("level")
         r.setdefault("subject", None)
     if levels:
@@ -51,13 +53,16 @@ def load_problems(path: str, per_level: int | None, levels, limit: int | None):
     return rows
 
 
-def build_prompt(tok, problem: str) -> str:
-    messages = [{"role": "user", "content": f"{problem}\n{INSTRUCTION}"}]
+def build_prompt(tok, problem: str, task: str = "math500") -> str:
+    # gpqa's question already ends with its own answer-format line (VaSE adds no instruction there either)
+    content = problem if task == "gpqa" else f"{problem}\n{INSTRUCTION}"
+    messages = [{"role": "user", "content": content}]
     return tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
 
 
 def main():
     p = argparse.ArgumentParser()
+    p.add_argument("--task", default="math500", help="math500 (default), aime26 or gpqa: names the run and picks the prompt")
     p.add_argument("--model", default="Qwen/Qwen2.5-3B-Instruct")
     p.add_argument("--model_revision", default=None)
     p.add_argument("--data_file", default=str(Path(__file__).parent / "data" / "math500.jsonl"))
@@ -112,9 +117,9 @@ def main():
     if meter.enabled:
         print(f"idle GPU power: {meter.idle_w:.1f} W")
 
-    rows = load_problems(args.data_file, args.per_level, args.levels, args.limit)
+    rows = load_problems(args.data_file, args.per_level, args.levels, args.limit, args.task)
     run_info = {
-        "task": "math500", "model": args.model, "dtype": args.dtype,
+        "task": args.task, "model": args.model, "dtype": args.dtype,
         "budget": args.budget, "ratio": None, "policy": args.policy,
         "keep_first": args.keep_first, "prefill_chunk": args.prefill_chunk,
         "mode": "generate", "max_new_tokens": args.max_new_tokens, "forced": False,
@@ -130,7 +135,7 @@ def main():
     print(f"{len(todo)} problems to run: {run_info}")
 
     def ids_for(r):
-        return tok(build_prompt(tok, r["problem"]), return_tensors="pt",
+        return tok(build_prompt(tok, r["problem"], args.task), return_tensors="pt",
                    add_special_tokens=False).input_ids
 
     gen_kwargs = dict(max_new_tokens=args.max_new_tokens, prefill_chunk=args.prefill_chunk,
