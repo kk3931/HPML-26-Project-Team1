@@ -140,7 +140,7 @@ def inference_config(args, model_revision: str, gpu: str | None) -> dict[str, An
             "decode_eviction_interval": 32,
         }
     return {
-        "model": MODEL,
+        "model": getattr(args, "model", MODEL),
         "model_revision": model_revision,
         "dtype": "bfloat16",
         "attention_backend": "FLASH_ATTN",
@@ -240,6 +240,9 @@ def completion_record(
     sample = prepared.sample
     capped = finish_reason == "length" or output_tokens >= args.max_new_tokens
     logical = memory.get("logical_kv_eviction", {})
+    cache = memory.get("h2o_cache") or {}
+    phases = memory.get("phase_energy") or {}
+    prefill, decode = phases.get("prefill") or {}, phases.get("decode") or {}
     pool = memory.get("physical_block_pool", {})
     profiling = memory.get("profiling")
     energy = energy_metrics(energy, output_tokens, score.correct)
@@ -253,7 +256,7 @@ def completion_record(
         "prompt_variant": sample.prompt_variant,
         "prompt_hash": prepared.prompt_hash,
         "input_tokens": len(prepared.token_ids),
-        "model": MODEL,
+        "model": getattr(args, "model", MODEL),
         "model_revision": args.model_revision,
         "gpu": gpu,
         "mode": args.mode,
@@ -278,6 +281,15 @@ def completion_record(
             output_tokens / latency if latency and output_tokens else None
         ),
         "timing": phase,
+        # Zeus windows split at the first decode step (prefill includes the first token)
+        "prefill_gpu_energy_joules": prefill.get("gpu_energy_j"),
+        "decode_gpu_energy_joules": decode.get("gpu_energy_j"),
+        "prefill_window_seconds": prefill.get("time_s"),
+        "decode_window_seconds": decode.get("time_s"),
+        # per KV head (layer x head group); peak None = never compacted, so every token held
+        "peak_kv_tokens_per_head": cache.get("peak_kv_tokens_per_head"),
+        "evicted_tokens_per_head": cache.get("evicted_tokens_per_head"),
+        "eviction_seconds": cache.get("eviction_seconds"),
         "peak_allocated_gpu_memory_bytes": memory.get(
             "peak_pytorch_allocated_bytes"
         ),
@@ -306,14 +318,16 @@ def completion_record(
         "profiling": profiling,
         "measurement_perturbed_by_profiling": bool(profiling),
         "unavailable_metrics": {
-            "prefill_gpu_energy_joules": (
-                "Zeus exposes one total request energy window, not a "
-                "prefill-specific energy window"
-            ),
-            "decode_gpu_energy_joules": (
-                "Zeus exposes one total request energy window, not a "
-                "decode-specific energy window"
-            ),
+            **({} if phases else {
+                "prefill_gpu_energy_joules": (
+                    "the engine's request states, which split the Zeus "
+                    "windows at the first decode step, were not available"
+                ),
+                "decode_gpu_energy_joules": (
+                    "the engine's request states, which split the Zeus "
+                    "windows at the first decode step, were not available"
+                ),
+            }),
             "kv_operation_gpu_energy_joules": (
                 "Per-operation energy needs power-correlated kernel profiling; "
                 "total request energy is not an estimate"

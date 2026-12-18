@@ -12,6 +12,7 @@ from .adapters import (
     score_response,
 )
 from .core import (
+    MODEL,
     MODEL_REVISION,
     completion_record,
     dry_run_record,
@@ -27,12 +28,13 @@ from .core import (
     write_jsonl,
 )
 
-DATASETS = ("longbench-v2", "niah", "math-500", "gpqa-diamond")
+DATASETS = ("longbench-v2", "niah", "math-500", "gpqa-diamond", "shared")
 DEFAULT_REVISIONS = {
     "longbench-v2": LONGBENCH_REVISION,
     "math-500": MATH_REVISION,
     "gpqa-diamond": GPQA_REVISION,
     "niah": None,
+    "shared": None,
 }
 
 
@@ -51,13 +53,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Write a Chrome/PyTorch CPU+CUDA trace",
     )
     parser.add_argument("--trial-id", default="0", help="Trial ID")
+    parser.add_argument("--task-file",
+                        help="shared: the combined sweep's task file (VaSE's data/{task}/test.jsonl)")
+    parser.add_argument("--task-name", help="shared: its task (math, gsm8k, aime26, gpqa, planted, ...)")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--sample-id", action="append", default=[])
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--max-model-len", type=int, default=9216)
     parser.add_argument("--max-new-tokens", type=int, default=1024)
     parser.add_argument("--dataset-revision")
-    parser.add_argument("--model-revision", default=MODEL_REVISION)
+    parser.add_argument("--model", default=MODEL,
+                        help="Hugging Face model id; H2O was validated on the default")
+    parser.add_argument("--model-revision", default=None,
+                        help=f"default: {MODEL_REVISION} for {MODEL}, else the latest")
     parser.add_argument("--h2o-budget-tokens", type=int, default=2048)
     parser.add_argument("--h2o-observation-window", type=int, default=32)
     parser.add_argument("--h2o-query-batch-size", type=int, default=128)
@@ -70,6 +78,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--niah-depths", default="10,50,90")
     parser.add_argument("--warmup-runs", type=int, default=0)
     args = parser.parse_args(argv)
+    if args.model_revision is None and args.model == MODEL:
+        args.model_revision = MODEL_REVISION
     args.sample_id = [
         item for value in args.sample_id
         for item in value.split(",") if item.strip()
@@ -78,6 +88,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         args.niah_depths = tuple(int(value) for value in args.niah_depths.split(","))
     except ValueError:
         parser.error("--niah-depths must contain comma-separated integers")
+    if args.dataset == "shared" and not (args.task_file and args.task_name):
+        parser.error("--dataset shared needs --task-file and --task-name")
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be positive")
     if min(args.max_model_len, args.max_new_tokens, args.context_tokens) < 1:
@@ -174,6 +186,7 @@ def _gpu_run(args, prepared, tokenizer):
         raise RuntimeError("non-dry-run evaluation requires a CUDA GPU")
     llm = build_llm(
         h2o_budget_tokens=args.h2o_budget_tokens if args.mode == "h2o" else None,
+        model=args.model,
         max_model_len=args.max_model_len,
         model_revision=args.model_revision,
         enable_prefix_caching=False,
@@ -247,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
     from transformers import AutoTokenizer
 
     tokenizer = AutoTokenizer.from_pretrained(
-        "Qwen/Qwen3-4B-Instruct-2507", revision=args.model_revision,
+        args.model, revision=args.model_revision,
     )
     samples = load_samples(args.dataset, args, tokenizer)
     prepared, exclusions = _prepare(args, tokenizer, samples)

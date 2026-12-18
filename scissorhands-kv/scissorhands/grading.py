@@ -1,4 +1,4 @@
-"""Answer extraction and grading for the reasoning tasks (MATH-500, GSM8K).
+"""Answer extraction and grading for the reasoning tasks (MATH-500, GSM8K, AIME, HMMT; GPQA by option letter).
 
 The model is asked to put its final answer in \\boxed{}. Grading compares the last boxed answer with the
 reference after the normalisation used by the MATH benchmark (Hendrycks et al., 2021: `is_equiv` and
@@ -45,9 +45,24 @@ def last_number(text: str) -> Optional[str]:
     return nums[-1].replace(",", "") if nums else None
 
 
+CHOICE_TASKS = ("gpqa",)  # multiple choice: the answer is a letter A-D
+
+
+def choice_letter(text: Optional[str]) -> Optional[str]:
+    """The option letter in a boxed answer such as "C", "(C)", "\\text{C}" or "C. 10^-4 eV"; None if none."""
+    m = re.match(r"\W*(?:\\text(?:bf)?\{\s*)?\(?([A-Da-d])\b", (text or "").strip())
+    return m.group(1).upper() if m else None
+
+
 def extract_answer(text: str, task: str) -> Optional[str]:
-    """The model's final answer: the last \\boxed{}, else (GSM8K only) "answer is X" or the last number."""
+    """The model's final answer: the last \\boxed{}, else (GSM8K only) "answer is X" or the last number.
+    For a multiple-choice task, the option letter (from the box, else "answer is (X)")."""
     boxed = last_boxed(text)
+    if task in CHOICE_TASKS:
+        if boxed is not None:
+            return choice_letter(boxed)
+        m = re.findall(r"answer is[:\s]*\(?([A-D])\b", text or "")
+        return m[-1] if m else None
     if boxed is not None:
         return boxed.strip()
     if task == "gsm8k":

@@ -1,5 +1,6 @@
 from typing import Any, Optional
 import math
+import time
 import torch
 import torch.nn.functional as F
 
@@ -23,6 +24,51 @@ class EvictCache(Cache):
             for l in range(config.num_hidden_layers)
         ]
         super().__init__(layers=layers)
+
+    # ---- statistics shared with scissorhands-kv (combine_results.py puts them side by side) ----
+    def evictions(self) -> int:
+        """Evictions so far, per layer (every layer evicts at the same steps)."""
+        return self.layers[0].n_evictions
+
+    def eviction_seconds(self) -> float:
+        """Time spent in eviction, all layers (reads the CUDA events: one sync, at the end)."""
+        return sum(layer.eviction_seconds() for layer in self.layers)
+
+    def row_snapshot(self, row: int) -> dict:
+        """What row_stats needs about batch row `row` now, kept on the GPU (no sync beyond the
+        cache length), so a row can be recorded before a batch shrink drops it and its
+        statistics computed later, outside the measured decode."""
+        return {"positions": [layer.held_positions(row) for layer in self.layers],
+                "total": self.layers[0].cumulative_length, "evictions": self.evictions()}
+
+    @staticmethod
+    def row_stats(snap: dict, needle=None, bins: int = 10) -> dict:
+        """From a row_snapshot taken after snap["total"] tokens (prompt + generated so far):
+        kept_by_position  share of tokens still cached in each of `bins` slices of the sequence,
+                          over all layers and KV heads (None if nothing was evicted),
+        needle_seen       share of (layer, KV head) pairs whose cache holds every position in
+                          `needle` (None without a needle),
+        evictions         evictions per layer;
+        the definitions of scissorhands-kv's cache.kept_by_position and cache.seen_share."""
+        total = snap["total"]
+        kept = torch.zeros(bins, dtype=torch.long)
+        hit = pairs = slots = 0
+        want = torch.tensor(needle) if needle else None
+        for pos in snap["positions"]:
+            pos = pos.cpu().long()                                   # [len, Hkv]
+            slots += pos.shape[1]
+            kept += torch.bincount((pos.flatten() * bins // total).clamp(max=bins - 1), minlength=bins)
+            if want is not None:
+                present = (pos[..., None] == want).any(dim=0).all(dim=-1)  # [Hkv]
+                hit += int(present.sum())
+                pairs += present.numel()
+        capacity = torch.bincount(torch.arange(total) * bins // total, minlength=bins)
+        return {
+            "kept_by_position": None if not snap["evictions"] else
+            [round(x, 4) for x in (kept / (capacity * slots).clamp(min=1)).tolist()],
+            "needle_seen": hit / pairs if pairs else None,
+            "evictions": snap["evictions"],
+        }
 
 
 class EvictLayer(DynamicLayer):
@@ -64,6 +110,12 @@ class EvictLayer(DynamicLayer):
         # impl cudagraph: keep the query buffer's write position on the GPU, so a captured decode
         # step writes to the right slot on every replay (a host int would be fixed at capture)
         self.device_q_pos = device_q_pos
+        # Statistics (row_stats, eviction_seconds). Token positions are written only at eviction,
+        # which always runs eagerly: slots past _pos_valid hold consecutive positions, ending at
+        # cumulative_length, so they are filled in when they are needed.
+        self.n_evictions = 0
+        self._evict_events = []   # (start, end) CUDA events, or (seconds, None) on the CPU
+        self._pos_valid = 0
 
         if verbose and layer_idx == 0:
             print(
@@ -85,6 +137,9 @@ class EvictLayer(DynamicLayer):
             dtype=self.dtype, device=self.device,
         )
         self.cache_seqlens = torch.zeros(batch_size, dtype=torch.int32, device=self.device)
+        # original token position of every cache slot (statistics only; see __init__)
+        self.pos = torch.zeros(batch_size, max_cache_len, num_kv_heads, dtype=torch.int32, device=self.device)
+        self._pos_valid = 0
         self.is_initialized = True
         if self.verbose and self.layer_idx == 0:
             print(f'self.k_cache shape: {self.k_cache.shape}')
@@ -157,7 +212,54 @@ class EvictLayer(DynamicLayer):
         """Whether a decode step that brings the cache to cur_len tokens runs eviction."""
         return cur_len > self.token_budget and cur_len % self.residual_length == 0
 
+    def current_len(self) -> int:
+        return self._cur_len if self.host_cache_len else int(self.cache_seqlens[0].item())
+
+    def _fill_positions(self, cur_len: int) -> None:
+        """Write the positions of slots [_pos_valid, cur_len): appended since the last eviction, so
+        consecutive, and the last of them is token cumulative_length - 1."""
+        n = cur_len - self._pos_valid
+        if n > 0:
+            start = self.cumulative_length - n
+            self.pos[:, self._pos_valid:cur_len] = torch.arange(
+                start, start + n, dtype=torch.int32, device=self.pos.device)[None, :, None]
+            self._pos_valid = cur_len
+
+    def held_positions(self, row: int) -> torch.Tensor:
+        """[len, Hkv] original positions of the tokens cached for batch row `row` (a copy, on the
+        cache's device)."""
+        cur_len = self.current_len()
+        self._fill_positions(cur_len)
+        return self.pos[row, :cur_len].clone()
+
+    def eviction_seconds(self) -> float:
+        total = 0.0
+        for start, end in self._evict_events:
+            if end is None:
+                total += start
+            else:
+                end.synchronize()
+                total += start.elapsed_time(end) / 1000
+        return total
+
     def _run_eviction(self, cur_len: int) -> None:
+        """Evict down to the budget, timed (CUDA events: no sync in the decode loop) and counted."""
+        on_gpu = self.k_cache.is_cuda
+        if on_gpu:
+            start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+            start.record()
+        else:
+            t0 = time.perf_counter()
+        self._fill_positions(cur_len)
+        self._evict(cur_len)
+        self.n_evictions += 1
+        if on_gpu:
+            end.record()
+            self._evict_events.append((start, end))
+        else:
+            self._evict_events.append((time.perf_counter() - t0, None))
+
+    def _evict(self, cur_len: int) -> None:
         def select_remaining_based_on_scores(ids_to_keep, scores, n_remain):
             scores.scatter_(dim=-1, index=ids_to_keep, value=float('-inf'))
             ids_remain = scores.topk(n_remain, dim=-1, largest=True).indices
@@ -280,6 +382,11 @@ class EvictLayer(DynamicLayer):
             raise NotImplementedError(f"{self.MODE} not matched in cache_utils.py!")
 
         assert ids_to_keep.size(-1) == K
+        # the kept tokens' positions move with them (statistics only)
+        pos_candidates = self.pos[:, :cur_len - residual].transpose(1, 2)  # [B, Hkv, cur_len - residual]
+        self.pos[:, :K].copy_(torch.gather(pos_candidates, 2, ids_to_keep.to(torch.int64)).transpose(1, 2))
+        self.pos[:, K:self.token_budget].copy_(self.pos[:, cur_len - residual:cur_len])
+        self._pos_valid = self.token_budget
         ids_to_keep = ids_to_keep[..., None].expand(-1, -1, -1, head_dim)
 
         k_compress = torch.gather(k_candidates, dim=2, index=ids_to_keep)
@@ -308,6 +415,7 @@ class EvictLayer(DynamicLayer):
         self.k_cache = self.k_cache[indices].contiguous()
         self.v_cache = self.v_cache[indices].contiguous()
         self.cache_seqlens = self.cache_seqlens[indices].contiguous()
+        self.pos = self.pos[indices].contiguous()
         if hasattr(self, 'queries'):
             self.queries = self.queries[indices].contiguous()
         if hasattr(self, 'G'):

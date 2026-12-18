@@ -305,6 +305,88 @@ def resolve_model_revision(args: argparse.Namespace):
     return resolved, config
 
 
+class CudaTimer:
+    """GPU time spent in wrapped calls, from CUDA events read after the measured request (no sync
+    inside it). Nested wrapped calls count once; calls made during CUDA graph capture are skipped."""
+
+    def __init__(self) -> None:
+        self.pairs: list[tuple[Any, Any]] = []
+        self.depth = 0
+
+    def wrap(self, fn):
+        timer = self
+
+        def timed(*args, **kwargs):
+            if (timer.depth or not torch.cuda.is_available()
+                    or torch.cuda.is_current_stream_capturing()):
+                return fn(*args, **kwargs)
+            start = torch.cuda.Event(enable_timing=True)
+            end = torch.cuda.Event(enable_timing=True)
+            start.record()
+            timer.depth += 1
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                timer.depth -= 1
+                end.record()
+                timer.pairs.append((start, end))
+        return timed
+
+    def reset(self) -> None:
+        self.pairs = []
+
+    def seconds(self) -> float:
+        if not self.pairs:
+            return 0.0
+        torch.cuda.synchronize()
+        return sum(start.elapsed_time(end) for start, end in self.pairs) / 1000
+
+
+class PhaseWindows:
+    """Zeus windows for prefill (the prompt and the first token) and decode (the rest), split at the
+    first engine step where no request is still prefilling. Without the engine's request states
+    (fakes, other engines) the split is unavailable and result stays None."""
+
+    def __init__(self, llm, monitor, tag: str) -> None:
+        self.llm, self.monitor, self.tag = llm, monitor, tag
+        self.phase: str | None = None
+        self.windows: dict[str, dict[str, float | None]] = {}
+        processor = getattr(llm.llm_engine, "output_processor", None)
+        self.available = hasattr(processor, "request_states")
+
+    def begin(self) -> None:
+        if self.available:
+            self.phase = "prefill"
+            self.monitor.begin_window(f"{self.tag}-prefill")
+
+    def before_step(self) -> None:
+        if self.phase != "prefill":
+            return
+        states = list(self.llm.llm_engine.output_processor.request_states.values())
+        if states and not any(getattr(s, "is_prefilling", False) for s in states):
+            self._end()
+            self.phase = "decode"
+            self.monitor.begin_window(f"{self.tag}-decode")
+
+    def _end(self) -> None:
+        measurement = self.monitor.end_window(f"{self.tag}-{self.phase}")
+        energy = getattr(measurement, "gpu_energy", None)
+        self.windows[self.phase] = {
+            "time_s": getattr(measurement, "time", None),
+            "gpu_energy_j": float(sum(energy.values())) if energy else None,
+        }
+
+    def end(self) -> dict[str, dict[str, float | None]] | None:
+        if self.phase is not None:
+            self._end()
+            self.phase = None
+        if not self.available:
+            return None
+        # a request that ended in prefill (one output token) has no decode phase
+        self.windows.setdefault("decode", {"time_s": 0.0, "gpu_energy_j": 0.0})
+        return self.windows
+
+
 class CacheObserver:
     def __init__(self, llm) -> None:
         core_client = llm.llm_engine.engine_core
@@ -325,6 +407,12 @@ class CacheObserver:
         self.compression_free_calls = 0
         self.compression_freed_blocks = 0
         self.logical_eviction_events: list[dict[str, int]] = []
+        # Per (compressed layer, head group) unit; every KV head of a group keeps the same tokens.
+        self.peak_entries_per_unit = 0
+        self.removed_entries = 0
+        self.units = 0
+        self.eviction_timer = CudaTimer()
+        self._timed_originals: list[tuple[Any, str, Any]] = []
         if self.enabled:
             def get_new_block_ids(num_blocks):
                 result = self._get_new_block_ids(num_blocks)
@@ -366,7 +454,7 @@ class CacheObserver:
                     prev = args[2]
                 if metadata is None and len(args) >= 5:
                     metadata = args[4]
-                result = original_run_request(executor, *args, **kwargs)
+                result = timed_run_request(executor, *args, **kwargs)
                 if prev is not None and metadata is not None:
                     before_entries = prev.astype(np.int64, copy=True) + int(
                         metadata.chunk_len
@@ -377,15 +465,59 @@ class CacheObserver:
                         "cached_entries_before": int(before_entries.sum()),
                         "removed_entries": int(removed.sum()),
                     })
+                    self._count_units(before_entries, kept)
                 return result
 
+            timed_run_request = self.eviction_timer.wrap(original_run_request)
             CompressionExecutor.run_request = observe_run_request
+            # The rest of an eviction outside the forward pass: the score accumulation and
+            # the keep decision. Query capture inside attention is part of the forward.
+            from vllm.v1.attention.compression.compressor import KVCompressor
+
+            for name in ("prepare_keep_decision", "accumulate_pending_queries"):
+                original = getattr(KVCompressor, name, None)
+                if original is not None:
+                    self._timed_originals.append((KVCompressor, name, original))
+                    setattr(KVCompressor, name, self.eviction_timer.wrap(original))
+
+    def _count_units(self, before_entries, kept) -> None:
+        """Peak tokens held and tokens removed per unit, from one compaction: the cache holds
+        before_entries (the chunk included) until it keeps `kept`."""
+        before = np.asarray(before_entries, dtype=np.int64)
+        if before.ndim < kept.ndim:  # one length per layer, shared by its head groups
+            before = before.reshape(before.shape + (1,) * (kept.ndim - before.ndim))
+        before = np.broadcast_to(before, kept.shape)
+        if kept.size:
+            self.peak_entries_per_unit = max(self.peak_entries_per_unit, int(before.max()))
+            self.removed_entries += int(np.maximum(before - kept, 0).sum())
+            self.units = int(kept.size)
 
     def reset(self) -> None:
         self.min_free_blocks = self.pool.get_num_free_blocks()
         self.compression_free_calls = 0
         self.compression_freed_blocks = 0
         self.logical_eviction_events = []
+        self.peak_entries_per_unit = 0
+        self.removed_entries = 0
+        self.units = 0
+        self.eviction_timer.reset()
+
+    def cache_stats(self) -> dict[str, Any]:
+        """Per KV head: the most tokens held at once (None when nothing was ever compacted: the
+        cache then held every token), the tokens eviction removed, and the GPU time evicting."""
+        return {
+            "peak_kv_tokens_per_head": self.peak_entries_per_unit or None,
+            "evicted_tokens_per_head": (
+                self.removed_entries / self.units if self.units else 0.0
+            ),
+            "eviction_seconds": self.eviction_timer.seconds(),
+            "compressed_units": self.units,
+            "unit": "compressed layer x KV-head group (its heads keep the same tokens)",
+            "eviction_timing": (
+                "CUDA events around KVCompressor.prepare_keep_decision, "
+                "accumulate_pending_queries and CompressionExecutor.run_request"
+            ),
+        }
 
     def snapshot(self) -> dict[str, Any]:
         total = self.pool.num_gpu_blocks - 1
@@ -398,6 +530,7 @@ class CacheObserver:
         )
         return {
             "logical_kv_eviction": logical,
+            "h2o_cache": self.cache_stats(),
             "physical_block_pool": {
                 "ragged": self.enabled,
                 "configured_blocks_excluding_null": total,
@@ -423,6 +556,9 @@ class CacheObserver:
             from vllm.v1.attention.compression.executor import CompressionExecutor
 
             CompressionExecutor.run_request = self._compression_run_request
+        for owner, name, original in self._timed_originals:
+            setattr(owner, name, original)
+        self._timed_originals = []
 
 
 def memory_snapshot() -> dict[str, int | None]:
@@ -474,6 +610,9 @@ def measure_generation(
         ) if profile_out else nullcontext()
     )
     monitor.begin_window(window)
+    phases = PhaseWindows(llm, monitor, window)
+    phases.begin()
+    phase_energy = None
     with profile_context as profiler:
         original_step = llm.llm_engine.step
         sampled_h2o = bool(
@@ -518,6 +657,15 @@ def measure_generation(
 
             llm.llm_engine.step = profiled_step
 
+        if phases.available:
+            inner_step = llm.llm_engine.step
+
+            def phase_step():
+                phases.before_step()
+                return inner_step()
+
+            llm.llm_engine.step = phase_step
+
         start = time.perf_counter()
         try:
             request_output = llm.generate(
@@ -534,6 +682,7 @@ def measure_generation(
             latency = time.perf_counter() - start
         finally:
             llm.llm_engine.step = original_step
+            phase_energy = phases.end()
     measurement = monitor.end_window(window)
     profiling = None
     if profile_out:
@@ -565,6 +714,7 @@ def measure_generation(
         - before["pytorch_allocated_bytes"],
     }
     memory.update(observer.snapshot())
+    memory["phase_energy"] = phase_energy
     memory["profiling"] = profiling
     memory["gpu_utilization_percent"] = None
     memory["gpu_utilization_unavailable_reason"] = (

@@ -38,12 +38,17 @@ def merge_shard_files(output_runnum_subdir):
     )
 
     merged_lens, merged_batch_times, merged_batch_energy = [], [], []
+    merged_cache, merged_batch_cache = [], []
     has_energy = True
     for info_file in info_files:
         with open(info_file, 'r') as f:
             info = json.load(f)
         merged_lens.extend(info['generate_lens'])
         merged_batch_times.extend(info.get('batch_times', []))
+        # cache statistics: shards written before they were recorded count as unknown (None)
+        n = len(info['generate_lens'])
+        merged_cache.extend(info.get('cache_stats') or [None] * n)
+        merged_batch_cache.extend(info.get('batch_cache') or [None] * n)
         if 'batch_energy' in info:
             merged_batch_energy.extend(info['batch_energy'])
         else:
@@ -51,6 +56,8 @@ def merge_shard_files(output_runnum_subdir):
     merged_info = {}
     merged_info['generate_lens'] = merged_lens
     merged_info['batch_times'] = merged_batch_times
+    merged_info['cache_stats'] = merged_cache
+    merged_info['batch_cache'] = merged_batch_cache
     if has_energy:
         merged_info['batch_energy'] = merged_batch_energy
     with open(os.path.join(output_runnum_subdir, "other_info.json"), 'w') as f:
@@ -67,6 +74,8 @@ def parse_args():
     parser.add_argument("--output_dir", default="./outputs", type=str)
     parser.add_argument("--rank", default=0, type=int)
     parser.add_argument("--total_run", default=1, type=int)
+    parser.add_argument("--batch_size", default=None, type=int,
+                        help="answers per batch (run_0 ... run_{bs-1} share one batch); default: the task's")
     parser.add_argument("--verbose", action="store_true", help="Whether to print verbose information or not.")
     args = parser.parse_args()
     
@@ -95,7 +104,7 @@ def infer(args):
         merge_shard_files(os.path.join(args.output_dir, f"run_{run_i}"))
     # HF writes per-batch `batch_times` (sec), identical across run_0 ... run_{bs-1};
     # vllm writes a single `total_time` (min) per independent run. Normalize to seconds.
-    bs = choose_task_config(model_size=None)[args.data_name]["bs"]
+    bs = args.batch_size or choose_task_config(model_size=None)[args.data_name]["bs"]
     total_time = 0.0
     for run_i in range(args.total_run):
         with open(os.path.join(args.output_dir, f"run_{run_i}", "other_info.json"), 'r') as f:
@@ -118,6 +127,17 @@ def infer(args):
             break
         energy_by_group[run_i] = records[:limit] if limit > 0 else records
     group_batch_energy = None if energy_by_group is None else [r for rs in energy_by_group.values() for r in rs]
+    # Cache statistics (eval_hf.py): per rollout and question, and per batch like batch_energy.
+    cache_by_run, batch_cache_by_group = {}, {}
+    for run_i in range(args.total_run):
+        with open(os.path.join(args.output_dir, f"run_{run_i}", "other_info.json"), 'r') as f:
+            info = json.load(f)
+        n = len(info['generate_lens'])
+        stats = info.get('cache_stats') or [None] * n
+        cache_by_run[run_i] = stats[:limit] if limit > 0 else stats
+        if run_i % bs == 0:
+            records = info.get('batch_cache') or [None] * n
+            batch_cache_by_group[run_i] = records[:limit] if limit > 0 else records
     energy_generated_tokens = 0  # generated tokens on the scored questions, all rollouts
     scored_generate_lens = {}    # run_id -> generate_lens of the scored questions
 
@@ -262,15 +282,58 @@ def infer(args):
             "max_generate_len": max_generate_len,
             "total_time_s": total_time,
             "energy": energy_metrics,
+            "cache": summarize_cache(cache_by_run, batch_cache_by_group),
         }, f, indent=2)
     write_per_question(os.path.join(args.output_dir, "per_question.jsonl"),
-                       total_is_correct_arr, scored_generate_lens, energy_by_group, bs)
+                       total_is_correct_arr, scored_generate_lens, energy_by_group, bs,
+                       cache_by_run, batch_cache_by_group)
     print("Results saved to ", overall_summary_filepath)
 
 
-def write_per_question(path, total_is_correct_arr, scored_generate_lens, energy_by_group, bs):
+def summarize_cache(cache_by_run, batch_cache_by_group):
+    """Cache statistics over all answers, defined as scissorhands-kv's (combine_results.py puts
+    them side by side). cache_by_run: run_id -> per question {kept_by_position, needle_seen,
+    evictions} or None; batch_cache_by_group: first run_id of a group -> per question
+    {eviction_s, needle_seen_prefill} or None. Means skip unknowns; None if nothing is known.
+
+      evictions_per_answer   eviction events an answer went through (each evicts in every layer)
+      eviction_s_per_answer  time in eviction, all layers, per answer (a batch's time / its answers)
+      needle_seen_prefill    share of (layer, KV head) pairs holding the planted fact after prefill
+      needle_seen_end        the same when the answer's last token was produced
+      kept_by_position       share of each tenth of the sequence still cached at the end, over the
+                             answers that evicted
+      peak_gpu_mb            the most GPU memory any batch allocated (weights, KV cache of all its
+                             rollouts, activations): what the config needs
+      n_answers_with_stats   answers these are computed from
+    """
+    def mean(xs):
+        xs = [x for x in xs if x is not None]
+        return float(np.mean(xs)) if xs else None
+
+    rows = [r for stats in cache_by_run.values() for r in stats if r is not None]
+    kept = [r["kept_by_position"] for r in rows if r.get("kept_by_position")]
+    batches = [(g, b) for g, recs in batch_cache_by_group.items() for b in recs if b is not None]
+    # answers per batch: the group's rollouts (runs g .. next group)
+    starts = sorted(batch_cache_by_group)
+    size = {g: (starts[i + 1] if i + 1 < len(starts) else len(cache_by_run)) - g for i, g in enumerate(starts)}
+    eviction_s = [b.get("eviction_s") for _, b in batches]
+    answers = sum(size[g] for g, b in batches if b.get("eviction_s") is not None)
+    return {
+        "evictions_per_answer": mean([r.get("evictions") for r in rows]),
+        "eviction_s_per_answer": (sum(x for x in eviction_s if x is not None) / answers) if answers else None,
+        "needle_seen_prefill": mean([b.get("needle_seen_prefill") for _, b in batches]),
+        "needle_seen_end": mean([r.get("needle_seen") for r in rows]),
+        "kept_by_position": [float(x) for x in np.mean(kept, axis=0)] if kept else None,
+        "peak_gpu_mb": max((b["peak_gpu_mb"] for _, b in batches if b.get("peak_gpu_mb") is not None), default=None),
+        "n_answers_with_stats": len(rows),
+    }
+
+
+def write_per_question(path, total_is_correct_arr, scored_generate_lens, energy_by_group, bs,
+                       cache_by_run=None, batch_cache_by_group=None):
     """One row per (run group, question): its energy record (shared by the group's rollouts)
-    plus correctness and generated length of each rollout. energy_by_group may be None."""
+    plus correctness and generated length of each rollout, and the cache statistics (per rollout,
+    and the batch's). energy_by_group may be None."""
     total_run, n_questions = total_is_correct_arr.shape
     with open(path, "w") as f:
         for group_start in range(0, total_run, bs):
@@ -282,6 +345,11 @@ def write_per_question(path, total_is_correct_arr, scored_generate_lens, energy_
                     "correct": [bool(total_is_correct_arr[r, q]) for r in runs],
                     "generate_len": [scored_generate_lens[r][q] for r in runs],
                     "energy": energy_by_group[group_start][q] if energy_by_group else None,
+                    "cache": [cache_by_run[r][q] if cache_by_run and q < len(cache_by_run[r]) else None
+                              for r in runs],
+                    "batch_cache": (batch_cache_by_group[group_start][q]
+                                    if batch_cache_by_group and q < len(batch_cache_by_group.get(group_start, []))
+                                    else None),
                 }
                 f.write(json.dumps(row) + "\n")
 

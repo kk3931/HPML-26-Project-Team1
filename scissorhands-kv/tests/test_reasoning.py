@@ -136,6 +136,35 @@ def test_bad_budget_flags_rejected(args):
 def test_task_sets_default_max_new_tokens():
     assert R.parse_args(["--out", "x", "--task", "gsm8k"]).max_new_tokens == 1024
     assert R.parse_args(["--out", "x"]).max_new_tokens == 2048
+    assert R.parse_args(["--out", "x", "--task", "gpqa"]).max_new_tokens == 8192
+
+
+@pytest.mark.parametrize("task", ["gpqa", "aime25", "aime26", "hmmt"])
+def test_vase_tasks_load_from_its_data_files(task):
+    """The tasks shared with the VaSE harness read its committed files and normalize to problem/answer."""
+    a = R.parse_args(["--out", "x", "--task", task])
+    path = R.task_file(a)
+    assert path and os.path.exists(path), path
+    ds = R.load_task(a)
+    ex = R.normalize_example(ds[0], 0, task)
+    assert ex["problem"] and ex["answer"]
+    if task == "gpqa":
+        assert ex["answer"] in "ABCD" and "\\boxed" in ex["problem"]
+
+
+@pytest.mark.parametrize("text,want", [
+    (r"... so \boxed{C}", "C"),
+    (r"\boxed{(b)}", "B"),
+    (r"\boxed{\text{D}}", "D"),
+    (r"\boxed{A. 10^-4 eV}", "A"),
+    ("no box, but the answer is (B).", "B"),
+    (r"\boxed{42}", None),
+    ("nothing", None),
+])
+def test_gpqa_choice_letter(text, want):
+    assert extract_answer(text, "gpqa") == want
+    if want:
+        assert is_equiv(extract_answer(text, "gpqa"), want)
 
 
 def test_analyze_and_summarize_accept_rows(run_eval, tmp_path, capsys):

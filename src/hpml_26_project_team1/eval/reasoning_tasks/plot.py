@@ -77,7 +77,9 @@ def accuracy_se(per_question_path):
 
 RESIDUAL = 64  # entries removed by each eviction (vase.py --residual_length default)
 # bytes of KV cache per token: K and V x layers x KV heads x head dim x 2 (bf16); add models here
-KV_BYTES_PER_TOKEN = {"Qwen3-0.6B": 2 * 28 * 8 * 128 * 2}
+KV_BYTES_PER_TOKEN = {"Qwen3-0.6B": 2 * 28 * 8 * 128 * 2,
+                      "Qwen3-4B": 2 * 36 * 8 * 128 * 2,
+                      "Qwen3-14B": 2 * 40 * 8 * 128 * 2}
 
 
 def kv_stats(per_question_path, budget, residual=RESIDUAL):

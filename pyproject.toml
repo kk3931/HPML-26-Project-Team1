@@ -15,6 +15,19 @@ dependencies = [
     "transformers>=4.56",
     "vllm>=0.32.0 ; sys_platform == 'linux'",
     "zeus>=0.16.0",
+    # VaSE harness (src/hpml_26_project_team1/eval/reasoning_tasks), formerly its own requirements.txt
+    "einops",
+    "flash-attn==2.8.3 ; sys_platform == 'linux'",  # VaSE's eviction forward; metadata in [tool.uv]
+    "latex2sympy2==1.9.1",
+    "matplotlib",
+    "numpy",
+    "pandas",
+    "regex",
+    "scipy",
+    "sympy>=1.14",
+    "timeout-decorator",
+    "tqdm>=4.66",
+    "word2number",
 ]
 
 [project.scripts]
@@ -28,6 +41,9 @@ serve = [
     "fastapi>=0.136.3",
     "uvicorn>=0.54.0",
 ]
+wandb = [
+    "wandb",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.1,<0.14.0"]
@@ -38,5 +54,26 @@ dev = [
     "pytest>=8",
 ]
 
+[tool.uv]
+# flash-attn builds against the installed torch, so it can't use an isolated build env. Its metadata is
+# given here so `uv lock` works on any machine without building it (it is only installed on Linux).
+no-build-isolation-package = ["flash-attn"]
+# latex2sympy2 1.9.1 pins antlr4 4.7.2, whose runtime imports typing.io (gone in Python 3.13). 4.9.3 still
+# reads its generated parser (it prints "ANTLR runtime and generated code versions disagree" once);
+# 4.10+ can't.
+override-dependencies = ["antlr4-python3-runtime==4.9.3"]
+
+[[tool.uv.dependency-metadata]]
+name = "flash-attn"
+version = "2.8.3"
+requires-dist = ["torch", "einops"]
+
 [tool.pytest.ini_options]
-testpaths = ["scissorhands-kv/tests"]
+# Each test folder puts its own project folder on sys.path. Test file names must stay unique across
+# the folders (pytest's default import mode imports them by basename).
+testpaths = [
+    "scissorhands-kv/tests",
+    "lru-kv/tests",
+    "src/hpml_26_project_team1/eval/reasoning_tasks/tests",
+    "tests",
+]

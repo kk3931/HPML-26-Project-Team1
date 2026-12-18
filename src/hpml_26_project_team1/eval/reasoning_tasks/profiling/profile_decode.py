@@ -101,7 +101,7 @@ class Setup:
         wrap_evict_attn_forward(MODEL)
         self.tokenizer = AutoTokenizer.from_pretrained(MODEL)
         self.model = AutoModelForCausalLM.from_pretrained(
-            MODEL, torch_dtype=torch.bfloat16, device_map="cuda:0", attn_implementation="flash_attention_2").eval()
+            MODEL, dtype=torch.bfloat16, device_map="cuda:0", attn_implementation="flash_attention_2").eval()
         enc = build_prompt(self.tokenizer, task, question)
         self.prompt_len = enc["input_ids"].shape[1]
         if budget == "control":  # above prompt + generation, multiple of the residual

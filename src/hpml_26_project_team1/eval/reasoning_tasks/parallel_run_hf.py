@@ -17,6 +17,11 @@ def choose_task_config(model_size):
             "math":          {"bs": 8,  "total_run": 8,  "n_examples": 500},
             "gpqa":          {"bs": 8,  "total_run": 8,  "n_examples": 198},
             "livecodebench": {"bs": 8,  "total_run": 8,  "n_examples": 383},
+            # Shared with scissorhands-kv (written by scripts/export_tasks.py). The long-document
+            # tasks get one rollout: their prompts run to 32k tokens.
+            "gsm8k":         {"bs": 8,  "total_run": 8,  "n_examples": 1319},
+            "longbench_v2":  {"bs": 1,  "total_run": 1,  "n_examples": 503},
+            "planted":       {"bs": 1,  "total_run": 1,  "n_examples": 120},
         }
     else:
         raise ValueError(f"Not support model_size: {model_size}")
@@ -54,6 +59,9 @@ if __name__ == "__main__":
     parser.add_argument("--run_end_id", type=int)
     parser.add_argument("--n_examples", type=int, default=None,
                         help="Use only the first n questions of each task (generation and scoring); default: all")
+    parser.add_argument("--rollouts", type=int, default=None,
+                        help="answers per question, decoded as one batch (default: the task's)")
+    parser.add_argument("--greedy", action="store_true", help="greedy decoding instead of sampling")
     parser.add_argument("--zeus", action="store_true", help="measure GPU energy per batch with Zeus")
     parser.add_argument("--impl", default="baseline", help="decode-loop optimization level (impls.py)")
     parser.add_argument("--verbose", action="store_true", help="whether to print verbose information or not")
@@ -82,6 +90,8 @@ if __name__ == "__main__":
 
         bs = task_config[task]["bs"]
         total_run = task_config[task]["total_run"]
+        if args.rollouts is not None:
+            bs = total_run = args.rollouts
         if args.run_end_id is None:
             batched_run = total_run // bs
         else:
@@ -144,7 +154,7 @@ if __name__ == "__main__":
                 "model": model_dir, "task": task, "sparsity_method": sparsity_method,
                 "bs": bs, "total_run": total_run, "n_examples": n_examples,
                 "max_tokens": int(max_tokens), "attention_implementation": attention_implementation,
-                "cli_params": cli_params, "zeus": args.zeus, "impl": args.impl,
+                "cli_params": cli_params, "zeus": args.zeus, "impl": args.impl, "greedy": args.greedy,
             })
 
             job_queue = deque()
@@ -195,6 +205,8 @@ if __name__ == "__main__":
                     # pass it for --n_examples (otherwise a single-GPU run generates everything).
                     if num_gpus > 1 or args.n_examples is not None:
                         cmd += ["--ex_start_i", str(ex_start_i), "--ex_end_i", str(ex_end_i)]
+                    if args.greedy:
+                        cmd.append("--greedy")
                     if args.zeus:
                         cmd.append("--zeus")
                     cmd += ["--impl", args.impl]
@@ -213,6 +225,7 @@ if __name__ == "__main__":
                     "--limit", str(limit),
                     "--output_dir", output_config_subdir,
                     "--total_run", str(total_run),
+                    "--batch_size", str(bs),
                 ]
 
                 try:

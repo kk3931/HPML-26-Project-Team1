@@ -46,6 +46,6 @@ if __name__ == "__main__":
     tokenizer = AutoTokenizer.from_pretrained(args.model_name)
     tokenized_data, all_answers = load_gsm8k(args.model_name, tokenizer, args.n_samples, args.split, args.batch_size)
     visualize_token(tokenizer, tokenized_data[0]['input_ids'][0])
-    model = AutoModelForCausalLM.from_pretrained(args.model_name, torch_dtype=torch.bfloat16,
+    model = AutoModelForCausalLM.from_pretrained(args.model_name, dtype=torch.bfloat16,
         attn_implementation=args.attn_impl, device_map="cuda:0")
     hf_generation(model, tokenized_data, tokenizer, args.max_length)

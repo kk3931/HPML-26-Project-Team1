@@ -158,3 +158,17 @@ def test_step_hook_runs_once_per_step_with_the_active_rows():
     forwards = [shape[0] for kind, shape in events if kind == "forward"]
     assert [step for step, _ in calls] == list(range(len(forwards)))
     assert [rows for _, rows in calls] == forwards  # 2, 2, 2, 1, 1: rows before each forward
+
+
+def test_cache_stats_without_eviction_keep_everything():
+    """Dense (no eviction cache): every row reports nothing evicted and the needle kept."""
+    model = CountingModel([])
+    stats = {}
+    batch_exist_generate(model, input_ids=torch.tensor([[1, 1, 1, 17], [1, 1, 1, 15]]), max_length=64,
+                         do_sample=False, cache_stats_out=stats, needle_positions=[1, 2])
+    assert stats["eviction_s"] == 0.0 and stats["needle_seen_prefill"] == 1.0
+    assert stats["rows"] == {r: {"kept_by_position": None, "needle_seen": 1.0, "evictions": 0} for r in (0, 1)}
+    stats = {}
+    batch_exist_generate(model, input_ids=torch.tensor([[1, 1, 1, 17]]), max_length=64, do_sample=False,
+                         cache_stats_out=stats)
+    assert stats["needle_seen_prefill"] is None and stats["rows"][0]["needle_seen"] is None

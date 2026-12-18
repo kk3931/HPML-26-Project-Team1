@@ -258,3 +258,12 @@ def test_fixed_budget_below_the_protected_floor_is_raised_not_a_crash(run_eval):
     # 17 passes the start-up check (10 recent tokens), but each question's 3 protected tokens need 23
     rows = read(run_eval("--budget", "17", "--question_first", "--protect_question"))
     assert len(rows) == 3 and all(r["budget"] == 23 and not r["error"] for r in rows)
+
+
+def test_extract_answer_takes_the_final_answer_of_a_thinking_model():
+    thinking = ("<think>Maybe the correct answer is (B)... no, the code was 4417, so the correct answer is (C)."
+                "</think>\nThe correct answer is (C)")
+    assert E.extract_answer(thinking) == "C"
+    assert E.extract_answer("The correct answer is (A)") == "A"
+    assert E.extract_answer("**The correct answer is D**") == "D"
+    assert E.extract_answer("The correct answer is Also unclear") is None

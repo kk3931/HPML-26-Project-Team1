@@ -111,12 +111,14 @@ def question_positions(tok, ex, ids):
 
 
 def extract_answer(response: str):
+    """The last "The correct answer is (X)": a thinking model (Qwen3) may try answers while it reasons
+    before stating its final one. Models that answer once give the same letter either way."""
     response = response.replace("*", "")
-    m = re.search(r"The correct answer is \(([A-D])\)", response)
-    if m:
-        return m.group(1)
-    m = re.search(r"The correct answer is ([A-D])", response)
-    return m.group(1) if m else None
+    for pattern in (r"The correct answer is \(([A-D])\)", r"The correct answer is ([A-D])\b"):
+        found = re.findall(pattern, response)
+        if found:
+            return found[-1]
+    return None
 
 
 def shuffled_choices(ex):
@@ -234,6 +236,8 @@ def run_settings(a, model, ds):
         data["protect_question"] = True
     if a.normalize_scores:
         data["normalize_scores"] = True
+    if a.cuda_graph:
+        data["cuda_graph"] = True
     return {**{k: getattr(a, k) for k in keys}, **data,
             "model_revision": getattr(model.config, "_commit_hash", None) or a.model_revision,
             "dataset_revision": None if a.data_file else dataset_revision(ds, a.dataset_revision),
@@ -290,6 +294,10 @@ def parse_args():
     ap.add_argument("--difficulty", default=None, choices=["easy", "hard"], help="filter")
     ap.add_argument("--limit", type=int, default=None, help="evaluate only the first N examples")
     ap.add_argument("--no_energy", action="store_true", help="disable Zeus energy measurement")
+    ap.add_argument("--cuda_graph", action="store_true",
+                    help="replay each decode step from a CUDA graph (scissorhands/model.py). The same algorithm "
+                         "as the eager loop, but attention over the whole static buffer can round "
+                         "differently, so a greedy near-tie can pick another token")
     ap.add_argument("--energy_cpu", action="store_true",
                     help="also measure CPU/DRAM via RAPL (needs root / zeusd; usually unavailable on GCE VMs)")
     ap.add_argument("--energy_idle_s", type=float, default=5.0,
@@ -329,7 +337,7 @@ def main():
         kw["quantization_config"] = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
                                                        bnb_4bit_compute_dtype=getattr(torch, a.dtype))
     model = AutoModelForCausalLM.from_pretrained(a.model, **kw).eval()
-    lm = ScissorhandsLM(model, tok, fp32_attention=a.fp32_attention)
+    lm = ScissorhandsLM(model, tok, fp32_attention=a.fp32_attention, cuda_graph=a.cuda_graph)
     meter = EnergyMeter(enabled=not a.no_energy, measure_cpu=a.energy_cpu, idle_seconds=a.energy_idle_s)
     print(f"energy: {'Zeus on' if meter.enabled else 'off'}"
           + (f", idle GPU power {meter.idle_w:.1f} W" if meter.idle_w is not None else ""), flush=True)
@@ -408,6 +416,7 @@ def main():
                 "difficulty": ex["difficulty"], "length": ex["length"],
                 "answer": ex["answer"], "pred": pred, "judge": pred == ex["answer"],
                 "response": response, "error": err, "budget": B, "prompt_tokens": T, "truncated": truncated,
+                "hit_max_tokens": bool(st) and a.mode != "choice" and st.new_tokens >= a.max_new_tokens,
                 **({"protected_tokens": len(protect)} if a.protect_question else {}),
                 **({"choice_order": ex["choice_order"]} if a.shuffle_choices else {}),
                 **{k: ex[k] for k in PLANTED_FIELDS if ex.get(k) is not None},
