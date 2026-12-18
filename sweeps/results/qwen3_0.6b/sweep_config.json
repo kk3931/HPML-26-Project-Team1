@@ -1,0 +1,90 @@
+{
+  "config": {
+    "results_root": "/efs/kushlku/HPML/single_run/sweep_results/qwen3_0.6b",
+    "gpus": [
+      4,
+      5,
+      6,
+      7
+    ],
+    "retries": 1,
+    "n_examples": 0,
+    "idle_seconds": 10,
+    "work_iters": 10000,
+    "harnesses": [
+      "scissorhands",
+      "vase",
+      "h2o",
+      "lru"
+    ],
+    "models": [
+      "Qwen/Qwen3-0.6B"
+    ],
+    "tasks": [
+      "planted",
+      "math500",
+      "gpqa",
+      "aime26"
+    ],
+    "budgets": [
+      512,
+      1024,
+      2048,
+      4096
+    ],
+    "dtype": "bfloat16",
+    "max_new_tokens": 8192,
+    "long_doc_prompt_tokens": 32000,
+    "scissorhands": {
+      "methods": [
+        "full",
+        "scissorhands",
+        "random",
+        "recent"
+      ],
+      "long_doc_mode": "generate",
+      "planted_file": "data/planted_qwen3.jsonl",
+      "cuda_graph": true
+    },
+    "vase": {
+      "methods": [
+        "dense",
+        "range_sink_sample_attn",
+        "cur_resample_gauss",
+        "cur_fixed_gauss",
+        "attn_rkv",
+        "attn"
+      ],
+      "rollouts": 1,
+      "greedy": true,
+      "control": true,
+      "impl": "cudagraph",
+      "zeus": true,
+      "long_doc_max_tokens": 40960
+    },
+    "h2o": {
+      "python": "/home/ubuntu/venvs/h2o/bin/python",
+      "methods": [
+        "dense",
+        "h2o"
+      ],
+      "observation_window": 0,
+      "prompt_reserve": 4096
+    },
+    "lru": {
+      "methods": [
+        "full",
+        "lru",
+        "lru_pq"
+      ],
+      "keep_first": 4,
+      "pool": 7,
+      "question_share": 0.5,
+      "long_doc_mode": "generate",
+      "force_answer": false,
+      "cuda_graph": true
+    }
+  },
+  "filter": null,
+  "started": "2026-12-16 00:44:56"
+}

@@ -11,9 +11,9 @@ the harness's own entry point:
                   job, in its own env (baselines/h2o/.venv, made by setup.sh; --prepare runs it). It
                   reads VaSE's task files (data/{task}/test.jsonl, which scissorhands-kv also reads), so
                   all three harnesses answer the same questions on every task
-    lru           lru-kv/eval_math500.py or eval_longbench_v2.py, one results .jsonl per job (math500,
-                  longbench_v2 and planted only: LRU has no runner for the other tasks). Reads the same
-                  question files: VaSE's data/math/test.jsonl, scissorhands-kv's planted file
+    lru           lru-kv/eval_math500.py or eval_longbench_v2.py, one results .jsonl per job (math500, aime26,
+                  gpqa, longbench_v2 and planted: LRU has no runner for the other tasks). Reads the same
+                  question files: VaSE's data/{task}/test.jsonl, scissorhands-kv's planted file
 
 The longest jobs start first. A job that fails is retried (scissorhands and VaSE resume where they
 stopped; H2O writes its file at the end, so it starts over) up to `retries` times, then left failed;
@@ -67,7 +67,7 @@ H2O_METHODS = ("dense", "h2o")
 # LRU (lru-kv): full = the full-cache reference; lru = plain LRU; lru_pq = LRU with span pooling and, on
 # long documents, question-aware scoring ([lru] pool and question_share); recent = keep the newest tokens.
 LRU_METHODS = ("full", "lru", "lru_pq", "recent")
-LRU_TASKS = ("math500", "longbench_v2", "planted")
+LRU_TASKS = ("math500", "aime26", "gpqa", "longbench_v2", "planted")
 # Long documents: tokens kept free for the chat template around VaSE's truncated (<= long_doc_prompt_tokens)
 # prompts, since H2O excludes, rather than cuts, a prompt whose answer room doesn't fit the context.
 H2O_TEMPLATE_ROOM = 256
@@ -234,7 +234,7 @@ def lru_jobs(cfg, model, task):
             base += ["--data_file", os.path.normpath(os.path.join(SH_DIR, cfg["scissorhands"]["planted_file"]))]
         hours = HOURS_PER_QUESTION * nq * (0.1 if mode == "choice" else LENGTH_FACTOR[task])
     else:
-        base = [sys.executable, "eval_math500.py", *common, "--data_file", task_file(task),
+        base = [sys.executable, "eval_math500.py", *common, "--task", task, "--data_file", task_file(task),
                 "--max_new_tokens", str(cfg["max_new_tokens"])]
         hours = HOURS_PER_QUESTION * nq * LENGTH_FACTOR[task]
     if cfg.get("n_examples"):

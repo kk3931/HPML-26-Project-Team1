@@ -157,11 +157,10 @@ def test_task_tables_agree_with_vase():
 def test_trimmed_config():
     cfg = O.load_config(os.path.join(ROOT, "sweeps", "qwen3_0.6b.toml"))
     jobs = O.build_jobs(cfg)
-    # per task: scissorhands 13, vase 26, H2O 5 (dense + 4 budgets); LRU 9 (full + 2 methods x 4 budgets)
-    # on the two tasks it has a runner for
-    assert {j.model for j in jobs} == {"Qwen/Qwen3-0.6B"} and len(jobs) == 4 * (13 + 26 + 5) + 2 * 9
+    # per task: scissorhands 13, vase 26, H2O 5 (dense + 4 budgets), LRU 9 (full + 2 methods x 4 budgets)
+    assert {j.model for j in jobs} == {"Qwen/Qwen3-0.6B"} and len(jobs) == 4 * (13 + 26 + 5 + 9)
     assert {j.task for j in jobs if j.harness == "h2o"} == {"planted", "math500", "gpqa", "aime26"}
-    assert {j.task for j in jobs if j.harness == "lru"} == {"planted", "math500"}
+    assert {j.task for j in jobs if j.harness == "lru"} == {"planted", "math500", "gpqa", "aime26"}
     assert {j.task for j in jobs} == {"planted", "math500", "gpqa", "aime26"}
 
 
@@ -248,8 +247,8 @@ def test_longest_jobs_first():
     jobs = O.build_jobs(cfg)
     assert [j.est_hours for j in jobs] == sorted((j.est_hours for j in jobs), reverse=True)
     assert jobs[0].model == "Qwen/Qwen3-14B"
-    # + LRU: full + 2 methods x 4 budgets on the 3 tasks it has a runner for
-    assert len(jobs) == 3 * 8 * (13 + 26 + 5) + 3 * 3 * 9
+    # + LRU: full + 2 methods x 4 budgets on the 5 tasks it has a runner for
+    assert len(jobs) == 3 * 8 * (13 + 26 + 5) + 3 * 5 * 9
 
 
 # ------------------------------------------------------------------ done checks
@@ -766,14 +765,18 @@ def lru_cfg(tmp_path, tasks='["math500", "planted", "gpqa"]'):
 
 def test_lru_commands(tmp_path):
     jobs = {j.id: j for j in O.build_jobs(O.load_config(lru_cfg(tmp_path))) if j.harness == "lru"}
-    # full + 3 methods x 1 budget, on math500 and planted; no LRU runner for gpqa
-    assert len(jobs) == 2 * 4 and not any(j.task == "gpqa" for j in jobs.values())
+    # full + 3 methods x 1 budget, on math500, planted and gpqa
+    assert len(jobs) == 3 * 4
     full = jobs["lru__Qwen3-0.6B__math500__full__full"]
     assert full.cmd[1] == "eval_math500.py" and full.cwd == O.LRU_DIR and full.baseline
     assert flag(full.cmd, "--data_file") == O.task_file("math500")       # the shared questions
     assert flag(full.cmd, "--budget") == "none" and flag(full.cmd, "--policy") == "lru"
     assert flag(full.cmd, "--max_new_tokens") == "8192" and flag(full.cmd, "--dtype") == "bfloat16"
     assert "--cuda_graph" in full.cmd and flag(full.cmd, "--profile_n") == "0"
+    assert flag(full.cmd, "--task") == "math500"
+    gpqa = jobs["lru__Qwen3-0.6B__gpqa__lru__512"]                        # same runner, gpqa's questions
+    assert gpqa.cmd[1] == "eval_math500.py" and flag(gpqa.cmd, "--task") == "gpqa"
+    assert flag(gpqa.cmd, "--data_file") == O.task_file("gpqa")
     pq = jobs["lru__Qwen3-0.6B__math500__lru_pq__512"]
     assert flag(pq.cmd, "--pool") == "7" and "--question_share" not in pq.cmd   # no document to question
     assert flag(jobs["lru__Qwen3-0.6B__math500__recent__512"].cmd, "--policy") == "recent"
@@ -784,6 +787,12 @@ def test_lru_commands(tmp_path):
     assert flag(ppq.cmd, "--max_new_tokens") == str(40960 - 32000)
     assert ppq.out.endswith(os.path.join("lru", "Qwen3-0.6B", "planted", "lru_pq_b512.jsonl"))
     assert ppq.settings == {"cuda_graph": True}
+
+
+def test_lru_has_no_jobs_for_tasks_without_a_runner(tmp_path):
+    jobs = O.build_jobs(O.load_config(lru_cfg(tmp_path, '["math500", "hmmt"]')))
+    assert {j.task for j in jobs if j.harness == "lru"} == {"math500"}
+    assert any(j.task == "hmmt" for j in jobs if j.harness != "lru")
 
 
 def test_lru_needs_its_section_and_known_methods(tmp_path):

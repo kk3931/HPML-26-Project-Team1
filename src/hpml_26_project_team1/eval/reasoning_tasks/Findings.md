@@ -301,7 +301,7 @@ expect comes from back-to-back kernels and the skipped mask construction; not is
 
 **Same outputs:** teacher-forced logits identical to baseline (max |difference| 0, top-1 100%)
 in all 8 configs on 2 questions each, and graph replay equals eager execution bit for bit on a
-small model through evictions and a batch shrink (`tests/test_cuda_graph.py`).
+small model through evictions and a batch shrink (`tests/test_cuda_graph_vase.py`).
 
 **Macro sweeps** (same settings as in finding 9, same session as the baseline):
 

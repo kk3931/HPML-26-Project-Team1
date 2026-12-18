@@ -43,7 +43,7 @@ observation_window = 0          # 0 = score heavy hitters over every prefill que
 prompt_reserve = 4096           # reasoning tasks: --max-model-len = max_new_tokens + this
 
 [lru]
-# lru-kv: LRU eviction (Veronica). Runs math500, longbench_v2 and planted (no runner for the other tasks),
+# lru-kv: LRU eviction (Veronica). Runs math500, aime26, gpqa, longbench_v2 and planted (no runner for the other tasks),
 # from the same question files as the other harnesses.
 methods = ["full", "lru", "lru_pq"]   # full = the full-cache reference; lru_pq = LRU + span pooling (+ question scoring on long documents); "recent" also available
 keep_first = 4                  # attention-sink tokens never evicted

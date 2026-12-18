@@ -19,11 +19,58 @@ def _load(name):
     """Import lru-kv/<name>.py by path: scissorhands-kv has files with the same
     names, and a bare import would pick whichever folder pytest loaded first."""
     import importlib.util
-    path = Path(__file__).resolve().parents[1] / f"{name}.py"
-    spec = importlib.util.spec_from_file_location(f"lru_kv_{name}", path)
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location(f"lru_kv_{name}", root / f"{name}.py")
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    saved = sys.modules.pop("eval_longbench_v2", None)
+    sys.path.insert(0, str(root))
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.path.remove(str(root))
+        sys.modules.pop("eval_longbench_v2", None)
+        if saved is not None:
+            sys.modules["eval_longbench_v2"] = saved
     return mod
+
+
+# ---------------------------------------------------------------- math500, aime26 and gpqa questions
+
+def test_aime_and_gpqa_files_load_like_math(tmp_path):
+    m = _load("eval_math500")
+    f = tmp_path / "t.jsonl"
+    f.write_text(json.dumps({"problem": "p", "answer": "277", "id": "1"}) + "\n"
+                 + json.dumps({"question": "q", "answer": "A", "id": 2}) + "\n")
+    rows = m.load_problems(str(f), None, None, None, task="aime26")
+    assert rows[0]["_id"] == "aime26-1" and rows[0]["problem"] == "p"
+    assert rows[0]["level"] is None and rows[0]["subject"] is None
+    assert rows[1]["_id"] == "aime26-2" and rows[1]["problem"] == "q"       # gpqa: "question"
+    g = tmp_path / "m.jsonl"                                                # math: unique_id stays the id
+    g.write_text(json.dumps({"problem": "p", "answer": "1", "unique_id": "test/x/1.json",
+                             "level": 3, "subject": "X"}) + "\n")
+    assert m.load_problems(str(g), None, None, None)[0]["_id"] == "test/x/1.json"
+
+
+def test_problem_files_with_unicode_line_separators_load(tmp_path):
+    m = _load("eval_math500")
+    f = tmp_path / "g.jsonl"
+    rows = [{"question": "a\u2028b\x85c", "answer": "A", "id": 1}, {"question": "d", "answer": "B", "id": 2}]
+    f.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    got = m.load_problems(str(f), None, None, None, task="gpqa")
+    assert [r["problem"] for r in got] == ["a\u2028b\x85c", "d"]
+
+
+def test_gpqa_prompt_adds_no_instruction():
+    m = _load("eval_math500")
+
+    class Tok:
+        def apply_chat_template(self, messages, tokenize, add_generation_prompt):
+            return messages[0]["content"]
+
+    gpqa_q = "Q?\nA. 1\nB. 2\n\nPut your choice letter with \\boxed{}."
+    assert m.build_prompt(Tok(), gpqa_q, "gpqa") == gpqa_q
+    assert m.build_prompt(Tok(), "Q", "aime26").endswith(m.INSTRUCTION)
+    assert m.build_prompt(Tok(), "Q").endswith(m.INSTRUCTION)
 
 
 # ---------------------------------------------------------------- math grading
