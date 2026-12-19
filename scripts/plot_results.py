@@ -1,13 +1,13 @@
 """Figures from a sweep's combined.csv: one folder per metric, one plot per task.
 
-    python sweeps/plot_results.py sweeps/results/qwen3_0.6b
+    python scripts/plot_results.py results/qwen3_0.6b
 """
 import csv, os, sys
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "results", "qwen3_0.6b")
+ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "results", "qwen3_0.6b")
 rows = list(csv.DictReader(open(os.path.join(ROOT, "combined.csv"))))
 # Total (raw) GPU energy per correct answer: one answer per question, so J per answer / accuracy.
 for r in rows:

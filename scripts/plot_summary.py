@@ -1,7 +1,7 @@
 """One 2 x 3 figure per task from a sweep's combined.csv: accuracy, seconds per answer, GPU J per correct answer
 (total energy), generated tokens, answers cut off at the token limit and KV entries evicted, against the KV budget.
 
-    python sweeps/plot_summary.py sweeps/results/qwen3_0.6b     # -> figures/summary_<task>.png
+    python scripts/plot_summary.py results/qwen3_0.6b     # -> figures/summary_<task>.png
 """
 import csv
 import os
@@ -12,7 +12,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.ticker import FixedLocator, FuncFormatter, NullFormatter
 
-ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "results", "qwen3_0.6b")
+ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "results", "qwen3_0.6b")
 TASKS = {"math500": ("MATH-500", 500), "gpqa": ("GPQA-Diamond", 198), "aime26": ("AIME 2026", 30),
          "planted": ("Planted needles", 120)}
 # (harness, method, label, color, line style, marker); line style = harness

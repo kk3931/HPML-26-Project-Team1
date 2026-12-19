@@ -2,11 +2,11 @@
 # Runs ON the VM, in the tmux session "sweep" (gcp_watchdog.sh starts it). Runs orchestrate.py on every
 # GPU of this VM, or on GPUS (a comma list) if set: a cloud VM's GPUs are one model on one host, so
 # the config's gpus list (written for the lab box, which leaves out GPU 0) doesn't apply here.
-#   CONFIG=sweeps/qwen3_0.6b.toml bash ~/hpml/deploy/vm_run_sweep.sh            # run / resume
-#   CONFIG=sweeps/qwen3_0.6b.toml bash ~/hpml/deploy/vm_run_sweep.sh --check    # exit 0 if every job is done
+#   CONFIG=configs/qwen3_0.6b.toml bash ~/hpml/deploy/vm_run_sweep.sh            # run / resume
+#   CONFIG=configs/qwen3_0.6b.toml bash ~/hpml/deploy/vm_run_sweep.sh --check    # exit 0 if every job is done
 # Extra arguments go to orchestrate.py (e.g. --n_examples 2 for a smoke pass; give the same to --check).
 set -uo pipefail
-CONFIG="${CONFIG:-sweeps/qwen3_0.6b.toml}"
+CONFIG="${CONFIG:-configs/qwen3_0.6b.toml}"
 HPML="${HPML:-$HOME/hpml}"
 export PATH="$HOME/.local/bin:$PATH"
 cd "$HPML" || exit 1

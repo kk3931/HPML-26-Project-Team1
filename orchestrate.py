@@ -27,7 +27,7 @@ usage (in tmux, on the GPU machine, from the repo root):
     uv run python orchestrate.py --prepare                      # models, datasets, exported tasks, H2O env
     uv run python orchestrate.py --dry_run                      # the job table and a time estimate
     uv run python orchestrate.py --filter model=Qwen3-0.6B --n_examples 2 --results_root sweep_results/smoke
-    uv run python orchestrate.py                                # the whole sweep (sweeps/full.toml)
+    uv run python orchestrate.py                                # the whole sweep (configs/full.toml)
     uv run python orchestrate.py --aggregate                    # only rebuild the combined table
 """
 from __future__ import annotations
@@ -49,7 +49,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 SH_DIR = os.path.join(ROOT, "scissorhands-kv")
 LRU_DIR = os.path.join(ROOT, "lru-kv")
 VASE_DIR = os.path.join(ROOT, "src", "hpml_26_project_team1", "eval", "reasoning_tasks")
-DEFAULT_CONFIG = os.path.join(ROOT, "sweeps", "full.toml")
+DEFAULT_CONFIG = os.path.join(ROOT, "configs", "full.toml")
 
 # Questions per task: the done check's target and the cap on --n_examples.
 TASK_SIZE = {"math500": 500, "gsm8k": 1319, "gpqa": 198, "aime25": 30, "aime26": 30, "hmmt": 60,

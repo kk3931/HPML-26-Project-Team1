@@ -135,7 +135,7 @@ def test_run_sweep_uses_every_gpu_of_the_vm_and_clears_a_stale_lock(e):
     lock.write_text("1")
     r = e.run(e.home / "hpml" / "deploy" / "vm_run_sweep.sh", "--n_examples", "2", HOME=e.home)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert e.read("runs").split() == ["--config", "sweeps/qwen3_0.6b.toml", "--gpus", "0,1", "--n_examples", "2"]
+    assert e.read("runs").split() == ["--config", "configs/qwen3_0.6b.toml", "--gpus", "0,1", "--n_examples", "2"]
     assert not lock.exists()
 
 
@@ -143,8 +143,8 @@ def test_run_sweep_gpus_override_and_check(e):
     script = e.home / "hpml" / "deploy" / "vm_run_sweep.sh"
     r = e.run(script, "--check", HOME=e.home, GPUS="1")
     assert r.returncode != 0 and "jobs left: 3" in r.stdout
-    e.run(script, HOME=e.home, GPUS="1", CONFIG="sweeps/full.toml")
-    assert "--config sweeps/full.toml --gpus 1" in e.read("runs")
+    e.run(script, HOME=e.home, GPUS="1", CONFIG="configs/full.toml")
+    assert "--config configs/full.toml --gpus 1" in e.read("runs")
     assert e.run(script, "--check", HOME=e.home).returncode == 0
 
 

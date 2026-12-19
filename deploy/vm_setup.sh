@@ -4,7 +4,7 @@
 # (orchestrate.py --prepare), and checks the GPU, flash-attn, Zeus and the offline tests.
 # Safe to rerun: the code is replaced; ~/hpml/sweep_results, the env and the HF cache are kept.
 set -euo pipefail
-CONFIG="${CONFIG:-sweeps/qwen3_0.6b.toml}"
+CONFIG="${CONFIG:-configs/qwen3_0.6b.toml}"
 cd ~
 mkdir -p ~/hpml
 # Keep results from an earlier setup: the tarball never contains sweep_results.

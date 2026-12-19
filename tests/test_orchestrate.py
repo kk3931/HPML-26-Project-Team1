@@ -66,7 +66,7 @@ def test_scissorhands_cuda_graph_flag(cfg_path, tmp_path):
     sh = [j for j in O.build_jobs(O.load_config(str(p))) if j.harness == "scissorhands"]
     assert sh and all("--cuda_graph" in j.cmd for j in sh)
     for cfg in ("qwen3_0.6b.toml", "full.toml"):  # the sweeps graph every harness's decode
-        assert O.load_config(os.path.join(ROOT, "sweeps", cfg))["scissorhands"]["cuda_graph"] is True
+        assert O.load_config(os.path.join(ROOT, "configs", cfg))["scissorhands"]["cuda_graph"] is True
 
 
 def test_scissorhands_commands(cfg_path):
@@ -92,7 +92,7 @@ def test_long_doc_generate_mode_gets_vases_answer_room(tmp_path):
     j = jobs["scissorhands__Qwen3-0.6B__planted__full__full"]
     assert flag(j.cmd, "--mode") == "generate" and flag(j.cmd, "--max_new_tokens") == str(40960 - 32000)
     for cfg in ("full.toml", "qwen3_0.6b.toml"):  # the shipped sweeps generate, like VaSE
-        assert O.load_config(os.path.join(ROOT, "sweeps", cfg))["scissorhands"]["long_doc_mode"] == "generate"
+        assert O.load_config(os.path.join(ROOT, "configs", cfg))["scissorhands"]["long_doc_mode"] == "generate"
 
 
 def test_vase_commands(cfg_path):
@@ -155,7 +155,7 @@ def test_task_tables_agree_with_vase():
 
 
 def test_trimmed_config():
-    cfg = O.load_config(os.path.join(ROOT, "sweeps", "qwen3_0.6b.toml"))
+    cfg = O.load_config(os.path.join(ROOT, "configs", "qwen3_0.6b.toml"))
     jobs = O.build_jobs(cfg)
     # per task: scissorhands 13, vase 26, H2O 5 (dense + 4 budgets), LRU 9 (full + 2 methods x 4 budgets)
     assert {j.model for j in jobs} == {"Qwen/Qwen3-0.6B"} and len(jobs) == 4 * (13 + 26 + 5 + 9)

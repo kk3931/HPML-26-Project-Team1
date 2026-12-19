@@ -1,8 +1,8 @@
 # The trimmed sweep: one model (Qwen3-0.6B) and four tasks that don't overlap, every method and budget.
-#     uv run python orchestrate.py --config sweeps/qwen3_0.6b.toml --dry_run
+#     uv run python orchestrate.py --config configs/qwen3_0.6b.toml --dry_run
 # 176 jobs (20 of them H2O), roughly 432 GPU-hours (~2.6 days on 7 GPUs; an estimate from one calibration run).
 #
-# Left out of sweeps/full.toml's tasks, as overlapping ones kept here:
+# Left out of configs/full.toml's tasks, as overlapping ones kept here:
 #   gsm8k         easier math word problems than math500, short answers that often fit the larger budgets
 #   aime25        same competition and format as aime26 (aime26 is newer, so less likely in training data)
 #   hmmt          another hard competition-math set, like aime26

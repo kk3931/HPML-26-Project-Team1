@@ -20,7 +20,7 @@ needs the CUDA toolkit (`nvcc`) and takes a while. Build it once on the GPU mach
 ## One sweep over all harnesses: `orchestrate.py`
 
 `orchestrate.py` runs every job of the three harnesses (scissorhands-kv, VaSE and H2O) as one sweep on a pool of GPUs. Each job runs on one
-GPU, and the longest jobs start first. The sweep is defined in `sweeps/full.toml`:
+GPU, and the longest jobs start first. The sweep is defined in `configs/full.toml`:
 
 - **Models:** Qwen3-0.6B, 4B and 14B.
 - **Tasks:** `longbench_v2`, `planted` (needle in a haystack), `math500`, `gsm8k`, `gpqa`, `aime25`, `aime26`, `hmmt`.
@@ -32,7 +32,7 @@ GPU, and the longest jobs start first. The sweep is defined in `sweeps/full.toml
 
 That is 1,137 jobs, 120 of them H2O and 81 LRU. The `--dry_run` estimate is about 5,800 GPU-hours, roughly 34 days on 7 GPUs.
 
-**The sweep we run is `sweeps/qwen3_0.6b.toml`.** It uses one model, Qwen3-0.6B, and four tasks that
+**The sweep we run is `configs/qwen3_0.6b.toml`.** It uses one model, Qwen3-0.6B, and four tasks that
 don't overlap: `planted`, `math500`, `gpqa` and `aime26`. It keeps every method and budget. That is 194
 jobs (20 of them H2O, 18 LRU), about 260 GPU-hours by `--dry_run`'s estimate, roughly 1.5 days on 7 GPUs. The config file says why the other four tasks
 were left out.
@@ -40,7 +40,7 @@ were left out.
 Run these from the repo root on the GPU machine, inside tmux:
 
 ```bash
-C=sweeps/qwen3_0.6b.toml
+C=configs/qwen3_0.6b.toml
 uv run python orchestrate.py --config $C --prepare    # download the model and datasets, build the planted set, export VaSE's tasks, set up the H2O env
 uv run python orchestrate.py --config $C --dry_run    # job table, what's already done, time estimate
 uv run python orchestrate.py --config $C --n_examples 2 --results_root sweep_results/smoke  # smoke test
@@ -48,7 +48,7 @@ uv run python orchestrate.py --config $C              # the sweep -> sweep_resul
 uv run python orchestrate.py --config $C --aggregate  # rebuild combined.csv / combined.md only
 ```
 
-Leave out `--config` to run the full sweep in `sweeps/full.toml`.
+Leave out `--config` to run the full sweep in `configs/full.toml`.
 
 - **Filters:** `--filter` takes `harness=`, `model=`, `task=`, `method=` and `budget=`. Separate terms with commas, and alternative values with `|`, e.g. `task=math500|gsm8k`.
 - **GPUs:** `--gpus 1,2,3` overrides the config. GPU 0 is left out by default because it reads high on energy (VaSE `Findings.md`, finding 8).
@@ -108,7 +108,7 @@ The scripts in `deploy/` run the sweep on one GCP VM and restart it when Spot re
 3. **Set it up.** `VM=<name> ./deploy/gcp_push_and_setup.sh` copies the repo to `~/hpml` and runs `deploy/vm_setup.sh` there:
    - builds the uv env, including flash-attn (30–60 minutes the first time)
    - checks the GPU, flash-attn and Zeus
-   - runs `orchestrate.py --prepare` for `CONFIG` (default `sweeps/qwen3_0.6b.toml`)
+   - runs `orchestrate.py --prepare` for `CONFIG` (default `configs/qwen3_0.6b.toml`)
    - runs the offline tests
 
    Rerun it after code changes. It keeps the VM's results and env.
@@ -127,7 +127,7 @@ On one A100 the Qwen3-0.6B sweep is about 430 GPU-hours, roughly 18 days. On `a2
 
 Each harness keeps its own protocol, so compare methods within a harness first:
 - **scissorhands-kv:** one greedy answer per question. On LongBench v2 and planted, the model writes a free-text answer, thinking included, as VaSE's does. The answer is the last "The correct answer is (X)" in it. To read the A–D logits in one step instead, set `long_doc_mode = "choice"`, which is much faster.
-- **VaSE:** by default 8–16 sampled rollouts per question on the reasoning tasks, and 1 on the long-document tasks. `sweeps/qwen3_0.6b.toml` sets `rollouts = 1` and `greedy = true` under `[vase]`, so every harness decodes one greedy answer per question and their energy compares like for like. Answers are graded from `\boxed{}`.
+- **VaSE:** by default 8–16 sampled rollouts per question on the reasoning tasks, and 1 on the long-document tasks. `configs/qwen3_0.6b.toml` sets `rollouts = 1` and `greedy = true` under `[vase]`, so every harness decodes one greedy answer per question and their energy compares like for like. Answers are graded from `\boxed{}`.
 - **H2O:** one greedy answer per question, in vLLM with batch 1, graded by `baselines/h2o/evaluation/adapters.py` (math answers from the last `oxed{}`, compared with math-verify; multiple-choice answers from the boxed letter). Its prompts are VaSE's: the question as written, plus VaSE's step-by-step `oxed{}` line on the math tasks.
 
 The tasks one harness lacked come from the other harness:

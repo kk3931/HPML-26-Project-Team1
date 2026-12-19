@@ -6,14 +6,14 @@
 # results aren't copied, and only the VM's own backup (vm_autostop.sh) stops it, 30 minutes after the
 # sweep ends. Rerun it to pick up where it left off.
 #   PROJECT=my-proj ZONE=us-central1-a VM=hpml-a100x1-spot ./deploy/gcp_watchdog.sh
-# CONFIG: the sweep config (default sweeps/qwen3_0.6b.toml). ARGS: extra orchestrate.py arguments, e.g.
+# CONFIG: the sweep config (default configs/qwen3_0.6b.toml). ARGS: extra orchestrate.py arguments, e.g.
 # ARGS="--n_examples 2" for a smoke pass. GPUS: a comma list to use only some of the VM's GPUs.
 # Exits 0 only if every job finished and the results were copied.
 set -uo pipefail
 PROJECT="${PROJECT:-$(gcloud config get-value project 2>/dev/null)}"
 ZONE="${ZONE:-us-central1-a}"
 VM="${VM:-hpml-a100x1-spot}"
-CONFIG="${CONFIG:-sweeps/qwen3_0.6b.toml}"
+CONFIG="${CONFIG:-configs/qwen3_0.6b.toml}"
 ARGS="${ARGS:-}"
 GPUS="${GPUS:-}"
 MAX_FAILS="${MAX_FAILS:-3}"      # sweep exits with jobs left, in a row (orchestrate.py already retries each job)
