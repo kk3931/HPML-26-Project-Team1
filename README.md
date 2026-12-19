@@ -21,7 +21,7 @@
 *Each member writes their own 2 to 4 sentences: what you built or measured, which files, and which workflow steps you led.*
 
 - **Kushal Kumar:** [statement]
-- **Daniel Krasner:** [statement]
+- **Daniel Krasner:** Implemented Scissorhands KV-cache eviction on a T4 GPU and tested how eviction affects inference energy and accuracy. Studied how eviction changes when the question comes before the context, since prompt order shifts which tokens get attention and are kept. Built the first sweep of combined methods, run from a single orchestrator on an A100.
 - **Daniel DeMasi:** [statement]
 - **Veronica Koval:** [statement]
 
@@ -56,25 +56,69 @@ We optimize **LLM inference**, specifically long autoregressive decoding (long r
 
 ## 3. Baseline, Bottleneck and Optimizations
 
-- **Baseline:** VaSE's Hugging Face decode loop, Qwen3-0.6B, bf16, 8 rollouts per question, `max_tokens` 8192, one A100: **31.5–32.5 ms per decode step, 0.503 J/token and 2,096 J per correct answer on MATH-500** ([`Findings.md`](src/hpml_26_project_team1/eval/reasoning_tasks/Findings.md), summary table).
+- **Baseline:** VaSE's Hugging Face decode loop with no eviction (`dense`, eager), Qwen3-0.6B, bf16, greedy, one answer per question, `max_new_tokens` 8192, one A100. In the full sweep it scores **63.4% on MATH-500 at 170.8 s, 13,141 J per answer and 20,727 J per correct answer** ([`combined.csv`](sweeps/results/qwen3_0.6b/combined.csv)). The profiler measures its decode step at 31.5–32.5 ms.
 - **Bottleneck:** CPU-side overhead. The PyTorch profiler shows **~1,700 kernel launches and 33 CPU-GPU syncs per step, with the GPU busy only 36–37% of the step** ([`profiling/postreboot/RESULTS.md`](src/hpml_26_project_team1/eval/reasoning_tasks/profiling/postreboot/RESULTS.md)). Energy is therefore roughly idle-ish power × wall time, and eviction's saving on attention work is hidden.
 
 | Hypothesis | Optimization | Predicted effect | Measured effect |
 | --- | --- | --- | --- |
-| Per-step `DynamicCache` reallocation and unfused attention waste time | Pre-allocated cache + fused attention (no-eviction control) | Lower J per correct answer at equal accuracy | **−37% J per correct answer** on math (finding 1) |
-| 33 syncs/step stall the GPU | `nosync`: remove per-step `.item()` / host reads | Step time ↓, GPU busy ↑ | Syncs 33 → 3; steps only **1.03–1.08× faster**, no measurable energy change (finding 9) — launches, not syncs, dominate |
-| ~1,700 Python kernel launches per step keep the GPU idle | `cudagraph`: record one decode step as a CUDA graph and replay it | Step time ↓ ~3×, energy/token ↓ ~half | Steps **3.4–3.7× faster**, GPU busy 36% → 93–98%, **J/token −43% to −62%** (finding 10) |
-| Once overhead is gone, less attention work should show up as energy | Eviction (VASE-DKV / VASE-ATTNV) at budget 512–4096 on the `cudagraph` path | J/token falls with eviction ratio | **J/token −15% to −45%** at 67–92% of KV evicted; J per correct answer −20% only for VASE-DKV on math at budgets 1024–2048 (finding 11) |
-| Recency is a strong, cheap eviction baseline if facts are kept together | LRU + span pooling + question-aware scoring | Match full cache at high compression | **119/120 needles at 20× compression** (full cache 120/120), 759 vs 1,792 J per correct answer ([`lru-kv/README.md`](lru-kv/README.md)) |
+| Per-step `DynamicCache` reallocation and unfused attention waste time | Pre-allocated cache + fused attention (no-eviction control) | Lower J per correct answer at equal accuracy | Not separated in the sweep: its no-eviction control has this and `cudagraph` together (combined effect in the `cudagraph` row) |
+| 33 syncs/step stall the GPU | `nosync`: remove per-step `.item()` / host reads | Step time ↓, GPU busy ↑ | Not in the sweep (`cudagraph` replaces it). Profiler: syncs 33 → 3, steps only **1.03–1.08× faster**, so launches, not syncs, dominate (finding 9) |
+| ~1,700 Python kernel launches per step keep the GPU idle | `cudagraph`: record one decode step as a CUDA graph and replay it | Step time ↓ ~3×, energy/token ↓ ~half | Sweep, vs eager: answers **6.4–7.2× faster** and **J per correct answer −68% to −74%** on MATH-500 and GPQA, with no accuracy loss. Profiler: GPU busy 36% → 93–98% |
+| Once overhead is gone, less attention work should show up as energy | Eviction (VaSE, H2O, Scissorhands, LRU) at budget 512–4096 on the `cudagraph` path | J/token falls with eviction ratio | **No saving.** The best MATH-500 config (VASE-DKV, budget 1024: 59.2%, 6,053 J per correct) lies inside the 5,450–6,677 J range of the 4 no-eviction controls. At budget 512, VaSE methods drop to 35.6–50.8% and answers grow longer |
+| Recency is a strong, cheap eviction baseline if facts are kept together | LRU + span pooling + question-aware scoring | Match full cache at high compression | Planted needles: **97.5% at budget 1024 (93% evicted)** vs 99.2% for the full cache, at 1,339 vs 2,308 J per correct answer. On MATH-500 it falls to 53.4% (full cache 61.0%) |
 
 ---
 
 ## 4. Results Summary
 
-Headline comparison: VaSE baseline decode vs our `cudagraph` decode, Qwen3-0.6B, A100-40GB, 4 configs (VASE-ATTNV / VASE-DKV × budget 1024 / control) × 10 questions × 8 rollouts.
+All results below come from one full orchestrator sweep (`orchestrate.py --config sweeps/qwen3_0.6b.toml`): Qwen3-0.6B, bf16, greedy, one answer per question, `max_new_tokens` 8192, every question of four tasks (MATH-500 500, GPQA-Diamond 198, AIME 2026 30, planted needles 120), four harnesses (VaSE, H2O, Scissorhands, LRU) × KV budgets 512–4096, on A100-40GB GPUs. That makes 212 finished configurations, with 0 errors. Raw table: [`sweeps/results/qwen3_0.6b/combined.csv`](sweeps/results/qwen3_0.6b/combined.csv); figures: [`sweeps/results/qwen3_0.6b/figures/`](sweeps/results/qwen3_0.6b/figures/).
 
-| Metric | Baseline | Optimized (`cudagraph`) | Change | Source (run or file) |
+**Baseline vs optimized decode.** VaSE `dense` with the eager Hugging Face decode loop (baseline) vs VaSE with no eviction on the `cudagraph` path (optimized). The sweep runs the optimized no-eviction control once per VaSE method, so the optimized column gives the range over those 4 identical runs.
+
+| Metric | Task | Baseline (eager) | Optimized (`cudagraph`) | Change |
 | --- | --- | --- | --- | --- |
+| Accuracy | MATH-500 | 63.4% | 64.0% | +0.6 pts (SE ±2.2) |
+| | GPQA-Diamond | 11.6% | 13.1% | +1.5 pts (SE ±2.4) |
+| | AIME 2026 | 0.0% | 10.0% | +3 of 30 (SE ±5.6) |
+| | Planted needles | 93.3% | 94.2% | +0.9 pts (SE ±2.1) |
+| Seconds per answer | MATH-500 | 170.8 | 23.7–24.6 | **6.9–7.2× faster** |
+| | GPQA-Diamond | 240.1 | 36.0–37.3 | 6.4–6.7× faster |
+| | AIME 2026 | 309.6 | 44.5–45.8 | 6.8–7.0× faster |
+| | Planted needles | 9.5 | 2.8–2.9 | 3.3–3.4× faster |
+| GPU energy per answer | MATH-500 | 13,141 J | 3,488–4,274 J | **−67% to −73%** |
+| | GPQA-Diamond | 16,969 J | 5,534–5,986 J | −65% to −67% |
+| | AIME 2026 | 23,015 J | 7,450–7,621 J | −67% to −68% |
+| | Planted needles | 958 J | 582–591 J | −38% to −39% |
+| GPU energy per correct answer | MATH-500 | 20,727 J | 5,450–6,677 J | −68% to −74% |
+| | GPQA-Diamond | 146,081 J | 42,141–45,585 J | −69% to −71% |
+| | Planted needles | 1,027 J | 618–628 J | −39% to −40% |
+| Peak GPU memory | MATH-500 | 2,059 MB | 2,079–2,086 MB | ~+25 MB (graph buffers) |
+
+**Eviction at budget 1024** (75–97% of the KV cache evicted). The no-eviction reference of each harness is listed first.
+
+| Method | Harness | MATH-500 accuracy | MATH-500 J per correct | Planted accuracy | Planted J per correct |
+| --- | --- | --- | --- | --- | --- |
+| No eviction (`cudagraph` control) | VaSE | 64.0% | 5,450–6,677 | 94.2% | 618–628 |
+| No eviction (dense) | H2O (vLLM) | 60.4% | 6,487 | 96.7% | 452 |
+| No eviction (full cache) | Scissorhands | 63.0% | 8,699 | 98.3% | 2,247 |
+| No eviction (full cache) | LRU | 61.0% | 9,427 | 99.2% | 2,308 |
+| VASE-ATTNV | VaSE | 60.6% | 7,081 | 85.8% | 824 |
+| VASE-DKV | VaSE | 59.2% | 6,053 | 45.0% | 12,235 |
+| CurDKV | VaSE | 51.6% | 7,974 | 30.8% | 42,197 |
+| R-KV | VaSE | 58.4% | 7,304 | 90.8% | 1,071 |
+| SnapKV | VaSE | 51.8% | 9,704 | 91.7% | 685 |
+| H2O | H2O (vLLM) | 45.6% | 11,566 | 21.7% | 17,008 |
+| Scissorhands | Scissorhands | 39.2% | 16,347 | 42.5% | 5,462 |
+| Random | Scissorhands | 16.2% | 41,048 | 0.0% | – |
+| Recent window | Scissorhands | 15.8% | 42,011 | 0.0% | – |
+| LRU | LRU | 46.0% | 18,195 | 46.7% | 4,313 |
+| LRU + span pooling | LRU | 53.4% | 12,293 | **97.5%** | 1,339 |
+
+**Measurement method:** total GPU energy from Zeus (NVML) per job. Each GPU's idle power and a fixed reference workload are measured before its first job (`gpu_idle.json`), so jobs on different GPUs can be compared. GPU 0 is excluded because it reads high on energy. J per correct answer = J per answer ÷ accuracy. Each harness keeps its own decode path, so compare absolute energy across harnesses with care: the H2O and LRU full-cache runs reach similar accuracy at different energy.
+
+**Headline result:** In the full sweep, replacing VaSE's per-step Python kernel launches with CUDA-graph replay made answers **6.4–7.2× faster and cut GPU energy per correct answer by 68–74% on the reasoning tasks**, with no accuracy loss. No eviction method at any budget beat the no-eviction `cudagraph` control on energy per correct answer by more than the spread between the 4 identical control runs.
+
+--- | --- | --- | --- | --- |
 | Accuracy, MATH-500 | 78.8% | 76.9% | −1.9 pts (within ±12 pt SE) | [`Findings.md`](src/hpml_26_project_team1/eval/reasoning_tasks/Findings.md), `results/postreboot/` |
 | Accuracy, GPQA-Diamond | 9.1% | 11.3% | +2.2 pts (within SE) | same |
 | Decode step latency | 31.5–32.5 ms | 8.6–9.5 ms | **3.4–3.7× faster** | [`profiling/postreboot/RESULTS.md`](src/hpml_26_project_team1/eval/reasoning_tasks/profiling/postreboot/RESULTS.md) |
@@ -200,17 +244,21 @@ bash profiling/run_impl.sh cudagraph
 
 ## 8. Correctness, Trade-offs and Observations
 
-**Correctness or quality check:** For every decode-loop optimization we compare against baseline on the same inputs: teacher-forced logits on 2 questions × 8 configs must match exactly (tolerance 0). Result: **max |Δlogit| = 0, top-1 agreement 100%** for `nosync` and `cudagraph`; `tests/test_cuda_graph.py` checks graph replay equals eager execution bit for bit through evictions and batch shrinks. Accuracy in the 10-question sweeps stays within the ~12-point standard error.
+**Correctness or quality check:** For every decode-loop optimization we compare against baseline on the same inputs: teacher-forced logits on 2 questions × 8 configs must match exactly (tolerance 0). Result: **max |Δlogit| = 0, top-1 agreement 100%** for `nosync` and `cudagraph`; `src/hpml_26_project_team1/eval/reasoning_tasks/tests/test_cuda_graph_vase.py` checks graph replay equals eager execution bit for bit through evictions and batch shrinks. In the full sweep the `cudagraph` control matches eager accuracy within 2 standard errors on all four tasks (table in Section 4).
 
-**Observations:**
+**Observations (all from the full sweep, [`combined.csv`](sweeps/results/qwen3_0.6b/combined.csv)):**
 
-- **CUDA graphs (−43% to −62% J/token):** the step was launch-bound; one graph replay instead of ~1,700 launches lifts GPU utilization from ~37% to ~95%. Power doubles but time falls 3.5×.
-- **`nosync` (no gain):** removing 30 syncs per step barely mattered because launch overhead, not synchronization, was the critical path — a hypothesis the profiler refuted.
-- **Eviction only pays after the overhead is gone:** on the `cudagraph` path VASE-DKV cuts J per correct answer by ~20% on math at budgets 1024–2048; on the baseline path the same eviction is lost in overhead.
-- **Trade-offs:** eviction costs accuracy quickly when the model must recall specific tokens. Scissorhands loses accuracy from 2× compression on planted facts (100% → 71.7%) and MATH-500 (62.8% → 28.6%), and its stored queries make its peak cache 2.6× *larger* than the full cache ([`scissorhands-kv/results/SUMMARY_2026-11-08.md`](scissorhands-kv/results/SUMMARY_2026-11-08.md)). CUDA graphs need fixed shapes, so the graph is re-recorded when the batch shrinks.
-- **What did not work:** Scissorhands was no better than random or recent eviction unless the question also preceded the document, and never saved energy per correct answer. LongBench v2 could not judge eviction on these models: removing the documents entirely cost only 1–3 points.
+- **CUDA graphs are the largest saving:** without eviction, `cudagraph` cuts GPU energy per answer by 65–73% on the three reasoning tasks and by 38–39% on the short planted-needle answers, at equal generated length (MATH-500: 4,283 vs 4,204 tokens per answer).
+- **Eviction does not save energy at this model size:** on MATH-500 the cheapest eviction config (VASE-DKV at budget 1024, 6,053 J per correct) lies inside the 5,450–6,677 J range of the 4 identical no-eviction controls. A 0.6B model's KV cache is small, so attention over the full cache is cheap, and eviction makes up for it with longer answers.
+- **Eviction makes answers longer:** at small budgets the model loses its place and runs to the 8,192-token cap. Scissorhands at budget 512 on MATH-500 hits the cap on 98% of answers (full cache: 26%), raising energy per answer from 5,481 J to 7,558 J while accuracy falls from 63.0% to 18.8%.
+- **Retrieval tasks separate the methods:** on planted needles, LRU + span pooling keeps 95.8–99.2% at 87–97% evicted, as does SnapKV at budget ≥ 1024 (91.7–95.0%). VASE-DKV (45.0%), H2O (21.7%) and plain LRU (46.7%) lose most needles at budget 1024, and random and recent-window eviction find none below budget 4096.
+- **Scissorhands beats naive eviction but not the full cache:** on MATH-500 at budget 1024, Scissorhands scores 39.2% against 16.2% (random) and 15.8% (recent window), but never matches the full cache's 63.0% below budget 4096.
+- **Trade-offs:** H2O runs in vLLM, which pre-allocates ~36 GB of GPU memory whatever the budget, so its peak memory shows no saving from eviction. CUDA graphs need fixed shapes, so the graph is re-recorded when the batch shrinks.
+- **What did not work:** GPQA and AIME 2026 are near the floor for a 0.6B model: 13.1% on GPQA, below the 25% chance rate because 64% of answers hit the token cap, and 3 of 30 on AIME. Eviction's effect on accuracy there falls within the standard error.
 
-![Baseline vs optimized](src/hpml_26_project_team1/eval/reasoning_tasks/results/postreboot/figures/Qwen3-0.6B__max_tokens_8192__n_10__cudagraph__opt_comparison.png)
+![MATH-500 accuracy by KV budget, full sweep](sweeps/results/qwen3_0.6b/figures/accuracy/math500.png)
+![MATH-500 GPU energy per correct answer by KV budget, full sweep](sweeps/results/qwen3_0.6b/figures/j_per_correct/math500.png)
+![Planted needles accuracy by KV budget, full sweep](sweeps/results/qwen3_0.6b/figures/accuracy/planted.png)
 
 ---
 
@@ -223,7 +271,7 @@ bash profiling/run_impl.sh cudagraph
 
 | Tool | What we used it for | Files or sections affected | How we checked the result |
 | --- | --- | --- | --- |
-| Claude (Claude Code) | Code assistance and drafting documentation, including this README | [files] | [e.g., re-ran tests and experiments, reviewed numbers against results files] |
+| Claude (Claude Code) | Code assistance  | [files] | Human review: a team member reviewed all AI-generated code and approved each method. |
 | [tool] | [use] | [files] | [check] |
 
 By submitting, the team confirms that the analysis, interpretations, and conclusions are our own and that all AI assistance is disclosed above.
