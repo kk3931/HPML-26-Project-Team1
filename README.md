@@ -14,7 +14,7 @@
   - Kushal Kumar (kk3931, GitHub: [@kk3931](https://github.com/kk3931)): VaSE harness, decode-loop optimizations (`nosync`, `cudagraph`), profiling and energy measurement
   - Daniel Krasner (dk3460, GitHub: [@krasner75](https://github.com/krasner75)): Scissorhands KV eviction harness (`scissorhands-kv/`), LongBench v2 / planted-facts / MATH-500 studies, GCP deployment
   - Daniel DeMasi (djd2196, GitHub: [@djd2196-ux](https://github.com/djd2196-ux)): H2O heavy-hitter eviction in vLLM/Tangram (`baselines/h2o/`)
-  - Veronica Koval (vtk2106, GitHub: [@handle]): LRU KV eviction with span pooling and question-aware scoring (`lru-kv/`), CUDA-graph decode for LRU
+  - Veronica Koval (vtk2106, GitHub: [@VerKoval](https://github.com/VerKoval)): LRU KV eviction with span pooling and question-aware scoring (`lru-kv/`), CUDA-graph decode for LRU
 
 ### Contribution Statements
 
@@ -23,7 +23,7 @@
 - **Kushal Kumar:** Brought the VaSE harness into our repo with GPU energy measurement and profiled its decode loop: the GPU sat idle most of each step waiting on CPU-GPU syncs and CUDA kernel launches, so energy measured on an unoptimized harness is mostly idle power and hides the differences between methods and budgets. Removing the syncs and replaying each decode step from a CUDA graph (`impls.py`, `cuda_graph.py`) made decode 3.4–3.7× faster and halved energy per token with identical outputs; I shared this finding with the team, who added CUDA graphs to every harness so all methods were compared on the same fast decode path. I also replaced VaSE's growing-cache baseline with a fair no-eviction control, showed that eviction saves energy only up to a budget before runaway rollouts erase it, and ran and analyzed the final sweep with all methods aligned on decoding, token limit and CUDA graphs.
 - **Daniel Krasner:** Implemented Scissorhands KV-cache eviction on a T4 GPU and tested how eviction affects inference energy and accuracy. Studied how eviction changes when the question comes before the context, since prompt order shifts which tokens get attention and are kept. Built the first sweep of combined methods, run from a single orchestrator on an A100.
 - **Daniel DeMasi:** Implemented H2O into Tangram (vLLM fork) so it works with FlashAttention and actually frees GPU memory for a more meaningful experiment. Key files are baselines/h2o/, patches/tangram-h2o.patch, longbench.py and planted.py. Ran the dense vs H2O tests on an L4 with LongBench v2 and the planted fact test. Used Perfetto to find the scoring bottleneck in my implementation and batched it to cut decode time and then checked whether it helped energy per correct answer.
-- **Veronica Koval:** [statement]
+- **Veronica Koval:** Built the LRU KV-cache eviction harness (lru-kv/) and tested it on a T4 with Qwen2.5-3B, using planted facts and MATH-500 to see how eviction affects energy and accuracy. Profiled it to find the bottlenecks, then added cheaper tracking, FP16 attention, CUDA graphs, pooling and question scoring, and added LRU to the team's combined sweep.
 
 ## Submission Links
 
