@@ -1,0 +1,33 @@
+{
+  "n_examples": 50,
+  "total_run": 8,
+  "acc_mean": 0.4275,
+  "acc_per_run": [
+    0.42,
+    0.44,
+    0.42,
+    0.44,
+    0.46,
+    0.4,
+    0.4,
+    0.44
+  ],
+  "no_ans_count": 25,
+  "avg_generate_len": 6414.8875,
+  "max_generate_len": 8111,
+  "total_time_s": 8280.633324623108,
+  "energy": {
+    "n_batches": 50,
+    "total_energy_j": 1993574.8870000131,
+    "time_s": 8281.882753133774,
+    "prefill_energy_j": 2505.2120000086725,
+    "decode_energy_j": 1990796.320000004,
+    "postprocess_energy_j": 375.87332168975473,
+    "energy_per_batch_j": 39871.49774000026,
+    "avg_power_w": 240.715178712916,
+    "j_per_token": 0.7769329107486348,
+    "prefill_j_per_prompt_token": 0.028640159136737155,
+    "decode_j_per_decode_token": 0.775500073428791,
+    "j_per_correct": 11658.332672514696
+  }
+}

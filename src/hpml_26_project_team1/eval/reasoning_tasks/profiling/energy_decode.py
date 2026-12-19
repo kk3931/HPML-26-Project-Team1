@@ -31,6 +31,7 @@ SEED = 0
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--impls", default="baseline,nosync,cudagraph")
+    p.add_argument("--model", default="Qwen/Qwen3-0.6B", help="HF model id")
     p.add_argument("--task", required=True, choices=["math", "gpqa"])
     p.add_argument("--mode", required=True, help="eviction mode, e.g. range_sink_sample_attn")
     p.add_argument("--budget", required=True, help="token budget, or 'control' for no eviction")
@@ -65,7 +66,7 @@ def main(argv=None):
     from energy_utils import EnergyMonitor
     from profile_decode import Setup
     end_step = args.window_start + args.window_len
-    setup = Setup(args.task, args.mode, args.budget, args.question, max_new_tokens=end_step + 1)
+    setup = Setup(args.task, args.mode, args.budget, args.question, max_new_tokens=end_step + 1, model=args.model)
     torch = setup.torch
     label = f"{args.mode}_{'control' if args.budget == 'control' else setup.budget}"
     monitor = EnergyMonitor(gpu_index=0)  # CUDA device 0 after CUDA_VISIBLE_DEVICES

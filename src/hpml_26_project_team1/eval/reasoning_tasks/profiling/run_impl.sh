@@ -22,6 +22,7 @@ BUDGET=${BUDGET:-1024}
 MAX_TOKENS=${MAX_TOKENS:-8192}
 N_EXAMPLES=${N_EXAMPLES-10}              # first N questions per task; empty = the full datasets
 BUDGETS=${BUDGETS:-"$BUDGET $MAX_TOKENS"}  # sweep budgets; budget = MAX_TOKENS is the no-eviction control
+ROLLOUTS=${ROLLOUTS:-}                    # rollouts per question as one batch; empty = the task default (8)
 DENSE=${DENSE:-0}                        # 1: the sweep also runs dense (HF cache)
 GPUS=${GPUS:-"1 2 3 4 5 6 7"}            # GPU 0 stays free for development
 MODEL=${MODEL:-Qwen/Qwen3-0.6B}
@@ -62,7 +63,7 @@ profile_jobs() {
     if [ -f "$PROFILE_ROOT/$impl/${task}_${mode}_$b/summary.json" ]; then
       echo "  skip (done): $impl ${task}_${mode}_$b" >&2; continue
     fi
-    echo "prof_${impl}_${task}_${mode}_$b:$PYTHON profiling/profile_decode.py --impl $impl --task $task --mode $mode --budget $b --out_root $PROFILE_ROOT"
+    echo "prof_${impl}_${task}_${mode}_$b:$PYTHON profiling/profile_decode.py --impl $impl --task $task --mode $mode --budget $b --model $MODEL --out_root $PROFILE_ROOT"
   done; done; done
 }
 
@@ -78,7 +79,7 @@ step_equiv() {
   echo "== equivalence $IMPL vs baseline"
   local jobs=()
   for task in $TASKS; do for mode in $MODES; do for b in $BUDGET control; do
-    jobs+=("eq_${task}_${mode}_$b:$PYTHON profiling/check_equivalence.py --impl $IMPL --task $task --mode $mode --budget $b --questions 0,1 --out_root $PROFILE_ROOT")
+    jobs+=("eq_${task}_${mode}_$b:$PYTHON profiling/check_equivalence.py --impl $IMPL --task $task --mode $mode --budget $b --questions 0,1 --model $MODEL --out_root $PROFILE_ROOT")
   done; done; done
   run_parallel "${jobs[@]}"
 }
@@ -92,7 +93,7 @@ step_sweep() {
   echo "== sweeps $IMPL (energy): tasks $TASKS, budgets $BUDGETS, questions ${N_EXAMPLES:-all}, GPUs $GPUS"
   local jobs=() common n_arg=""
   [ -n "$N_EXAMPLES" ] && n_arg="--n_examples $N_EXAMPLES"
-  common="--model $MODEL --max_tokens $MAX_TOKENS $n_arg --zeus --impl $IMPL --output_root $RESULTS_ROOT"
+  common="--model $MODEL --max_tokens $MAX_TOKENS $n_arg --zeus --impl $IMPL --output_root $RESULTS_ROOT${ROLLOUTS:+ --rollouts $ROLLOUTS}"
   if [ "$DENSE" = 1 ]; then  # dense (the slowest loop) first, so it does not end up last
     for task in $TASKS; do jobs+=("sweep_${task}_dense:$PYTHON vase.py $common --tasks $task --methods dense"); done
   fi

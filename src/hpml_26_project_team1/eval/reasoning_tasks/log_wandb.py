@@ -90,6 +90,8 @@ def run_spec(record, results_root, session=None):
     summary["peak_kv_cache_mb_per_rollout"] = record["cache_mb"]
     for k, v in (metrics.get("energy") or {}).items():
         summary[f"energy/{k}"] = v
+    for k, v in (record["rollouts"] or {}).items():
+        summary[f"rollouts/{k}"] = v
 
     history, table = [], []
     pq_path = os.path.join(record["dir"], "per_question.jsonl")
@@ -104,6 +106,7 @@ def run_spec(record, results_root, session=None):
                     "accuracy": sum(row["correct"]) / len(row["correct"]),
                     "generated_tokens": sum(row["generate_len"]),
                     "max_generate_len": max(row["generate_len"]),
+                    "empty_row_steps": len(row["generate_len"]) * max(row["generate_len"]) - sum(row["generate_len"]),
                 }
                 if e:
                     step.update({

@@ -1,0 +1,83 @@
+{
+  "impl": "baseline",
+  "model": "Qwen/Qwen3-8B",
+  "task": "math",
+  "config": "range_sink_sample_attn_1024",
+  "mode": "range_sink_sample_attn",
+  "budget": 1024,
+  "question": 0,
+  "prompt_tokens": 71,
+  "rollouts": 8,
+  "max_new_tokens": 1536,
+  "window": [
+    1100,
+    1164
+  ],
+  "seed": 0,
+  "timing": {
+    "window_ms_per_step": {
+      "mean": 42.80378723144531,
+      "sd": 0.04540068982138155
+    },
+    "decode_ms_per_step": {
+      "mean": 42.060392067046685,
+      "sd": 0.08527930112579067
+    },
+    "prefill_ms": {
+      "mean": 67.44610087076823,
+      "sd": 0.04066638000607426
+    },
+    "decode_tokens_per_s": {
+      "mean": 190.20321777814132,
+      "sd": 0.385418971962214
+    },
+    "wall_s": {
+      "mean": 64.63143002566358,
+      "sd": 0.1307436134356002
+    }
+  },
+  "decode_steps": 1535,
+  "window_rows": [
+    8,
+    8
+  ],
+  "peak_memory_gb": 18.09708288,
+  "steady": {
+    "steps": 64,
+    "gpu_busy_ms_per_step": 23.183372467041014,
+    "cpu_ms_per_step_profiled": 78.33490550231933,
+    "kernel_launches_per_step": 2209.8125,
+    "syncs_per_step": 42.125,
+    "item_calls_per_step": 43.6875,
+    "dtoh_copies_per_step": 42.125,
+    "evictions": 36,
+    "evict_gpu_ms_total": 53.0055146484375,
+    "evict_cpu_ms_total": 69.322174,
+    "forward_cpu_ms_per_step": 75.536334515625,
+    "sample_cpu_ms_per_step": 2.1235348437500003,
+    "batch_shrink_cpu_ms_per_step": 0.27317721874999995,
+    "top_kernels_gpu_share": {
+      "ampere_bf16_s16816gemm_bf16_64x64_sliced1x2_ldg8_f2f_stages_64x5_tn": 0.2757,
+      "ampere_bf16_s16816gemm_bf16_64x64_sliced1x2_ldg8_f2f_stages_64x6_tn": 0.2239,
+      "void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_imp": 0.0837,
+      "void flash::flash_fwd_splitkv_kernel<Flash_fwd_kernel_traits<128, 64, ": 0.0736,
+      "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_k": 0.0701,
+      "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at:": 0.0472,
+      "void cutlass::Kernel<cutlass_80_tensorop_s16816gemm_bf16_64x64_64x6_tn": 0.0327,
+      "void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunc": 0.0296
+    },
+    "gpu_busy_fraction": 0.541619654861045
+  },
+  "start": {
+    "tokenize_cpu_ms": 10.673880859375,
+    "prefill_cpu_ms": 81.2871640625,
+    "prefill_gpu_ms": 61.87541796875,
+    "first_steps_gpu_busy_ms_per_step": 20.44004852294922,
+    "first_steps_cpu_ms_per_step_profiled": 77.24017456054688
+  },
+  "gpu": "NVIDIA A100-SXM4-40GB",
+  "versions": {
+    "torch": "2.4.1+cu121",
+    "transformers": "5.0.0"
+  }
+}
