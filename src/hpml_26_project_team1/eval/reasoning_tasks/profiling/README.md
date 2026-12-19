@@ -1,8 +1,7 @@
 # Decode-loop profiling
 
 Evidence for each decode-loop optimization (`impls.py`): profiles, an output-equivalence check
-against `baseline`, a comparison table and sweeps with energy. Definitions of each kind of run:
-[Findings.md](../Findings.md#measurement-methods).
+against `baseline`, a comparison table and sweeps with energy.
 
 | File | Purpose |
 |---|---|
@@ -12,6 +11,10 @@ against `baseline`, a comparison table and sweeps with energy. Definitions of ea
 | `check_equivalence.py` | same outputs as baseline: teacher-forced logits + seeded sampling |
 | `compare.py` | `RESULTS.md`: one table per task, a row per (config, impl), speedup vs. baseline |
 | `device.txt` | cuda-samples `deviceQuery` output for the GPU box |
+
+Sessions: `postreboot/` holds the profiles behind the findings (Qwen3-0.6B, plus Qwen3-8B in `postreboot/qwen3-8b/`),
+`energy/` and the Perfetto screenshots in `figures/`; `prereboot/` holds the first session (baseline and nosync on 0.6B).
+Profiles from different sessions are not comparable.
 
 Outputs: `{PROFILE_ROOT}/{impl}/{task}_{config}/` (default `profiling/`) with `summary.json`, `start.json.gz`,
 `steady.json.gz`, `sync_sources.txt`, `equivalence.json`. Open the `.json.gz` traces at
