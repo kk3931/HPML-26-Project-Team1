@@ -22,7 +22,7 @@
 
 - **Kushal Kumar:** [statement]
 - **Daniel Krasner:** Implemented Scissorhands KV-cache eviction on a T4 GPU and tested how eviction affects inference energy and accuracy. Studied how eviction changes when the question comes before the context, since prompt order shifts which tokens get attention and are kept. Built the first sweep of combined methods, run from a single orchestrator on an A100.
-- **Daniel DeMasi:** [statement]
+- **Daniel DeMasi:** Implemented H2O into Tangram (vLLM fork) so it works with FlashAttention and actually frees GPU memory for a more meaningful experiment. Key files are baselines/h2o/, patches/tangram-h2o.patch, longbench.py and planted.py. Ran the dense vs H2O tests on an L4 with LongBench v2 and the planted fact test. Used Perfetto to find the scoring bottleneck in my implementation and batched it to cut decode time and then checked whether it helped energy per correct answer.
 - **Veronica Koval:** [statement]
 
 ## Submission Links
