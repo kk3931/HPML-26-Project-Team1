@@ -112,7 +112,7 @@ All results below come from one full orchestrator sweep (`orchestrate.py --confi
 | Random | Scissorhands | 16.2% | 41,048 | 0.0% | – |
 | Recent window | Scissorhands | 15.8% | 42,011 | 0.0% | – |
 | LRU | LRU | 46.0% | 18,195 | 46.7% | 4,313 |
-| LRU + pooling + question scoring | LRU | 53.4% | 12,293 | **97.5%** | 1,339 |
+| LRU + pooling (+ scoring) | LRU | 53.4% | 12,293 | **97.5%** | 1,339 |
 
 **Measurement method:** total GPU energy from Zeus (NVML) per job. Each GPU's idle power and a fixed reference workload are measured before its first job (`gpu_idle.json`), so jobs on different GPUs can be compared. GPU 0 is excluded because it reads high on energy. J per correct answer = J per answer ÷ accuracy. Each harness keeps its own decode path, so compare absolute energy across harnesses with care: the H2O and LRU full-cache runs reach similar accuracy at different energy.
 
